@@ -75,6 +75,9 @@ func TestPersonalInboxFollowReplyAndActivity(t *testing.T) {
 	if got := feed(guest, "recent"); len(got) != 7 {
 		t.Fatal("activity should include each tracked workspace change once", got)
 	}
+	if got := feed(owner, "recent"); len(got) != 7 {
+		t.Fatal("recent activity must include other members' changes for the owner too", got)
+	}
 	if got := feed(guest, "mine"); len(got) != 1 || got[0].(map[string]any)["comment_id"] != comment["id"] {
 		t.Fatal("personal activity did not include the comment", got)
 	}
@@ -139,8 +142,25 @@ func TestPersonalInboxFollowReplyAndActivity(t *testing.T) {
 	if got := feed(guest, "starred"); len(got) != 0 {
 		t.Fatal("unstarred report remained in starred view", got)
 	}
+	project := owner.call("POST", "/api/v1/catalog/project", map[string]any{"name": "Activity catalog project"}, 201)["id"].(string)
+	catalogFollow := "/api/v1/activity/follows/project/" + project
+	catalogReport := owner.call("POST", "/api/v1/reports", map[string]any{
+		"source_id": "catalog-activity", "title": "Existing progress on catalog project", "project_id": project,
+	}, 200)
+	guest.call("PUT", catalogFollow, map[string]any{"following": true}, 200)
+	if got := guest.call("GET", "/api/v1/activity/follows", nil, 200)["items"].([]any); len(got) != 1 || got[0].(map[string]any)["target_id"] != project {
+		t.Fatal("catalog project star did not persist", got)
+	}
+	if got := feed(guest, "starred"); len(got) != 1 || got[0].(map[string]any)["report_id"] != catalogReport["id"] {
+		t.Fatal("new project star must include activity that predates the follow", got)
+	}
+	guest.call("PUT", catalogFollow, map[string]any{"following": false}, 200)
+	if got := feed(guest, "starred"); len(got) != 0 {
+		t.Fatal("unfollowed project remained in starred view", got)
+	}
 	guest.call("POST", "/api/v1/teams", map[string]any{"name": "Other inbox space"}, 201)
 	guest.call("PUT", reportFollow, map[string]any{"following": true}, 404)
+	guest.call("PUT", catalogFollow, map[string]any{"following": true}, 404)
 	if len(items(guest, "")) != 0 || len(items(guest, "?view=activity")) != 0 {
 		t.Fatal("inbox data leaked across spaces")
 	}

@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "coflow"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "security-framework",

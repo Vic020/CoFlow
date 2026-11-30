@@ -6,9 +6,13 @@ export function listActivityFollows() {
   return request<{ items: ActivityFollow[] }>("/activity/follows");
 }
 
-export function setActivityFollow(kind: ActivityFollow["kind"], id: string, following: boolean) {
-  return request<{ following: boolean }>(`/activity/follows/${kind}/${encodeURIComponent(id)}`, {
+export const activityFollowsChanged = "coflow:activity-follows-changed";
+
+export async function setActivityFollow(kind: ActivityFollow["kind"], id: string, following: boolean) {
+  const result = await request<{ following: boolean }>(`/activity/follows/${kind}/${encodeURIComponent(id)}`, {
     method: "PUT",
     body: JSON.stringify({ following }),
   });
+  window.dispatchEvent(new Event(activityFollowsChanged));
+  return result;
 }

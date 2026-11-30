@@ -34,7 +34,7 @@ func (s *Service) ActivityFollows(ctx context.Context, p identity.Principal) ([]
 		FROM activity_follows f
 		LEFT JOIN reports r ON f.kind='report' AND r.team_id=f.team_id AND r.id=f.target_id AND r.deleted_at IS NULL
 		WHERE f.team_id=$1 AND f.user_id=$2
-		AND ((kind='project' AND EXISTS(SELECT 1 FROM projects WHERE team_id=$1 AND id=f.target_id))
+		AND ((kind='project' AND EXISTS(SELECT 1 FROM classifications WHERE team_id=$1 AND kind='project' AND id=f.target_id AND state<>'merged'))
 		  OR (kind='member' AND EXISTS(SELECT 1 FROM memberships WHERE team_id=$1 AND user_id=f.target_id))
 		  OR r.id IS NOT NULL)
 		ORDER BY kind,target_id`, p.TeamID, p.UserID)
@@ -62,7 +62,7 @@ func (s *Service) SetActivityFollow(ctx context.Context, p identity.Principal, k
 		return err
 	}
 	tag, err := s.Pool.Exec(ctx, `INSERT INTO activity_follows(team_id,user_id,kind,target_id)
-		SELECT $1,$2,$3,$4 WHERE ($3='project' AND EXISTS(SELECT 1 FROM projects WHERE team_id=$1 AND id=$4))
+		SELECT $1,$2,$3,$4 WHERE ($3='project' AND EXISTS(SELECT 1 FROM classifications WHERE team_id=$1 AND kind='project' AND id=$4 AND state<>'merged'))
 			OR ($3='member' AND EXISTS(SELECT 1 FROM memberships WHERE team_id=$1 AND user_id=$4))
 			OR ($3='report' AND EXISTS(SELECT 1 FROM reports WHERE team_id=$1 AND id=$4 AND deleted_at IS NULL))
 		ON CONFLICT (team_id,user_id,kind,target_id) DO UPDATE SET target_id=EXCLUDED.target_id`, p.TeamID, p.UserID, kind, id)
@@ -111,7 +111,7 @@ func (s *Service) RecentActivity(ctx context.Context, p identity.Principal, view
 				AND NOT EXISTS (SELECT 1 FROM events WHERE report_id=r.id)
 		)
 		SELECT id,kind,title,actor_id,project_id,report_id,todo_id,comment_id,calendar_event_id,context_id,starred,created_at
-		FROM scoped WHERE ($3<>'starred' OR starred) AND ($3<>'mine' OR actor_id=$2)
+		FROM scoped WHERE $3='recent' OR ($3='starred' AND starred) OR ($3='mine' AND actor_id=$2)
 		ORDER BY created_at DESC,id DESC LIMIT 200`, p.TeamID, p.UserID, view)
 	if err != nil {
 		return nil, err

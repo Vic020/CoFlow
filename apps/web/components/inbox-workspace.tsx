@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { listActivityFollows, setActivityFollow, type ActivityFollow } from "@/lib/activity-follows";
+import { activityFollowsChanged, listActivityFollows, setActivityFollow, type ActivityFollow } from "@/lib/activity-follows";
 import { Bell, Check, Inbox, RefreshCw, Star } from "lucide-react";
 import { request, type Meta, type Notification } from "@/lib/types";
 import { Button } from "./ui/button";
@@ -36,6 +36,13 @@ const labels: Record<string, string> = {
   report: "简报更新",
   "starred-report": "已星标简报",
 };
+const storedActions: Record<string, string[]> = {
+  report: ["上报进展", "更新进展", "状态已更新"],
+  collaboration: ["邀请你协作", "协作有新进展"],
+  comment: ["新评论"],
+  reply: ["新评论"],
+  "comment-reply": ["新评论"],
+};
 
 type Activity = Pick<Notification, "id" | "title" | "kind" | "created_at" | "comment_id" | "todo_id" | "calendar_event_id"> & {
   report_id?: string;
@@ -47,7 +54,7 @@ type Activity = Pick<Notification, "id" | "title" | "kind" | "created_at" | "com
 
 export function InboxWorkspace({ meta }: { meta: Meta }) {
   const demo = meta.mode === "local-demo";
-  const { t, date } = useI18n();
+  const { t, date, locale } = useI18n();
   const [view, setView] = useState<(typeof views)[number][0]>("recent");
   const [incoming, setIncoming] = useState<Notification[]>();
   const [activity, setActivity] = useState<Partial<Record<string, Activity[]>>>({});
@@ -61,6 +68,16 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
   const [error, setError] = useState("");
   useEffect(() => setHeaderTarget(document.getElementById("activity-header-actions")), []);
   const feedView = view === "activity" ? "mine" : view === "recent" || view === "starred" ? view : "";
+  useEffect(() => {
+    if (demo) return;
+    const reload = () => setRefresh((value) => value + 1);
+    window.addEventListener(activityFollowsChanged, reload);
+    window.addEventListener("focus", reload);
+    return () => {
+      window.removeEventListener(activityFollowsChanged, reload);
+      window.removeEventListener("focus", reload);
+    };
+  }, [demo]);
   useEffect(() => {
     if (demo) return;
     let active = true;
@@ -101,7 +118,6 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
       setFollows((items) => following
         ? [...(items ?? []), { kind, target_id: id }]
         : items?.filter((item) => item.kind !== kind || item.target_id !== id));
-      setRefresh((value) => value + 1);
     } catch (failure) {
       setFollowError((failure as Error).message);
     } finally {
@@ -217,7 +233,9 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
         <ul className="personal-inbox-list">
           {items.map((item) => {
             const kind = item.kind.replace(/^own-/, "");
-            const title = labels[kind];
+            const storedAction = storedActions[kind]?.find((prefix) => item.title.startsWith(prefix + "："));
+            const action = kind === "reply" || kind === "comment-reply" ? labels[kind] : storedAction ?? labels[kind] ?? "动态更新";
+            const subject = storedAction ? item.title.slice(storedAction.length + 1) : item.title;
             const entry: Activity = item;
             const unread = "read_at" in item && !item.read_at;
             const actor = meta.members.find((member) => member.id === entry.actor_id)?.name;
@@ -234,13 +252,12 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
                 <Link href={href}>
                   {entry.starred ? <Star size={16} /> : unread ? <Bell size={16} /> : <Inbox size={16} />}
                   <span>
-                    <strong>{item.title}</strong>
+                    <strong>{t(action)}{locale === "zh-CN" ? "：" : ": "}{subject}</strong>
                     <small>
-                      {[actor, project, title ? t(title) : kind].filter(Boolean).join(" · ")} ·{" "}
-                      {date(item.created_at, {
+                      {[actor, project, date(item.created_at, {
                         dateStyle: "medium",
                         timeStyle: "short",
-                      })}
+                      })].filter(Boolean).join(" · ")}
                     </small>
                   </span>
                 </Link>
@@ -261,7 +278,7 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
           })}
         </ul>
       ) : (
-        items && <p className="muted">{t(view === "starred" ? "星标项目、成员或简报后，这里会显示相关动态。" : feedView ? "最近没有符合条件的动态。" : "这个列表暂时没有消息。")}</p>
+        items && <p className="muted">{t(view === "starred" ? "暂无星标相关动态。" : feedView ? "最近没有符合条件的动态。" : "这个列表暂时没有消息。")}</p>
       )}
     </section>
   );

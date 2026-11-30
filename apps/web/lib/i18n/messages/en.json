@@ -1,4 +1,10 @@
 {
+  "状态已更新": "Updated status",
+  "邀请你协作": "Collaboration requested",
+  "协作有新进展": "Updated collaboration",
+  "新评论": "New comment",
+  "动态更新": "Activity update",
+  "暂无星标相关动态。": "No recent activity for your starred items.",
   "脚本校验发布包，安装到 ~/.coflow/bin，并为 Bash、Zsh 或 Fish 配置 PATH。安装后打开一个新终端。": "The script verifies the archive, installs to ~/.coflow/bin, and configures PATH for Bash, Zsh, or Fish. Open a new terminal after installation.",
   "查看安装脚本": "View installer source",
   "永久": "Never expires",
