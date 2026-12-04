@@ -93,10 +93,14 @@ func (s *Service) ChangeTodoSchedules(ctx context.Context, p identity.Principal,
 			}
 			*task = candidate
 			recordTodo(p, task, before, "edit")
+			recipients := []string{task.CreatorID, task.AssigneeID}
+			kind := "todo-updated"
 			if resetReview {
-				if err := todoNotify(ctx, tx, p, *task, []string{task.CreatorID, task.AssigneeID, before.Review.ReviewerID}, "todo-review"); err != nil {
-					return err
-				}
+				recipients = append(recipients, before.Review.ReviewerID)
+				kind = "todo-review"
+			}
+			if err := todoNotify(ctx, tx, p, *task, recipients, kind, eventDetail{action: "todo-schedule"}); err != nil {
+				return err
 			}
 			out = append(out, TodoScheduleResult{ID: task.ID, Title: task.Title, Revision: task.Revision, Schedule: task.Schedule, UpdatedAt: task.UpdatedAt})
 		}

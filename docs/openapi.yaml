@@ -2684,7 +2684,7 @@ paths:
     get:
       operationId: recentActivity
       security: [{sessionCookie: []}]
-      description: Return up to 200 items in the current workspace. Includes recorded Todo, report, discussion, collaboration, calendar and visible Context activity from the last 30 days. The starred view includes directly starred reports even when they have no recent event. Stars are personal to the current member and workspace. Does not mutate notification read state.
+      description: Return up to 200 visible events from the last 30 days across the current workspace. The starred view includes followed tasks, reports, projects and members. A project move appears for both its original and destination project. Directly starred reports are included even without recent events. Context revisions use the same source visibility checks as their detail view.
       parameters:
       - {name: view, in: query, schema: {type: string, enum: [recent, starred, mine], default: recent}}
       responses:
@@ -2695,13 +2695,13 @@ paths:
       operationId: listActivityFollows
       security: [{sessionCookie: []}]
       responses:
-        '200': {description: Personal starred projects, members and reports in the current workspace. Live starred reports include their title.}
+        '200': {description: "Personal starred projects, members, tasks and reports in the current workspace. Followed tasks and reports include their titles."}
   /activity/follows/{kind}/{id}:
     put:
       operationId: setActivityFollow
       security: [{sessionCookie: []}]
       parameters:
-      - {name: kind, in: path, required: true, schema: {type: string, enum: [project, member, report]}}
+      - {name: kind, in: path, required: true, schema: {type: string, enum: [project, member, report, todo]}}
       - {name: id, in: path, required: true, schema: {type: string}}
       requestBody:
         required: true
@@ -2719,9 +2719,11 @@ paths:
   /notifications:
     get:
       operationId: listNotifications
-      description: Browser only. Latest 200 entries for the signed-in user and active team.
+      description: Browser only. Keyset-paginated inbox for the signed-in user and active team. Unread and response filters are applied before pagination. Actionable items follow current business state independently of read status.
       parameters:
-      - {name: view, in: query, schema: {type: string, enum: [activity]}, description: Return the user's own recorded actions. Omit for received notifications.}
+      - {name: view, in: query, schema: {type: string, enum: [all, unread, response, activity], default: all}}
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 200}}
+      - {name: cursor, in: query, schema: {type: string}, description: Use next_cursor from the preceding page.}
       responses:
         '200':
           description: Success
@@ -2730,6 +2732,9 @@ paths:
               schema:
                 type: object
                 properties:
+                  unread_count: {type: integer}
+                  response_count: {type: integer}
+                  next_cursor: {type: string, description: Omitted on the final page.}
                   items:
                     type: array
                     items:
@@ -3554,6 +3559,9 @@ components:
     Notification:
       type: object
       properties:
+        action: {type: string, description: Structured action for newly recorded events.}
+        project_id: {type: string, description: Project at event time.}
+        previous_project_id: {type: string, description: Source project for move events.}
         actor_id: {type: string}
         todo_id: {type: string}
         calendar_event_id: {type: string}

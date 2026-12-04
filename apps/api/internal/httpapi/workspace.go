@@ -4,6 +4,7 @@ import (
 	"coflow/api/internal/identity"
 	"coflow/api/internal/workspace"
 	"github.com/gin-gonic/gin"
+	"strconv"
 	"time"
 )
 
@@ -219,12 +220,17 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 		c.JSON(200, gin.H{"following": *in.Following})
 	})
 	r.GET("/api/v1/notifications", webMember, func(c *gin.Context) {
-		v, e := s.Inbox(c.Request.Context(), principal(c), c.Query("view") == "activity")
+		limit, err := strconv.Atoi(c.DefaultQuery("limit", "200"))
+		if err != nil {
+			fail(c, identity.Invalid("无效的收件箱筛选或分页"))
+			return
+		}
+		v, e := s.Inbox(c.Request.Context(), principal(c), c.DefaultQuery("view", "all"), c.Query("cursor"), limit)
 		if e != nil {
 			fail(c, e)
 			return
 		}
-		c.JSON(200, gin.H{"items": v})
+		c.JSON(200, v)
 	})
 	r.POST("/api/v1/notifications/read", webMember, func(c *gin.Context) {
 		var in struct {

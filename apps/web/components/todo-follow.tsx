@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Bell, BellOff } from "lucide-react";
+import { setActivityFollow } from "@/lib/activity-follows";
 import { request } from "@/lib/types";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
@@ -37,10 +38,7 @@ export function TodoFollow({ id }: { id: string }) {
           setBusy(true);
           setError("");
           try {
-            const result = await request<{ following: boolean }>(path, {
-              method: "PUT",
-              body: JSON.stringify({ following: !following }),
-            });
+            const result = await setActivityFollow("todo", id, !following);
             setFollowing(result.following);
           } catch (e) {
             setError((e as Error).message);

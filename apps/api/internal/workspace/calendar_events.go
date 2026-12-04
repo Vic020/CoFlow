@@ -357,7 +357,13 @@ func (s *Service) ChangeCalendarEvent(ctx context.Context, p identity.Principal,
 				}
 			}
 			if tx != nil {
-				if err := notifyCalendar(ctx, tx, p, v); err != nil {
+				action := "calendar-" + in.Action
+				if id == "" {
+					action = "calendar-create"
+				} else if in.Action == "" {
+					action = "calendar-edit"
+				}
+				if err := notifyCalendar(ctx, tx, p, v, changedProject(action, before.ProjectID, v.ProjectID)); err != nil {
 					return err
 				}
 			}

@@ -1,6 +1,6 @@
 import { request } from "./types";
 
-export type ActivityFollow = { kind: "project" | "member" | "report"; target_id: string; title?: string };
+export type ActivityFollow = { kind: "project" | "member" | "report" | "todo"; target_id: string; title?: string };
 
 export function listActivityFollows() {
   return request<{ items: ActivityFollow[] }>("/activity/follows");

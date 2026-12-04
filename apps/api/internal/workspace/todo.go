@@ -494,21 +494,17 @@ func todoMove(b *TodoBoard, t *Todo, column, before, after string) error {
 	}
 	return nil
 }
-func todoNotify(ctx context.Context, tx pgx.Tx, p identity.Principal, t Todo, ids []string, kind string) error {
+func todoNotify(ctx context.Context, tx pgx.Tx, p identity.Principal, t Todo, ids []string, kind string, event eventDetail) error {
 	if tx == nil {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO notifications(id,team_id,user_id,actor_id,todo_id,kind,title,read_at)
-		VALUES($1,$2,$3,$3,$4,$5,$6,now())`, store.ID(), p.TeamID, p.UserID, t.ID, "own-"+kind, t.Title)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO notifications(id,team_id,user_id,actor_id,todo_id,kind,title,needs_response)
-		SELECT $1||':'||m.user_id,$2,m.user_id,$3,$4,$5,$6,
-			(m.user_id=$8 OR m.user_id=$9)
-		FROM memberships m WHERE m.team_id=$2 AND m.user_id<>$3 AND
-		(m.user_id=ANY($7::text[]) OR EXISTS (SELECT 1 FROM todo_follows f WHERE f.team_id=$2 AND f.todo_id=$4 AND f.user_id=m.user_id))`,
-		store.ID(), p.TeamID, p.UserID, t.ID, kind, t.Title, ids, todoResponseUser(t, kind), todoReviewer(t, kind))
+	_, err := tx.Exec(ctx, `INSERT INTO notifications
+        (id,team_id,user_id,actor_id,todo_id,kind,title,project_id,event_action,previous_project_id,comment_id,read_at,needs_response)
+        SELECT $1||':'||m.user_id,$2,m.user_id,$3,$4,CASE WHEN m.user_id=$3 THEN 'own-'||$5 ELSE $5 END,$6,$7,$8,$9,$10,
+            CASE WHEN m.user_id=$3 THEN now() END, m.user_id<>$3 AND m.user_id IN ($12,$13)
+        FROM memberships m WHERE m.team_id=$2 AND (m.user_id=$3 OR m.user_id=ANY($11::text[])
+            OR EXISTS (SELECT 1 FROM todo_follows f WHERE f.team_id=m.team_id AND f.todo_id=$4 AND f.user_id=m.user_id))`,
+		store.ID(), p.TeamID, p.UserID, t.ID, kind, t.Title, t.ProjectID, event.action, event.previousProject, event.comment, ids, todoResponseUser(t, kind), todoReviewer(t, kind))
 	return err
 }
 
@@ -627,7 +623,7 @@ func (s *Service) ChangeTodo(ctx context.Context, p identity.Principal, id strin
 			if out.AssigneeID != "" {
 				kind = "todo-assigned"
 			}
-			if err = todoNotify(ctx, tx, p, out, []string{out.AssigneeID}, kind); err != nil {
+			if err = todoNotify(ctx, tx, p, out, []string{out.AssigneeID}, kind, eventDetail{action: "todo-created"}); err != nil {
 				return err
 			}
 		} else {
@@ -665,7 +661,7 @@ func (s *Service) ChangeTodo(ctx context.Context, p identity.Principal, id strin
 					}
 				}
 				t.Comments = append(t.Comments, TodoComment{ID: store.ID(), AuthorID: p.UserID, Body: body, Mentions: in.Mentions, CreatedAt: time.Now().UTC()})
-				if err = todoNotify(ctx, tx, p, *t, append(in.Mentions, t.AssigneeID, t.CreatorID), "todo-comment"); err != nil {
+				if err = todoNotify(ctx, tx, p, *t, append(in.Mentions, t.AssigneeID, t.CreatorID), "todo-comment", eventDetail{action: "todo-comment", comment: t.Comments[len(t.Comments)-1].ID}); err != nil {
 					return err
 				}
 			case "delete-comment", "restore-comment":
@@ -795,7 +791,7 @@ func (s *Service) ChangeTodo(ctx context.Context, p identity.Principal, id strin
 							if !blocked(b, dependent) {
 								kind = "todo-unblocked"
 							}
-							if err = todoNotify(ctx, tx, p, dependent, []string{dependent.CreatorID, dependent.AssigneeID}, kind); err != nil {
+							if err = todoNotify(ctx, tx, p, dependent, []string{dependent.CreatorID, dependent.AssigneeID}, kind, eventDetail{action: kind}); err != nil {
 								return err
 							}
 							break
@@ -819,7 +815,18 @@ func (s *Service) ChangeTodo(ctx context.Context, p identity.Principal, id strin
 						recipients = append(recipients, t.Review.ReviewerID)
 					}
 				}
-				if err = todoNotify(ctx, tx, p, *t, recipients, kind); err != nil {
+				action := kind
+				switch in.Action {
+				case "complete", "reopen", "archive", "restore", "move", "submit-review", "withdraw-review", "approve-review", "request-changes", "delete-comment", "restore-comment":
+					action = "todo-" + in.Action
+				case "edit", "":
+					if before.Title != t.Title {
+						action = "rename"
+					} else if !equalJSON(before.Schedule, t.Schedule) {
+						action = "todo-schedule"
+					}
+				}
+				if err = todoNotify(ctx, tx, p, *t, recipients, kind, changedProject(action, before.ProjectID, t.ProjectID)); err != nil {
 					return err
 				}
 			}
@@ -1048,7 +1055,7 @@ func (s *Service) TransferCollaboration(ctx context.Context, p identity.Principa
 		if _, err = tx.Exec(ctx, `UPDATE collaboration_requests SET todo_id=$3,updated_at=now() WHERE team_id=$1 AND id=$2`, p.TeamID, id, out.ID); err != nil {
 			return err
 		}
-		return todoNotify(ctx, tx, p, out, []string{assignee, author}, "todo-assigned")
+		return todoNotify(ctx, tx, p, out, []string{assignee, author}, "todo-assigned", eventDetail{action: "todo-created"})
 	})
 	return out, err
 }
@@ -1109,7 +1116,7 @@ func reportTodos(ctx context.Context, tx pgx.Tx, p identity.Principal, r store.R
 		}
 		recordTodo(p, t, before, "report-move", r.Agent, r.Model)
 		b.Revision++
-		if err = todoNotify(ctx, tx, p, *t, []string{t.CreatorID, t.AssigneeID}, "todo-report"); err != nil {
+		if err = todoNotify(ctx, tx, p, *t, []string{t.CreatorID, t.AssigneeID}, "todo-report", eventDetail{action: "todo-report"}); err != nil {
 			return err
 		}
 	}

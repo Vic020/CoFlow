@@ -75,7 +75,7 @@ func (s *Service) EditReport(ctx context.Context, p identity.Principal, id strin
 		if err = audit(ctx, tx, p, before, out, "编辑简报"); err != nil {
 			return err
 		}
-		if err = notify(ctx, tx, p, append(append([]string{}, out.Mentions...), out.AuthorID), out.ID, "", "report", "简报已更新："+out.Title); err != nil {
+		if err = notify(ctx, tx, p, append(append([]string{}, out.Mentions...), out.AuthorID), out.ID, "", "report", out.Title, changedProject("report-edit", before.ProjectID, out.ProjectID)); err != nil {
 			return err
 		}
 		return finishReportOperation(ctx, tx, p, input, out)

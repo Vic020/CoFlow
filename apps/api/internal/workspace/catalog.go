@@ -304,7 +304,11 @@ func (s *Service) SaveReport(ctx context.Context, p identity.Principal, r store.
 				return e
 			}
 		}
-		if err = notify(ctx, tx, p, recipients, out.ID, "", "report", action+"："+out.Title); err != nil {
+		event := eventDetail{action: "report-create"}
+		if old.ID != "" {
+			event = changedProject("report-edit", old.ProjectID, out.ProjectID)
+		}
+		if err = notify(ctx, tx, p, recipients, out.ID, "", "report", out.Title, event); err != nil {
 			return err
 		}
 		return finishReportOperation(ctx, tx, p, requestInput, out)
@@ -341,7 +345,7 @@ func (s *Service) Status(ctx context.Context, p identity.Principal, id, status s
 		if err = audit(ctx, tx, p, before, out, "更新状态"); err != nil {
 			return err
 		}
-		return notify(ctx, tx, p, append(out.Mentions, out.AuthorID), out.ID, "", "report", "状态已更新："+out.Title)
+		return notify(ctx, tx, p, append(out.Mentions, out.AuthorID), out.ID, "", "report", out.Title, eventDetail{action: "report-status"})
 	})
 	return out, err
 }

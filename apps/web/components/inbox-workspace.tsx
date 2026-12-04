@@ -1,10 +1,12 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { activityGroups, activityHref, activityTitle, type ActivityEntry, type InboxPage } from "@/lib/activity";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { activityFollowsChanged, listActivityFollows, setActivityFollow, type ActivityFollow } from "@/lib/activity-follows";
 import { Bell, Check, Inbox, RefreshCw, Star } from "lucide-react";
-import { request, type Meta, type Notification } from "@/lib/types";
+import { request, type Meta } from "@/lib/types";
 import { Button } from "./ui/button";
 import { ContentSkeleton, LoadingStatus } from "./ui/loading-status";
 import { useI18n } from "./i18n-provider";
@@ -18,46 +20,22 @@ const views = [
   ["response", "可能需要回应"],
   ["activity", "我的动作"],
 ] as const;
-const labels: Record<string, string> = {
-  "todo-assigned": "任务分配",
-  "todo-review": "验收更新",
-  "todo-comment": "任务评论",
-  "todo-updated": "任务更新",
-  "todo-report": "关联进展",
-  "todo-blocked": "任务受阻",
-  "todo-unblocked": "阻塞解除",
-  collaboration: "协作更新",
-  comment: "简报评论",
-  calendar: "排期更新",
-  context: "Context 更新",
-  "comment-reply": "评论回复",
-  "todo-created": "新建任务",
-  reply: "回复你的评论",
-  report: "简报更新",
-  "starred-report": "已星标简报",
-};
-const storedActions: Record<string, string[]> = {
-  report: ["上报进展", "更新进展", "状态已更新"],
-  collaboration: ["邀请你协作", "协作有新进展"],
-  comment: ["新评论"],
-  reply: ["新评论"],
-  "comment-reply": ["新评论"],
-};
-
-type Activity = Pick<Notification, "id" | "title" | "kind" | "created_at" | "comment_id" | "todo_id" | "calendar_event_id"> & {
-  report_id?: string;
-  context_id?: string;
-  actor_id?: string;
-  project_id?: string;
-  starred?: boolean;
-};
-
 export function InboxWorkspace({ meta }: { meta: Meta }) {
   const demo = meta.mode === "local-demo";
   const { t, date, locale } = useI18n();
-  const [view, setView] = useState<(typeof views)[number][0]>("recent");
-  const [incoming, setIncoming] = useState<Notification[]>();
-  const [activity, setActivity] = useState<Partial<Record<string, Activity[]>>>({});
+  const search = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
+  const view = views.find(([id]) => id === search.get("view"))?.[0] ?? "recent";
+  function setView(id: string) {
+    const query = new URLSearchParams(search.toString());
+    if (id === "recent") query.delete("view"); else query.set("view", id);
+    router.push(query.size ? pathname + "?" + query : pathname, { scroll: false });
+  }
+  const [pages, setPages] = useState<Partial<Record<string, InboxPage>>>({});
+  const [activity, setActivity] = useState<Partial<Record<string, ActivityEntry[]>>>({});
+  const generation = useRef(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [follows, setFollows] = useState<ActivityFollow[]>();
   const [headerTarget, setHeaderTarget] = useState<HTMLElement | null>(null);
   const [manage, setManage] = useState(false);
@@ -81,22 +59,24 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
   useEffect(() => {
     if (demo) return;
     let active = true;
+    generation.current++;
+    setLoadingMore(false);
     setLoading(true);
     setError("");
     const read = feedView
-      ? request<{ items: Activity[] }>(`/activity?view=${feedView}`).then(({ items }) => {
+      ? request<{ items: ActivityEntry[] }>(`/activity?view=${feedView}`).then(({ items }) => {
           if (active) setActivity((current) => ({ ...current, [feedView]: items }));
         })
-      : request<{ items: Notification[] }>("/notifications").then(({ items }) => {
-          if (active) setIncoming(items);
+      : request<InboxPage>(`/notifications?view=${view}&limit=50`).then((page) => {
+          if (active) setPages((current) => ({ ...current, [view]: page }));
         });
     void read.catch((failure: Error) => {
       if (active) setError(failure.message);
     }).finally(() => {
       if (active) setLoading(false);
     });
-    return () => { active = false; };
-  }, [feedView, refresh, demo]);
+    return () => { active = false; generation.current++; };
+  }, [view, feedView, refresh, demo]);
 
   useEffect(() => {
     if (!manage) return;
@@ -134,14 +114,7 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
         method: "POST",
         body: JSON.stringify({ id }),
       });
-      const now = new Date().toISOString();
-      setIncoming((items) =>
-        items?.map((item) =>
-          (!id || item.id === id) && !item.read_at
-            ? { ...item, read_at: now }
-            : item,
-        ),
-      );
+      setRefresh((value) => value + 1);
     } catch (failure) {
       setError((failure as Error).message);
     } finally {
@@ -149,11 +122,45 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
     }
   }
 
-  const items = feedView
-    ? activity[feedView]
-    : incoming?.filter((item) =>
-        view === "unread" ? !item.read_at : view === "response" ? item.needs_response && !item.read_at : true,
-      );
+  const page = pages[view];
+  const items = feedView ? activity[feedView] : page?.items;
+  async function loadMore() {
+    if (!page?.next_cursor || loadingMore || loading) return;
+    const version = generation.current;
+    setLoadingMore(true);
+    setError("");
+    try {
+      const next = await request<InboxPage>(`/notifications?view=${view}&limit=50&cursor=${encodeURIComponent(page.next_cursor)}`);
+      if (generation.current === version) {
+        setPages((current) => ({ ...current, [view]: { ...next, items: [...page.items, ...next.items] } }));
+      }
+    } catch (failure) {
+      if (generation.current === version) setError((failure as Error).message);
+    } finally {
+      if (generation.current === version) setLoadingMore(false);
+    }
+  }
+  function row(item: ActivityEntry) {
+    const {label, subject} = activityTitle(item);
+    const unread = "read_at" in item && !item.read_at;
+    const actor = meta.members.find((member) => member.id === item.actor_id)?.name;
+    const projectName = (id?: string) => meta.projects.find((project) => project.id === id)?.name ?? (id || t("未分类"));
+    const project = item.action === "project-move"
+      ? projectName(item.previous_project_id) + " → " + projectName(item.project_id)
+      : item.project_id ? projectName(item.project_id) : "";
+    return (
+      <div className={unread ? "activity-row unread" : "activity-row"} key={item.id}>
+        <Link href={activityHref(item)}>
+          {item.starred ? <Star size={16} /> : unread ? <Bell size={16} /> : <Inbox size={16} />}
+          <span>
+            <strong>{t(label)}{locale === "zh-CN" ? "：" : ": "}{subject}</strong>
+            <small>{[actor, project, date(item.created_at, { dateStyle: "medium", timeStyle: "short" })].filter(Boolean).join(" · ")}</small>
+          </span>
+        </Link>
+        {unread && <Button type="button" size="icon" variant="ghost" aria-label={t("标为已读")} disabled={busy} onClick={() => void mark(item.id)}><Check size={15} /></Button>}
+      </div>
+    );
+  }
   return (
     <section className="personal-inbox" aria-label="Activity">
       <Dialog open={manage} onOpenChange={setManage}>
@@ -174,7 +181,7 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
         )}
         <DialogContent className="info-dialog activity-follows-dialog">
           <DialogTitle className="modal-title">{t("管理星标")}</DialogTitle>
-          <DialogDescription className="modal-description">{t("星标项目、成员或简报后，可集中查看相关动态。")}</DialogDescription>
+          <DialogDescription className="modal-description">{t("在这里管理关注的项目、成员、简报和任务。")}</DialogDescription>
           {followError && <p className="error-text" role="alert">{t(followError)}</p>}
           {!follows && !followError && <ContentSkeleton variant="list" />}
           {follows && (
@@ -182,6 +189,7 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
               {([
                 ["project", "项目", meta.projects],
                 ["member", "成员", meta.members.filter((member) => member.id !== meta.current_user)],
+                ["todo", "任务", follows.filter((item) => item.kind === "todo").map((item) => ({ id: item.target_id, name: item.title || item.target_id }))],
                 ["report", "简报", follows.filter((item) => item.kind === "report").map((item) => ({
                   id: item.target_id, name: item.title ?? item.target_id,
                 }))],
@@ -189,7 +197,7 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
                 <section key={kind} aria-label={t(label)}>
                   <h3>{t(label)}</h3>
                   {choices.length === 0 && (
-                    <p className="muted">{t(kind === "report" ? "可在简报详情中添加星标。" : "暂无可星标的项目或成员。")}</p>
+                    <p className="muted">{t(kind === "todo" ? "可在任务详情中关注任务。" : kind === "report" ? "可在简报详情中添加星标。" : "暂无可星标的项目或成员。")}</p>
                   )}
                   {choices.map(({ id, name }) => {
                     const selected = follows.some((item) => item.kind === kind && item.target_id === id);
@@ -210,12 +218,12 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
           {views.map(([id, label]) => (
             <button key={id} type="button" className={view === id ? "active" : ""}
               aria-pressed={view === id} onClick={() => setView(id)}>
-              {t(label)}
+              {t(label)}{page && id === "unread" ? ` (${page.unread_count})` : page && id === "response" ? ` (${page.response_count})` : ""}
             </button>
           ))}
         </div>
         {!feedView && (
-          <button className="trash-toggle" type="button" disabled={demo || busy || !incoming?.some((item) => !item.read_at)} onClick={() => void mark("")}>
+          <button className="trash-toggle" type="button" disabled={demo || busy || !page?.unread_count} onClick={() => void mark("")}>
             {t("全部标为已读")}
           </button>
         )}
@@ -231,55 +239,20 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
         <ContentSkeleton variant="list" />
       ) : items?.length ? (
         <ul className="personal-inbox-list">
-          {items.map((item) => {
-            const kind = item.kind.replace(/^own-/, "");
-            const storedAction = storedActions[kind]?.find((prefix) => item.title.startsWith(prefix + "："));
-            const action = kind === "reply" || kind === "comment-reply" ? labels[kind] : storedAction ?? labels[kind] ?? "动态更新";
-            const subject = storedAction ? item.title.slice(storedAction.length + 1) : item.title;
-            const entry: Activity = item;
-            const unread = "read_at" in item && !item.read_at;
-            const actor = meta.members.find((member) => member.id === entry.actor_id)?.name;
-            const project = meta.projects.find((project) => project.id === entry.project_id)?.name;
-            const href = entry.context_id
-              ? `/context?context=${encodeURIComponent(entry.context_id)}`
-              : item.todo_id
-              ? `/todo?todo=${encodeURIComponent(item.todo_id)}`
-              : item.calendar_event_id
-                ? `/calendar?mode=schedule&event=${encodeURIComponent(item.calendar_event_id)}`
-                : `/?${new URLSearchParams({ report: item.report_id ?? "", ...(item.comment_id ? { comment: item.comment_id } : {}) })}`;
-            return (
-              <li key={item.id} className={unread ? "unread" : ""}>
-                <Link href={href}>
-                  {entry.starred ? <Star size={16} /> : unread ? <Bell size={16} /> : <Inbox size={16} />}
-                  <span>
-                    <strong>{t(action)}{locale === "zh-CN" ? "：" : ": "}{subject}</strong>
-                    <small>
-                      {[actor, project, date(item.created_at, {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      })].filter(Boolean).join(" · ")}
-                    </small>
-                  </span>
-                </Link>
-                {unread && (
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    aria-label={t("标为已读")}
-                    disabled={busy}
-                    onClick={() => void mark(item.id)}
-                  >
-                    <Check size={15} />
-                  </Button>
-                )}
-              </li>
-            );
-          })}
+          {(feedView ? activityGroups(items) : items.map((item) => [item])).map(([first, ...rest]) => (
+            <li key={first.id}>
+              {row(first)}
+              {rest.length > 0 && <details className="activity-edits">
+                <summary>{t("另有 {count} 次编辑", { count: rest.length })}</summary>
+                {rest.map(row)}
+              </details>}
+            </li>
+          ))}
         </ul>
       ) : (
         items && <p className="muted">{t(view === "starred" ? "暂无星标相关动态。" : feedView ? "最近没有符合条件的动态。" : "这个列表暂时没有消息。")}</p>
       )}
+      {!feedView && page?.next_cursor && <Button size="sm" variant="outline" disabled={loading || loadingMore} onClick={() => void loadMore()}>{t("加载更多")}</Button>}
     </section>
   );
 }

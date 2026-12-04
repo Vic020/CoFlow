@@ -123,11 +123,13 @@ export function ReportDetail({
     r.author_id === meta.current_user ||
     (meta.mode !== "local-demo" && meta.role === "admin");
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("comment");
-    if (id)
-      document
-        .getElementById(`comment-${id}`)
-        ?.scrollIntoView({ block: "nearest" });
+    const query = new URLSearchParams(window.location.search);
+    if (query.get("report") !== r.id) return;
+    const target = query.has("comment") ? "comment-" + query.get("comment")
+      : query.has("request") ? "request-" + query.get("request") : undefined;
+    if (!target) return;
+    const frame = requestAnimationFrame(() => document.getElementById(target)?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [r.id]);
   const author = meta.members.find((m) => m.id === r.author_id);
   async function comment(e: React.FormEvent) {
@@ -341,7 +343,7 @@ export function ReportDetail({
           r.comments.map((c) => {
             const m = meta.members.find((m) => m.id === c.author_id);
             return (
-              <div className="comment" id={`comment-${c.id}`} key={c.id}>
+              <div className="comment" id={`comment-${c.id}`} tabIndex={-1} key={c.id}>
                 <Avatar member={m} small />
                 <div>
                   <div className="comment-source">

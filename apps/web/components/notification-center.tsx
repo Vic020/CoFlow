@@ -11,17 +11,11 @@ import {
 import { Bell } from "lucide-react";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { publicBasePath } from "@/lib/runtime";
+import { activityHref, activityTitle, type InboxPage } from "@/lib/activity";
 import { Notification, request } from "@/lib/types";
-export function NotificationCenter({
-  team,
-  onSelect,
-  onTodo,
-}: {
-  team: string;
-  onSelect: (id: string) => void;
-  onTodo?: (id: string) => void;
-}) {
-  const { t: tr, date: formatDate } = useI18n();
+export function NotificationCenter({ team }: { team: string }) {
+  const { t: tr, date: formatDate, locale } = useI18n();
+  const [unreadCount, setUnreadCount] = useState(0);
   const [items, setItems] = useState<Notification[]>([]),
     [open, setOpen] = useState(false),
     [error, setError] = useState("");
@@ -29,13 +23,10 @@ export function NotificationCenter({
   const load = useCallback(async () => {
     const version = ++loadVersion.current;
     try {
-      const result = (
-        await request<{
-          items: Notification[];
-        }>("/notifications")
-      ).items;
+      const result = await request<InboxPage>("/notifications");
       if (version !== loadVersion.current) return;
-      setItems(result);
+      setItems(result.items);
+      setUnreadCount(result.unread_count);
       setError("");
     } catch (e) {
       if (version === loadVersion.current) setError((e as Error).message);
@@ -43,6 +34,7 @@ export function NotificationCenter({
   }, [team]);
   useEffect(() => {
     setItems([]);
+    setUnreadCount(0);
     void load();
     const timer = setInterval(() => void load(), 30000);
     return () => {
@@ -50,7 +42,7 @@ export function NotificationCenter({
       clearInterval(timer);
     };
   }, [load, team]);
-  async function read(id: string) {
+  async function read(id: string, href?: string) {
     try {
       await request("/notifications/read", {
         method: "POST",
@@ -58,7 +50,11 @@ export function NotificationCenter({
           id,
         }),
       });
-      await load();
+      if (href) {
+        window.location.assign(publicBasePath + href);
+      } else {
+        await load();
+      }
     } catch (e) {
       setError((e as Error).message);
     }
@@ -76,7 +72,7 @@ export function NotificationCenter({
         }}
       >
         <Bell />
-        {items.some((x) => !x.read_at) && <i />}
+        {unreadCount > 0 && <i />}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="info-dialog">
@@ -88,35 +84,27 @@ export function NotificationCenter({
             {tr("全部标为已读")}
           </Button>
           <div className="notification-list">
-            {items.map((v) => (
-              <button
-                key={v.id}
-                className={v.read_at ? "" : "unread"}
-                onClick={() => {
-                  void read(v.id);
-                  setOpen(false);
-                  if (v.todo_id) {
-                    if (onTodo) onTodo(v.todo_id);
-                    else
-                      window.location.assign(
-                        `${publicBasePath}/todo?todo=${encodeURIComponent(v.todo_id)}`,
-                      );
-                  } else onSelect(v.report_id);
-                }}
-              >
-                <strong>
-                  {v.kind.startsWith("todo-") ? v.title : tr(v.title)}
-                </strong>
-                <small>
-                  {v.kind === "todo-review" ? `${tr("验收更新")} · ` : ""}
-                  {formatDate(v.created_at, {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  })}
-                  {!v.read_at ? tr(" · 未读") : ""}
-                </small>
-              </button>
-            ))}
+            {items.map((v) => {
+              const { label, subject } = activityTitle(v);
+              return (
+                <button
+                  key={v.id}
+                  className={v.read_at ? "" : "unread"}
+                  onClick={() => void read(v.id, activityHref(v))}
+                >
+                  <strong>
+                    {tr(label)}{locale === "zh-CN" ? "：" : ": "}{subject}
+                  </strong>
+                  <small>
+                    {formatDate(v.created_at, {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    })}
+                    {!v.read_at ? tr(" · 未读") : ""}
+                  </small>
+                </button>
+              );
+            })}
             {!items.length && (
               <p className="muted">
                 {tr("暂无消息，有新的协作进展时会出现在这里。")}

@@ -430,13 +430,7 @@ export function TodoBoard({ meta }: { meta: Meta }) {
               </Button>
               <LoadingStatus active={loading && !!board} />
               {meta.mode !== "local-demo" && (
-                <NotificationCenter
-                  team={meta.team.id}
-                  onSelect={(id) =>
-                    window.location.assign(`/?report=${encodeURIComponent(id)}`)
-                  }
-                  onTodo={(id) => void open(id)}
-                />
+                <NotificationCenter team={meta.team.id} />
               )}
               <Button
                 variant="outline"
@@ -827,6 +821,13 @@ export function TodoBoard({ meta }: { meta: Meta }) {
       >
         <DialogContent
           className={`info-dialog report-hub-dialog ${draft?.id ? "todo-detail-dialog" : "todo-create-dialog"}`}
+          onOpenAutoFocus={(event) => {
+            const query = new URLSearchParams(window.location.search);
+            if (selected && query.get("todo") === selected.id && query.get("comment")) {
+              const comment = document.getElementById("todo-comment-" + query.get("comment"));
+              if (comment) { event.preventDefault(); comment.focus(); }
+            }
+          }}
           onEscapeKeyDown={(event) => {
             if (detailEditing) event.preventDefault();
           }}
@@ -1240,7 +1241,7 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                     {tab === "discussion" ? (
                       <section>
                         {selected.comments.map((c) => (
-                          <article className="todo-comment" key={c.id}>
+                          <article className="todo-comment" id={`todo-comment-${c.id}`} tabIndex={-1} key={c.id}>
                             <small>
                               {name(c.author_id)} ·{" "}
                               {date(c.created_at, {

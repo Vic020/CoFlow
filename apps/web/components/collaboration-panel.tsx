@@ -176,7 +176,7 @@ function RequestCard({
     meta.current_user === v.assignee_id ||
     meta.role === "admin";
   return (
-    <article className="request-card">
+    <article className="request-card" id={`request-${v.id}`} tabIndex={-1}>
       <div className="section-heading">
         <strong>{v.title}</strong>
         <span className={`request-status ${v.status}`}>

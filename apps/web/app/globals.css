@@ -7132,8 +7132,11 @@ input[type="checkbox"] {
 .activity-viewbar .view-tabs button.active::after { bottom: 0; }
 .activity-viewbar > button { margin-bottom: 7px; }
 .personal-inbox-list { margin: 0; padding: 0; list-style: none; }
-.personal-inbox-list li { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--color-border); padding: 0 8px; }
-.personal-inbox-list li.unread { background: #f4f8f6; }
+.personal-inbox-list li { border-bottom: 1px solid var(--color-border); }
+.activity-row { display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+.activity-edits { margin: 0 0 10px 36px; }
+.activity-edits summary { cursor: pointer; font-size: 12px; color: var(--muted-foreground); }
+.activity-row.unread { background: #f4f8f6; }
 .personal-inbox-list a { display: flex; align-items: center; gap: 12px; padding: 12px 4px; flex: 1; min-width: 0; color: inherit; }
 .personal-inbox-list a:hover strong { text-decoration: underline; }
 .personal-inbox-list a svg { flex: none; }

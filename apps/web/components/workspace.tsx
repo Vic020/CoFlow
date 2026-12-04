@@ -357,7 +357,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     if (!id || linkedTeam.current === key) return;
     linkedTeam.current = key;
     const found = reports.find((r) => r.id === id);
-    if (found) setDetail(id);
+    if (found) markRead(found);
     else setNotice("简报不存在、已删除或不属于当前团队");
   }, [
     loading,
@@ -948,18 +948,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                     <kbd>{tr("搜索")}</kbd>
                   </label>
                   {meta?.mode !== "local-demo" && meta ? (
-                    <NotificationCenter
-                      key={`${meta.team.id}:${meta.current_user}:${meta.role}`}
-                      team={meta.team.id}
-                      onSelect={(id) => {
-                        const r = reports.find((r) => r.id === id);
-                        if (r) markRead(r);
-                        else {
-                          setDetail(id);
-                          void load();
-                        }
-                      }}
-                    />
+                    <NotificationCenter key={`${meta.team.id}:${meta.current_user}:${meta.role}`} team={meta.team.id} />
                   ) : (
                     <Button
                       variant="ghost"

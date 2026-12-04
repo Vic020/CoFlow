@@ -168,3 +168,151 @@ func TestPersonalInboxFollowReplyAndActivity(t *testing.T) {
 		t.Fatal("feed or stars leaked across spaces")
 	}
 }
+
+func TestActivityProjectHistoryAndFollowedTask(t *testing.T) {
+	owner, reader, _ := assistantFixture(t, "read_workspace", nil)
+	a := owner.call("POST", "/api/v1/catalog/project", map[string]any{"name": "First project"}, 201)["id"].(string)
+	b := owner.call("POST", "/api/v1/catalog/project", map[string]any{"name": "Second project"}, 201)["id"].(string)
+	task := owner.call("POST", "/api/v1/todos", map[string]any{"title": "Tracked task", "project_id": a, "column_id": "backlog", "source_id": "tracked", "operation_id": store.ID()}, 200)
+	id := task["id"].(string)
+	taskPath := "/api/v1/todos/" + id
+	reader.call("PUT", taskPath+"/follow", map[string]any{"following": true}, 200)
+	edit := owner.call("PATCH", taskPath, map[string]any{"action": "comment", "body": "Follow up", "expected_revision": task["revision"], "operation_id": store.ID()}, 200)
+	comment := edit["comments"].([]any)[0].(map[string]any)["id"]
+	feed := func() []any { return reader.call("GET", "/api/v1/activity?view=starred", nil, 200)["items"].([]any) }
+	if got := feed(); len(got) != 2 || got[0].(map[string]any)["comment_id"] != comment {
+		t.Fatal("task follow or comment target missing", got)
+	}
+	follows := reader.call("GET", "/api/v1/activity/follows", nil, 200)["items"].([]any)
+	if len(follows) != 1 || follows[0].(map[string]any)["title"] != "Tracked task" {
+		t.Fatal("task missing from manager", follows)
+	}
+	reader.call("PUT", "/api/v1/activity/follows/todo/"+id, map[string]any{"following": false}, 200)
+	if len(feed()) != 0 || reader.call("GET", taskPath+"/follow", nil, 200)["following"] != false {
+		t.Fatal("task remained followed")
+	}
+	reader.call("PUT", "/api/v1/activity/follows/project/"+a, map[string]any{"following": true}, 200)
+	owner.call("PATCH", taskPath, map[string]any{"action": "edit", "project_id": b, "expected_revision": edit["revision"], "operation_id": store.ID()}, 200)
+	got := feed()
+	if len(got) != 3 {
+		t.Fatal("move lost historical events", got)
+	}
+	move := got[0].(map[string]any)
+	if move["action"] != "project-move" || move["previous_project_id"] != a || move["project_id"] != b || got[1].(map[string]any)["project_id"] != a {
+		t.Fatal("wrong project snapshots", got)
+	}
+	reader.call("PUT", "/api/v1/activity/follows/project/"+a, map[string]any{"following": false}, 200)
+	reader.call("PUT", "/api/v1/activity/follows/project/"+b, map[string]any{"following": true}, 200)
+	if len(feed()) != 1 {
+		t.Fatal("old events incorrectly attributed to new project")
+	}
+	doc := map[string]any{"title": "Moving document", "body": "Synthetic", "kind": "document", "visibility": "team", "state": "active", "project_id": a, "source_id": "moving-doc", "operation_id": store.ID()}
+	entry := owner.call("POST", "/api/v1/context", doc, 200)
+	doc["project_id"], doc["action"], doc["operation_id"], doc["expected_revision"] = b, "edit", store.ID(), entry["revision"]
+	owner.call("PATCH", "/api/v1/context/"+entry["id"].(string), doc, 200)
+	if rows := feed(); len(rows) != 2 || rows[0].(map[string]any)["action"] != "project-move" || rows[0].(map[string]any)["previous_project_id"] != a {
+		t.Fatal("Context move missing from destination", rows)
+	}
+	reader.call("PUT", "/api/v1/activity/follows/project/"+b, map[string]any{"following": false}, 200)
+	reader.call("PUT", "/api/v1/activity/follows/project/"+a, map[string]any{"following": true}, 200)
+	if rows := feed(); len(rows) != 5 || rows[0].(map[string]any)["context_id"] != entry["id"] {
+		t.Fatal("Context move or history missing from original project", rows)
+	}
+}
+
+func TestInboxFilterBeforePaginationAndOpenResponses(t *testing.T) {
+	owner, reader, repo := assistantFixture(t, "read_workspace", nil)
+	user := reader.call("GET", "/api/v1/auth/me", nil, 200)["user"].(map[string]any)["id"]
+	report := owner.call("POST", "/api/v1/reports", map[string]any{"source_id": "inbox-pagination", "title": "Synthetic report"}, 200)
+	collab := owner.call("POST", "/api/v1/collaborations", map[string]any{"report_id": report["id"], "assignee_id": user, "title": "Please review"}, 201)
+	_, err := repo.Pool().Exec(t.Context(), `INSERT INTO notifications(id,team_id,user_id,report_id,kind,title,created_at,read_at)
+	SELECT 'filler-'||i,team_id,$2,id,'comment','Read item',now(),now() FROM reports CROSS JOIN generate_series(1,200) i WHERE id=$1`, report["id"], user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := func(query string) map[string]any { return reader.call("GET", "/api/v1/notifications?"+query, nil, 200) }
+	first := page("view=all")
+	if len(first["items"].([]any)) != 200 || first["unread_count"] != float64(1) || first["response_count"] != float64(1) {
+		t.Fatal("incorrect totals")
+	}
+	next := page("cursor=" + first["next_cursor"].(string))
+	if rows := next["items"].([]any); len(rows) != 1 || rows[0].(map[string]any)["request_id"] != collab["id"] {
+		t.Fatal("pagination lost older request", next)
+	}
+	if rows := page("view=unread")["items"].([]any); len(rows) != 1 || rows[0].(map[string]any)["request_id"] != collab["id"] {
+		t.Fatal("unread request hidden")
+	}
+	reader.call("POST", "/api/v1/notifications/read", map[string]any{}, 200)
+	if len(page("view=unread")["items"].([]any)) != 0 || len(page("view=response")["items"].([]any)) != 1 {
+		t.Fatal("reading resolved business request")
+	}
+	reader.call("PATCH", "/api/v1/collaborations/"+collab["id"].(string), map[string]any{"status": "done"}, 200)
+	if len(page("view=response")["items"].([]any)) != 0 {
+		t.Fatal("closed request remains actionable")
+	}
+	reader.call("GET", "/api/v1/notifications?cursor=invalid", nil, 400)
+}
+
+func TestInboxResponseFollowsTaskAndReplyState(t *testing.T) {
+	owner, reader, _ := assistantFixture(t, "read_workspace", nil)
+	user := reader.call("GET", "/api/v1/auth/me", nil, 200)["user"].(map[string]any)["id"]
+	assertResponse := func(kinds ...string) {
+		t.Helper()
+		page := reader.call("GET", "/api/v1/notifications?view=response", nil, 200)
+		items := page["items"].([]any)
+		if len(items) != len(kinds) || page["response_count"] != float64(len(kinds)) {
+			t.Fatal("unexpected response count", page)
+		}
+		for i, kind := range kinds {
+			if items[i].(map[string]any)["kind"] != kind {
+				t.Fatal("unexpected response kind", items[i])
+			}
+		}
+	}
+	task := owner.call("POST", "/api/v1/todos", map[string]any{"title": "Process delivery", "column_id": "backlog", "source_id": "response-task", "operation_id": store.ID(), "assignee_id": user, "review": map[string]any{"criteria": "Check evidence", "reviewer_id": user}}, 200)
+	path := "/api/v1/todos/" + task["id"].(string)
+	assertResponse("todo-assigned")
+	task = owner.call("PATCH", path, map[string]any{"action": "submit-review", "body": "Ready", "expected_revision": task["revision"], "operation_id": store.ID()}, 200)
+	assertResponse("todo-review", "todo-assigned")
+	reader.call("POST", "/api/v1/notifications/read", map[string]any{}, 200)
+	assertResponse("todo-review", "todo-assigned")
+	task = reader.call("PATCH", path, map[string]any{"action": "request-changes", "body": "Add evidence", "expected_revision": task["revision"], "operation_id": store.ID()}, 200)
+	assertResponse("todo-assigned")
+	owner.call("PATCH", path, map[string]any{"action": "archive", "expected_revision": task["revision"], "operation_id": store.ID()}, 200)
+	assertResponse()
+	report := owner.call("POST", "/api/v1/reports", map[string]any{"source_id": "reply-state", "title": "Delivery"}, 200)
+	comments := "/api/v1/reports/" + report["id"].(string) + "/comments"
+	first := reader.call("POST", comments, map[string]any{"body": "Question"}, 201)
+	reply := owner.call("POST", comments, map[string]any{"body": "Please check", "parent_id": first["id"]}, 201)
+	assertResponse("reply")
+	reader.call("POST", comments, map[string]any{"body": "Checked", "parent_id": reply["id"]}, 201)
+	assertResponse()
+}
+
+func TestActivityContextFollowsSourceVisibility(t *testing.T) {
+	owner, reader, _ := assistantFixture(t, "read_workspace", nil)
+	report := owner.call("POST", "/api/v1/reports", map[string]any{"source_id": "evidence", "title": "Synthetic evidence"}, 200)
+	input := map[string]any{"title": "Sourced document", "body": "Test", "kind": "document", "visibility": "team", "state": "active", "source_id": "visible-history", "operation_id": store.ID(), "sources": []any{map[string]any{"kind": "report", "id": report["id"]}}}
+	entry := owner.call("POST", "/api/v1/context", input, 200)
+	contextPath := "/api/v1/context/" + entry["id"].(string)
+	reader.call("GET", contextPath, nil, 200)
+	feed := func() []any { return reader.call("GET", "/api/v1/activity", nil, 200)["items"].([]any) }
+	if rows := feed(); len(rows) != 2 || rows[0].(map[string]any)["action"] != "context-create" {
+		t.Fatal("source-backed event missing", rows)
+	}
+	owner.call("DELETE", "/api/v1/reports/"+report["id"].(string), map[string]any{"expected_updated_at": report["updated_at"]}, 200)
+	reader.call("GET", contextPath, nil, 404)
+	if rows := feed(); len(rows) != 0 {
+		t.Fatal("feed disagrees with detail visibility")
+	}
+	// Once the invalid reference is removed only the visible revision may reappear.
+	input["sources"] = []any{}
+	input["title"] = "New title"
+	input["action"] = "edit"
+	input["expected_revision"] = entry["revision"]
+	input["operation_id"] = store.ID()
+	owner.call("PATCH", contextPath, input, 200)
+	if rows := feed(); len(rows) != 1 || rows[0].(map[string]any)["title"] != "New title" {
+		t.Fatal("unavailable historical revision reappeared", rows)
+	}
+}

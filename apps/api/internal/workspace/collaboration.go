@@ -32,18 +32,21 @@ type Collaboration struct {
 	Updates    []Update  `json:"updates"`
 }
 type Notification struct {
-	CalendarEventID string     `json:"calendar_event_id,omitempty"`
-	ActorID         string     `json:"actor_id,omitempty"`
-	NeedsResponse   bool       `json:"needs_response,omitempty"`
-	CommentID       string     `json:"comment_id,omitempty"`
-	TodoID          string     `json:"todo_id"`
-	ID              string     `json:"id"`
-	ReportID        string     `json:"report_id"`
-	RequestID       string     `json:"request_id"`
-	Kind            string     `json:"kind"`
-	Title           string     `json:"title"`
-	CreatedAt       time.Time  `json:"created_at"`
-	ReadAt          *time.Time `json:"read_at"`
+	Action            string     `json:"action,omitempty"`
+	ProjectID         string     `json:"project_id,omitempty"`
+	PreviousProjectID string     `json:"previous_project_id,omitempty"`
+	CalendarEventID   string     `json:"calendar_event_id,omitempty"`
+	ActorID           string     `json:"actor_id,omitempty"`
+	NeedsResponse     bool       `json:"needs_response,omitempty"`
+	CommentID         string     `json:"comment_id,omitempty"`
+	TodoID            string     `json:"todo_id"`
+	ID                string     `json:"id"`
+	ReportID          string     `json:"report_id"`
+	RequestID         string     `json:"request_id"`
+	Kind              string     `json:"kind"`
+	Title             string     `json:"title"`
+	CreatedAt         time.Time  `json:"created_at"`
+	ReadAt            *time.Time `json:"read_at"`
 }
 type History struct {
 	ID        string          `json:"id"`
@@ -54,25 +57,22 @@ type History struct {
 	CreatedAt time.Time       `json:"created_at"`
 }
 
-func notify(ctx context.Context, tx pgx.Tx, p identity.Principal, ids []string, report, request, kind, title string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO notifications(id,team_id,user_id,actor_id,report_id,request_id,kind,title,read_at)
-		VALUES($1,$2,$3,$3,$4,$5,$6,$7,now())`, store.ID(), p.TeamID, p.UserID, report, request, "own-"+kind, title)
-	if err != nil {
-		return err
-	}
-	seen := map[string]bool{p.UserID: true}
-	for _, id := range ids {
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		_, err := tx.Exec(ctx, `INSERT INTO notifications(id,team_id,user_id,report_id,request_id,kind,title,actor_id,needs_response)
-   SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 WHERE EXISTS(SELECT 1 FROM memberships WHERE team_id=$2 AND user_id=$3)`, store.ID(), p.TeamID, id, report, request, kind, title, p.UserID, kind == "collaboration" || kind == "reply")
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+type eventDetail struct {
+	action          string
+	previousProject string
+	comment         string
+}
+
+func notify(ctx context.Context, tx pgx.Tx, p identity.Principal, ids []string, report, request, kind, title string, event eventDetail) error {
+	_, err := tx.Exec(ctx, `INSERT INTO notifications
+        (id,team_id,user_id,actor_id,report_id,request_id,kind,title,project_id,event_action,previous_project_id,comment_id,needs_response,read_at)
+        SELECT $1||':'||m.user_id, m.team_id,m.user_id,$3,r.id,$5,
+            CASE WHEN m.user_id=$3 THEN 'own-'||$6 ELSE $6 END,$7,r.project_id,$8,$9,$10,
+            m.user_id<>$3 AND $6='collaboration',CASE WHEN m.user_id=$3 THEN now() END
+        FROM memberships m JOIN reports r ON r.team_id=m.team_id AND r.id=$4
+        WHERE m.team_id=$2 AND (m.user_id=$3 OR m.user_id=ANY($11::text[]))`,
+		store.ID(), p.TeamID, p.UserID, report, request, kind, title, event.action, event.previousProject, event.comment, ids)
+	return err
 }
 func (s *Service) Collaborations(ctx context.Context, p identity.Principal) ([]Collaboration, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT id,report_id,author_id,assignee_id,title,body,status,created_at,updated_at,todo_id FROM collaboration_requests WHERE team_id=$1 AND report_id IN (SELECT id FROM reports WHERE team_id=$1 AND deleted_at IS NULL) ORDER BY updated_at DESC`, p.TeamID)
@@ -150,7 +150,7 @@ func (s *Service) CreateCollaboration(ctx context.Context, p identity.Principal,
 		if _, err = tx.Exec(ctx, `UPDATE reports SET updated_at=$3 WHERE team_id=$1 AND id=$2`, p.TeamID, v.ReportID, v.CreatedAt); err != nil {
 			return err
 		}
-		return notify(ctx, tx, p, []string{v.AssigneeID}, v.ReportID, v.ID, "collaboration", "邀请你协作："+v.Title)
+		return notify(ctx, tx, p, []string{v.AssigneeID}, v.ReportID, v.ID, "collaboration", v.Title, eventDetail{action: "collaboration-create"})
 	})
 	return v, err
 }
@@ -188,7 +188,7 @@ func (s *Service) UpdateCollaboration(ctx context.Context, p identity.Principal,
 		if _, err = tx.Exec(ctx, `UPDATE reports SET updated_at=now() WHERE team_id=$1 AND id=$2`, p.TeamID, v.ReportID); err != nil {
 			return err
 		}
-		return notify(ctx, tx, p, []string{v.AuthorID, v.AssigneeID}, v.ReportID, id, "collaboration", "协作有新进展："+v.Title)
+		return notify(ctx, tx, p, []string{v.AuthorID, v.AssigneeID}, v.ReportID, id, "collaboration", v.Title, eventDetail{action: "collaboration-" + status})
 	})
 }
 func (s *Service) Comment(ctx context.Context, p identity.Principal, c store.Comment, mentions []string) (store.Comment, error) {
@@ -244,11 +244,10 @@ func (s *Service) Comment(ctx context.Context, p identity.Principal, c store.Com
 		if err != nil {
 			return err
 		}
-		if err := notify(ctx, tx, p, ids, c.ReportID, "", "comment", "新评论："+title); err != nil {
+		if err := notify(ctx, tx, p, ids, c.ReportID, "", "comment", title, eventDetail{action: "comment", comment: c.ID}); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE notifications SET comment_id=$3 WHERE team_id=$1 AND report_id=$2 AND kind IN ('comment','own-comment') AND comment_id='' AND created_at=now()`, p.TeamID, c.ReportID, c.ID)
-		if err != nil || parentAuthor == "" || parentAuthor == p.UserID {
+		if parentAuthor == "" || parentAuthor == p.UserID {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE notifications SET kind='reply',needs_response=true
@@ -256,26 +255,6 @@ func (s *Service) Comment(ctx context.Context, p identity.Principal, c store.Com
 		return err
 	})
 	return c, err
-}
-func (s *Service) Inbox(ctx context.Context, p identity.Principal, activity bool) ([]Notification, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id,COALESCE(report_id,''),request_id,kind,title,created_at,read_at,todo_id,actor_id,needs_response,comment_id,calendar_event_id FROM notifications WHERE team_id=$1 AND user_id=$2
-		AND (left(kind,4)='own-')=$3
-		AND (EXISTS (SELECT 1 FROM todo_boards b, jsonb_array_elements(COALESCE(NULLIF(b.document->'tasks','null'::jsonb),'[]'::jsonb)) task
-			WHERE b.team_id=$1 AND task->>'id'=notifications.todo_id) OR EXISTS (SELECT 1 FROM calendar_events e WHERE e.team_id=$1 AND e.id=notifications.calendar_event_id)
-			OR report_id IN (SELECT id FROM reports WHERE team_id=$1 AND deleted_at IS NULL)) AND (comment_id='' OR EXISTS(SELECT 1 FROM comments WHERE id=notifications.comment_id AND deleted_at IS NULL)) ORDER BY created_at DESC,id DESC LIMIT 200`, p.TeamID, p.UserID, activity)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Notification{}
-	for rows.Next() {
-		var v Notification
-		if err = rows.Scan(&v.ID, &v.ReportID, &v.RequestID, &v.Kind, &v.Title, &v.CreatedAt, &v.ReadAt, &v.TodoID, &v.ActorID, &v.NeedsResponse, &v.CommentID, &v.CalendarEventID); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
 }
 func (s *Service) MarkRead(ctx context.Context, p identity.Principal, id string, seen time.Time) error {
 	if seen.IsZero() {
@@ -309,7 +288,7 @@ func (s *Service) Reads(ctx context.Context, p identity.Principal) (map[string]t
 	return out, rows.Err()
 }
 func (s *Service) ReadNotification(ctx context.Context, p identity.Principal, id string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE notifications SET read_at=COALESCE(read_at,now()) WHERE team_id=$1 AND user_id=$2 AND ($3='' OR id=$3)`, p.TeamID, p.UserID, id)
+	_, err := s.Pool.Exec(ctx, `UPDATE notifications SET read_at=now() WHERE team_id=$1 AND user_id=$2 AND read_at IS NULL AND ($3='' OR id=$3)`, p.TeamID, p.UserID, id)
 	return err
 }
 func (s *Service) History(ctx context.Context, p identity.Principal, report string) ([]History, error) {

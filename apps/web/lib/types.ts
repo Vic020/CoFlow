@@ -48,6 +48,10 @@ export type Collaboration = {
   }[];
 };
 export type Notification = {
+  actor_id?: string;
+  action?: string;
+  project_id?: string;
+  previous_project_id?: string;
   calendar_event_id?: string;
   needs_response?: boolean;
   comment_id?: string;
