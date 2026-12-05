@@ -1,6 +1,6 @@
 # CoFlow 版本工作计划
 
-当前版本为 **0.7.2**，见 [0.7.2 发布说明](releases/v0.7.2.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
+当前版本为 **0.7.3**，见 [0.7.3 发布说明](releases/v0.7.3.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
 
 [GitHub Projects 产品路线图](https://github.com/users/Vic020/projects/1)
 
