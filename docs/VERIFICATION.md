@@ -1,6 +1,14 @@
 # 验证记录
 
-更新：2026-11-08（Asia/Shanghai）；当前版本 0.4.3。以下保留各阶段验收历史，其中本地未发布的描述为当时状态。
+以下按验收时间倒序记录结果。各节的版本、发布状态和限制均以当次验收为准。
+
+## 0.7.3 Activity 与收件箱（2026-12-05）
+
+- [Release v0.7.3](https://github.com/Vic020/CoFlow/releases/tag/v0.7.3) 固定源码 `14aff74a26c8eba7bdf912467fd5672575392d8f`。[发布提交的 CI](https://github.com/Vic020/CoFlow/actions/runs/47482433344) 六项检查全部通过，覆盖 Web、两种平台的 Rust CLI 和三组 Go race 与 PostgreSQL 测试。
+- 从 Release 下载 [CLI 工作流](https://github.com/Vic020/CoFlow/actions/runs/47483018100) 发布的 Linux x64 和 macOS arm64 归档，分别核对 SHA-256。在 Apple Silicon 上用安装脚本装入临时目录，`coflow --version` 返回 `0.7.3`。
+- [API 和 Web 镜像](https://github.com/Vic020/CoFlow/actions/runs/47483016897) 均可匿名读取。核对了镜像摘要、Linux amd64 平台、应用版本和源码提交。
+- 团队实例按镜像摘要升级，迁移 025 和健康检查通过。[Pages 演示](https://github.com/Vic020/CoFlow/actions/runs/47483054673) 独立部署。两站的 Activity、Todo、Calendar、CLI 和 Docs 页面均可访问，CLI 指南和命令表与发布源码一致。匿名访问通知、动态和关注接口时，团队实例返回 401，离线演示返回 404。
+- 历史任务评论无法唯一匹配时，通知打开所属任务。详见[版本说明](releases/v0.7.3.md)。
 
 ## 0.4.3 发布与 Pages 部署（2026-11-08）
 
