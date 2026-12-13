@@ -26,7 +26,7 @@
 }
 .brand img {
   width: 38px;
-  height: 31px;
+  height: auto;
 }
 .login {
   display: flex;

@@ -40,6 +40,8 @@ jobs:
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+      - name: Check the Docker entry point
+        run: node --check apps/web/.next/standalone/apps/web/server.js
   cli:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15

@@ -1,6 +1,58 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { demoMeta, publicDemoRequest } from "../apps/web/lib/public-demo.ts";
+import {
+  closeReportURL,
+  reportLinkTarget,
+  reportPreview,
+  reportReadingBody,
+} from "../apps/web/lib/report-preview.ts";
+
+test("Timeline deep links target the intended discussion and preserve filters on close", () => {
+  const query = new URLSearchParams("report=r&request=a&comment=c&filters=1&project=launch");
+  assert.equal(reportLinkTarget(query), "comment-c");
+  query.delete("comment");
+  assert.equal(reportLinkTarget(query), "request-a");
+  assert.equal(closeReportURL(query.toString()), "/?filters=1&project=launch");
+  assert.equal(closeReportURL("?report=r&comment=c"), "/");
+  assert.equal(reportLinkTarget(new URLSearchParams("report=r")), undefined);
+});
+
+test("Timeline summaries show content past repeated headings and code fences", () => {
+  const markdown = [
+    "## 进度",
+    "",
+    "已完成 **布局**。",
+    "~~~sh",
+    "log output",
+    "~~~",
+    "- [x] [预览](https://example.test)",
+    "- [ ] 检查 `source_id`",
+  ].join("\r\n");
+  assert.equal(
+    reportPreview("进度", markdown),
+    "已完成 布局。 预览 · 检查 source_id",
+  );
+  assert.equal(reportPreview("进度", "## 进度\n\n---"), "");
+  assert.equal(reportPreview("日志", "```\nno closing fence"), "");
+  assert.equal(
+    reportPreview("Title", "📦".repeat(500)),
+    "📦".repeat(359) + "…",
+  );
+});
+
+test("the reader only folds an exact leading copy of its title", () => {
+  assert.equal(reportReadingBody("Preview", "\n## Preview\r\nBody"), "Body");
+  for (const body of [
+    "# Details\nBody",
+    "## Preview\n",
+    "Preview\nBody",
+    "    # Preview\nBody",
+    "Body\n## Preview\nMore",
+  ]) {
+    assert.equal(reportReadingBody("Preview", body), body);
+  }
+});
 
 test("public demo uses synthetic identities and returns isolated read copies", async () => {
   assert.equal(demoMeta.team.id, "demo-team");

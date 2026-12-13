@@ -24,7 +24,6 @@ import {
   Check,
   ChevronDown,
   Clock3,
-  ExternalLink,
   Filter,
   Link2,
   Menu,
@@ -47,14 +46,16 @@ import {
   AssistantTrigger,
 } from "./assistant-workspace";
 import { GlobalFilters, useSharedFilters } from "./shared-filters";
-import { Avatar, Agent, Status, Markdown, ReportDetail } from "./report-detail";
+import { Avatar, Status, ReportDetail } from "./report-detail";
+import { closeReportURL, reportLinkTarget, type ReportTarget } from "@/lib/report-preview";
+import { TimelineEntry } from "./timeline-entry";
 import { CalendarWorkspace } from "@/components/calendar-workspace";
 import { StatisticsWorkspace } from "./statistics-workspace";
 import { ContextWorkspace } from "./context-workspace";
 import { TodoBoard } from "@/components/todo-board";
 import { ReportHub, type ReportTab } from "@/components/report-hub";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { TeamSwitcher } from "@/components/team-switcher";
 import { WorkspaceOnboarding } from "@/components/workspace-onboarding";
 import { TokenManager } from "@/components/token-manager";
@@ -80,10 +81,8 @@ import {
   dateKey,
   Meta,
   Report,
-  Member,
   invalidateReadCache,
   request,
-  statuses,
 } from "@/lib/types";
 type Filters = {
   project: string;
@@ -135,6 +134,9 @@ export function Workspace({ children }: { children: React.ReactNode }) {
   const { t: tr, locale, timeZone, date: formatDate } = useI18n();
   const router = useRouter();
   const pathname = usePathname().replace(/\/$/, "") || "/";
+  const search = useSearchParams();
+  const linkedReport = search.get("report");
+  const linkedTarget = reportLinkTarget(search);
   const inboxPage = pathname === "/inbox";
   const assistantPage = pathname === "/assistant";
   const contextPage = pathname === "/context";
@@ -189,7 +191,10 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     [localFilters, shared.filters],
   );
   const [seen, setSeen] = useState<Record<string, string>>({}),
-    [detail, setDetail] = useState<string | null>(null),
+    [detail, setDetail] = useState<{
+      id: string;
+      target?: ReportTarget;
+    } | null>(null),
     [reportTab, setReportTab] = useState<ReportTab | null>(null),
     [nav, setNav] = useState(false),
     [mobileFilters, setMobileFilters] = useState(false),
@@ -199,7 +204,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
-  const linkedTeam = useRef<string | null>(null);
+  const openedLink = useRef<string | null>(null);
   useEffect(() => {
     const user = auth.me?.user;
     if (!user) return;
@@ -236,11 +241,8 @@ export function Workspace({ children }: { children: React.ReactNode }) {
       const version = ++loadVersion.current;
       const current = () =>
         team === activeTeam.current && version === loadVersion.current;
-      if (timelinePage.current && !timelineReady.current) setLoading(true);
-      if (initial) {
-        invalidateReadCache();
-        setLoading(true);
-      }
+      if (timelinePage.current || initial) setLoading(true);
+      if (initial) invalidateReadCache();
       try {
         const read = <T,>(path: string) =>
           request<T>(path, initial ? { cache: "no-store" } : undefined);
@@ -301,6 +303,8 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("coflow:assistant-change", changed);
   }, [load]);
   useEffect(() => {
+    timelineReady.current = false;
+    openedLink.current = null;
     setLocalFilters(initialFilters);
     setScope("all");
     setUnread(false);
@@ -309,6 +313,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     setTrashOpen(false);
     setSeen({});
     setReports([]);
+    setCollaborations([]);
     setTodoIndex([]);
     setTodoCompletions([]);
     setMeta(null);
@@ -328,7 +333,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     if (previousPath.current !== pathname) {
       previousPath.current = pathname;
       setDetail(null);
-      linkedTeam.current = null;
+      openedLink.current = null;
       void load();
     }
   }, [pathname, load]);
@@ -338,44 +343,33 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [notice]);
   useEffect(() => {
-    if (
-      loading ||
-      !timelineReady.current ||
-      !meta ||
-      inboxPage ||
-      statisticsPage ||
-      contextPage ||
-      todoPage ||
-      calendarPage ||
-      credentialsPage ||
-      settingsPage ||
-      newTeamPage
-    )
+    if (pathname !== "/") return;
+    if (!linkedReport) {
+      if (openedLink.current) setDetail(null);
+      openedLink.current = null;
       return;
-    const id = new URL(window.location.href).searchParams.get("report");
-    const key = `${meta.team.id}:${id}`;
-    if (!id || linkedTeam.current === key) return;
-    linkedTeam.current = key;
-    const found = reports.find((r) => r.id === id);
-    if (found) markRead(found);
-    else setNotice("简报不存在、已删除或不属于当前团队");
-  }, [
-    loading,
-    meta,
-    reports,
-    inboxPage,
-    statisticsPage,
-    contextPage,
-    todoPage,
-    calendarPage,
-    credentialsPage,
-    settingsPage,
-    newTeamPage,
-  ]);
+    }
+    if (loading || !timelineReady.current || !meta) return;
+    const key = JSON.stringify([meta.team.id, linkedReport, linkedTarget]);
+    if (openedLink.current === key) return;
+    openedLink.current = key;
+    const found = reports.find((r) => r.id === linkedReport);
+    if (found) markRead(found, linkedTarget);
+    else {
+      setDetail(null);
+      setNotice("简报不存在、已删除或不属于当前团队");
+    }
+  }, [loading, meta, reports, pathname, linkedReport, linkedTarget]);
+  function closeDetail() {
+    setDetail(null);
+    if (pathname === "/" && linkedReport) {
+      router.replace(closeReportURL(window.location.search), { scroll: false });
+    }
+  }
   const member = (id: string) => meta?.members.find((m) => m.id === id);
   const project = (id: string) => meta?.projects.find((p) => p.id === id);
-  const markRead = (r: Report) => {
-    setDetail(r.id);
+  const markRead = (r: Report, target?: ReportTarget) => {
+    setDetail({ id: r.id, target });
     if (meta?.mode !== "local-demo")
       void request(`/reports/${r.id}/read`, {
         method: "POST",
@@ -506,7 +500,33 @@ export function Workspace({ children }: { children: React.ReactNode }) {
       }
     return [...map.entries()].sort(([a], [b]) => b.localeCompare(a));
   }, [filtered, timeZone, view, filteredCompletions, unread, onlyAttention]);
-  const selected = reports.find((r) => r.id === detail);
+  const selected = reports.find((r) => r.id === detail?.id);
+  const taskLabels = useMemo(() => {
+    const columns = new Map(
+      todoColumns.map((column) => [
+        column.id,
+        defaultColumnName(column) ? tr(column.name) : column.name,
+      ]),
+    );
+    return new Map(
+      todoIndex.map((task) => [
+        task.id,
+        [task.title, task.archived ? tr("已归档") : columns.get(task.column_id)]
+          .filter(Boolean)
+          .join(" · "),
+      ]),
+    );
+  }, [todoColumns, todoIndex, tr]);
+  const pendingByReport = useMemo(() => {
+    const pending = new Map<string, { count: number; first: string }>();
+    for (const c of collaborations) {
+      if (c.todo_id || ["done", "cancelled"].includes(c.status)) continue;
+      const entry = pending.get(c.report_id);
+      if (entry) entry.count++;
+      else pending.set(c.report_id, { count: 1, first: c.id });
+    }
+    return pending;
+  }, [collaborations]);
   const today = dateKey(new Date().toISOString(), timeZone);
   const dayLabel = (key: string) => {
     const yesterday = dateKey(
@@ -1352,103 +1372,20 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                         </div>
                       ) : (
                         rows.map((r) => (
-                          <article className="report-row" key={r.id}>
-                            <button
-                              className="report-author"
-                              onClick={() =>
-                                updateFilter("member", r.author_id)
-                              }
-                              aria-label={tr("筛选成员 {0}", {
-                                0: member(r.author_id)?.name,
-                              })}
-                            >
-                              <Avatar member={member(r.author_id)} />
-                              <span>
-                                <strong>
-                                  {member(r.author_id)?.name || tr("成员")}
-                                </strong>
-                                <small>
-                                  {project(r.project_id)?.name || tr("未归属")}
-                                  <span> / </span>
-                                  {reportDomains(r).join(" · ") || tr("未分类")}
-                                </small>
-                              </span>
-                            </button>
-                            <div className="report-content">
-                              <div className="report-meta">
-                                <Agent name={r.agent} />
-                                <time>
-                                  {clock(r.created_at, locale, timeZone)}
-                                </time>
-                                {(!seen[r.id] ||
-                                  Date.parse(seen[r.id]) <
-                                    Date.parse(r.updated_at)) && (
-                                  <i
-                                    className="unread-dot"
-                                    title={tr("未读")}
-                                  />
-                                )}
-                              </div>
-                              <button
-                                className="report-title"
-                                onClick={() => markRead(r)}
-                              >
-                                {r.title}
-                              </button>
-                              <div className="todo-report-badges">
-                                {(r.todo_ids || []).map((id) => {
-                                  const task = todoIndex.find(
-                                      (t) => t.id === id,
-                                    ),
-                                    column = todoColumns.find(
-                                      (c) => c.id === task?.column_id,
-                                    );
-                                  return (
-                                    <Link key={id} href={`/todo?todo=${id}`}>
-                                      {task?.title || tr("任务详情")} ·{" "}
-                                      {column
-                                        ? defaultColumnName(column)
-                                          ? tr(column.name)
-                                          : column.name
-                                        : tr("未完成")}
-                                      {task?.archived
-                                        ? ` · ${tr("已归档")}`
-                                        : ""}
-                                    </Link>
-                                  );
-                                })}
-                              </div>
-                              <p>{r.body.split("\n")[0]}</p>
-                              <div className="report-links">
-                                {r.links.map((l, i) => (
-                                  <a
-                                    href={l.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    key={i}
-                                  >
-                                    <ExternalLink size={13} />
-                                    {l.title || tr("交付链接")}
-                                  </a>
-                                ))}
-                              </div>
-                            </div>
-                            <div className="report-state">
-                              <Status value={r.status} />
-                              <button onClick={() => markRead(r)}>
-                                <MessageCircle size={14} />
-                                {tr("{count} 条评论", {
-                                  count: r.comments.length,
-                                })}
-                                {collaborations.some(
-                                  (c) =>
-                                    c.report_id === r.id &&
-                                    !c.todo_id &&
-                                    !["done", "cancelled"].includes(c.status),
-                                ) && <small>{tr("· 有待办协作")}</small>}
-                              </button>
-                            </div>
-                          </article>
+                          <TimelineEntry
+                            key={r.id}
+                            report={r}
+                            author={member(r.author_id)}
+                            project={project(r.project_id)?.name}
+                            unread={
+                              !seen[r.id] ||
+                              Date.parse(seen[r.id]) < Date.parse(r.updated_at)
+                            }
+                            pending={pendingByReport.get(r.id)}
+                            taskLabels={taskLabels}
+                            onAuthor={() => updateFilter("member", r.author_id)}
+                            onOpen={(target) => markRead(r, target)}
+                          />
                         ))
                       )}
                     </section>
@@ -1644,9 +1581,9 @@ export function Workspace({ children }: { children: React.ReactNode }) {
         </DialogContent>
       </Dialog>
       <Dialog
-        open={!!detail}
+        open={!!selected && !!meta}
         onOpenChange={(open) => {
-          if (!open) setDetail(null);
+          if (!open) closeDetail();
         }}
       >
         <DialogContent className="detail-dialog">
@@ -1654,6 +1591,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
             <ReportDetail
               key={selected.id}
               report={selected}
+              openTarget={detail?.target}
               collaborations={collaborations.filter(
                 (c) => c.report_id === selected.id,
               )}
@@ -1661,7 +1599,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
               onChange={() => void load()}
               onSaved={setNotice}
               onDeleted={() => {
-                setDetail(null);
+                closeDetail();
                 void load();
                 setNotice("简报已移至回收站");
               }}

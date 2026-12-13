@@ -233,10 +233,16 @@ test("request transport invalidates on writes, bypasses token reads and synchron
   };
   let calls = 0,
     revision = 1,
+    switched = false,
     failWrite = false,
     unauthorized = false;
   globalThis.fetch = async (url, init) => {
     calls++;
+    if (switched)
+      return new Response(JSON.stringify({ error: "switched" }), {
+        status: 409,
+        headers: { "X-CoFlow-Session-Changed": "1" },
+      });
     if (unauthorized)
       return new Response(JSON.stringify({ error: "expired" }), {
         status: 401,
@@ -301,7 +307,16 @@ test("request transport invalidates on writes, bypasses token reads and synchron
   unauthorized = true;
   await assert.rejects(request("/todo-board"), /expired/);
   assert.equal(unauthorizedEvents, 1);
+  const guarded = { headers: { "X-CoFlow-CLI-User": "member", "X-CoFlow-CLI-Team": "team" } };
+  await assert.rejects(request("/assistant/activity-digest", guarded), /expired/);
+  assert.equal(unauthorizedEvents, 2);
+  await assert.rejects(request("/meta", { headers: { Authorization: "Bearer synthetic" } }), /expired/);
+  assert.equal(unauthorizedEvents, 2);
   unauthorized = false;
+  switched = true;
+  await assert.rejects(request("/assistant/activity-digest", guarded), /switched/);
+  assert.equal(sessionEvents, 2);
+  switched = false;
   const after401 = calls;
   await request("/meta");
   await request("/meta");

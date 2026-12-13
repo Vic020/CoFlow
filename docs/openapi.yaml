@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.7.3
+  version: 0.7.4
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -983,6 +983,96 @@ paths:
       responses:
         '200': {description: Saved this member's choice within the current team, after validating access.}
         '404': {$ref: '#/components/responses/Error'}
+  /assistant/activity-digest:
+    get:
+      summary: Read the signed-in member's private Activity brief for this workspace
+      security: [{sessionCookie: []}]
+      description: |
+        Returns login boundaries, settings, entry_due, next scheduled time, pending work,
+        latest run, sections and reviewed card IDs. A section has from, to, updated,
+        count and cards. Cards have id, title, summary, next, priority and visible sources.
+        Cards with inaccessible evidence are omitted and their section is marked stale.
+        Attention and Data include current snapshots. Reading never queues a model call.
+      parameters:
+        - name: progress
+          in: query
+          description: Return only run metadata, or a null run if none exists.
+          schema: {type: integer, enum: [1]}
+      responses:
+        '200': {description: Private brief with no-store caching.}
+  /assistant/activity-digest/settings:
+    put:
+      security: [{sessionCookie: []}]
+      summary: Save a verified model and optional personal Activity brief triggers
+      description: |
+        Login and first entry are mutually exclusive. Each covers (previous login, current login],
+        with a 24-hour fallback. Daily briefs start at the last successful daily cutoff or
+        24 hours earlier for a first run. Triggers default to off. A changed model revision
+        requires explicit reselection. Use an empty config_id to turn off an unavailable model.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clock, zone, revision]
+              properties:
+                config_id: {type: string}
+                config_revision: {type: integer, minimum: 0}
+                login: {type: boolean, default: false}
+                entry: {type: boolean, default: false}
+                daily: {type: boolean, default: false}
+                clock: {type: string, description: Local 24-hour HH:mm}
+                zone: {type: string, description: IANA time zone}
+                revision: {type: integer, minimum: 0}
+      responses:
+        '200': {description: Saved.}
+        '409': {description: Reload the current settings revision.}
+  /assistant/activity-digest/run:
+    post:
+      security: [{sessionCookie: []}]
+      summary: Queue a full or single-section Activity brief
+      description: |
+        Manual runs include changes through request time. When entry_due is true the
+        browser may request entry=true with the saved model and no module, once per
+        login. Duplicate entry requests and requests from older sessions have no effect.
+        To retry the latest partial or failed run, send its retry_id without entry or
+        module. Only unfinished sections run again, with the original time boundaries.
+        Attention and Data still use current snapshots. The model receives bounded
+        excerpts and no tools. Failed sections keep the previous successful content.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [config_id, config_revision]
+              properties:
+                config_id: {type: string}
+                config_revision: {type: integer}
+                entry: {type: boolean, default: false}
+                retry_id: {type: string, description: ID of the current failed or partial run.}
+                module: {type: string, enum: [attention, timeline, todo, calendar, context, discussion, data]}
+      responses:
+        '202': {description: Accepted. Read the private brief for progress.}
+        '409': {description: Another brief is pending or running, or the retry is no longer current.}
+  /assistant/activity-digest/review:
+    put:
+      security: [{sessionCookie: []}]
+      summary: Mark or unmark a private card as reviewed without changing the source task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, read]
+              properties:
+                id: {type: string}
+                read: {type: boolean}
+      responses:
+        '200': {description: Review progress saved.}
+        '404': {description: Unknown or replaced card.}
   /assistant/behavior:
     get:
       summary: Read personal assistant behavior across workspaces

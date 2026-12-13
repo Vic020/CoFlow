@@ -57,6 +57,7 @@ func requirePrincipal(cfg Config) gin.HandlerFunc {
 		}
 		if user, team := c.GetHeader("X-CoFlow-CLI-User"), c.GetHeader("X-CoFlow-CLI-Team"); user != "" || team != "" {
 			if p.Kind != "session" || user != p.UserID || team != p.TeamID {
+				c.Header("X-CoFlow-Session-Changed", "1")
 				fail(c, &identity.Error{Status: 409, Message: "账号或空间已切换，请重新查看请求"})
 				c.Abort()
 				return

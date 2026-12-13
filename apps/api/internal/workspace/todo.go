@@ -1194,6 +1194,13 @@ func reclassifyTodos(ctx context.Context, tx pgx.Tx, p identity.Principal, kind 
 			recordTodo(p, t, before, "classification")
 		}
 	}
+	var at time.Time
+	if len(b.Contexts) > 0 {
+		at, err = contextRevisionTime(ctx, tx)
+		if err != nil {
+			return err
+		}
+	}
 	for i := range b.Contexts {
 		x := &b.Contexts[i]
 		changed := false
@@ -1215,7 +1222,7 @@ func reclassifyTodos(ctx context.Context, tx pgx.Tx, p identity.Principal, kind 
 			x.Domains = ds
 		}
 		if changed {
-			contextHistory(p, x, "classification")
+			contextHistory(p, x, "classification", at)
 		}
 	}
 	// A project merge never broadens a grant to all destination tasks.

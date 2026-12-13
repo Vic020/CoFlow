@@ -216,13 +216,13 @@ async function transport<T>(path: string, init?: RequestInit): Promise<T> {
       message = (await res.json()).error || message;
     } catch {}
     if (
-      res.status === 401 &&
+      (res.status === 401 || (res.status === 409 && res.headers.get("X-CoFlow-Session-Changed") === "1")) &&
       !path.startsWith("/auth/") &&
-      !init?.headers &&
+      !new Headers(init?.headers).has("authorization") &&
       typeof window !== "undefined"
     ) {
       setReadCacheScope(null);
-      window.dispatchEvent(new Event("coflow:unauthorized"));
+      window.dispatchEvent(new Event(res.status === 401 ? "coflow:unauthorized" : "coflow:session-changed"));
     }
     throw new ApiError(message, res.status);
   }

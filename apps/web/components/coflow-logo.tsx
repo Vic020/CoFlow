@@ -7,8 +7,9 @@ export function CoFlowLogo() {
     <Image
       src={`${publicBasePath}/brand/coflow-logo.svg`}
       alt=""
-      width={40}
+      width={48}
       height={32}
+      className="coflow-logo"
       unoptimized
     />
   );

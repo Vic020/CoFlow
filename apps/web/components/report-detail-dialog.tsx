@@ -1,8 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, LoaderCircle } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { reportLinkTarget } from "@/lib/report-preview";
+import { Check } from "lucide-react";
+import { ContentSkeleton, LoadingStatus } from "./ui/loading-status";
 import {
+  ApiError,
   request,
   type Meta,
   type Report,
@@ -30,6 +34,7 @@ export function ReportDetailDialog({
   onChange: () => void;
 }) {
   const { t: tr } = useI18n();
+  const search = useSearchParams();
   const [report, setReport] = useState<Report | null>(null);
   const [collaborations, setCollaborations] = useState<Collaboration[]>([]);
   const [error, setError] = useState("");
@@ -50,7 +55,12 @@ export function ReportDetailDialog({
       if (!current) return;
       if (detail.status === "fulfilled") setReport(detail.value);
       else {
-        setReport(null);
+        if (
+          detail.reason instanceof ApiError &&
+          [401, 403, 404, 409].includes(detail.reason.status)
+        ) {
+          setReport(null);
+        }
         setError(detail.reason.message);
       }
       if (requests.status === "fulfilled")
@@ -101,28 +111,28 @@ export function ReportDetailDialog({
           </div>
         )}
         {report ? (
-          <ReportDetail
-            report={report}
-            meta={meta}
-            collaborations={collaborations}
-            onChange={refresh}
-            onSaved={setNotice}
-            onDeleted={() => {
-              onClose();
-              onChange();
-            }}
-          />
+          <>
+            <LoadingStatus active={loading} />
+            <ReportDetail
+              report={report}
+              openTarget={reportLinkTarget(search)}
+              meta={meta}
+              collaborations={collaborations}
+              onChange={refresh}
+              onSaved={setNotice}
+              onDeleted={() => {
+                onClose();
+                onChange();
+              }}
+            />
+          </>
         ) : (
           <div className="detail-body">
             <DialogTitle className="detail-title">{tr("简报详情")}</DialogTitle>
             <DialogDescription className="sr-only">
               {tr("查看简报内容与讨论。")}
             </DialogDescription>
-            {loading && (
-              <span role="status" aria-label={tr("加载中…")}>
-                <LoaderCircle className="calendar-loading-icon" size={20} />
-              </span>
-            )}
+            {loading && <ContentSkeleton variant="timeline" rows={2} />}
           </div>
         )}
         {notice && (

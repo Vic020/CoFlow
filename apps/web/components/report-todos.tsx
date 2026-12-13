@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { Circle, CircleCheck, Archive } from "lucide-react";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
+import { ContentSkeleton } from "./ui/loading-status";
 import {
   Dialog,
   DialogContent,
@@ -21,11 +23,12 @@ export function ReportTodos({
   meta: Meta;
   onChange: () => void;
 }) {
-  const { t: tr } = useI18n();
+  const { t: tr, locale } = useI18n();
   const [creationSource, setCreationSource] = useState(() =>
     crypto.randomUUID(),
   );
   const [tasks, setTasks] = useState<Todo[]>([]),
+    [loading, setLoading] = useState(!!report.todo_ids?.length),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [open, setOpen] = useState(false),
@@ -35,6 +38,8 @@ export function ReportTodos({
     [assignee, setAssignee] = useState("");
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setError("");
     Promise.all(
       (report.todo_ids || []).map((id) => request<Todo>(`/todos/${id}`)),
     )
@@ -43,18 +48,38 @@ export function ReportTodos({
       })
       .catch((e) => {
         if (active) setError(e.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
   }, [report.id, report.updated_at, JSON.stringify(report.todo_ids)]);
   return (
-    <section className="todo-reports">
-      <h3>{tr("关联任务")}</h3>
+    <section className="todo-reports" aria-busy={loading}>
+      <h3>
+        {tr("关联任务")}
+        <small>{(report.todo_ids?.length || 0).toLocaleString(locale)}</small>
+      </h3>
+      {loading && !tasks.length && !!report.todo_ids?.length && (
+        <ContentSkeleton rows={1} />
+      )}
       {tasks.map((t) => (
         <Link key={t.id} href={`/todo?todo=${t.id}`}>
-          {t.title} ·{" "}
-          {tr(t.archived ? "已归档" : t.completed_at ? "已完成" : "未完成")}
+          {t.archived ? (
+            <Archive size={14} />
+          ) : t.completed_at ? (
+            <CircleCheck size={14} />
+          ) : (
+            <Circle size={14} />
+          )}
+          <span>
+            {t.title}
+            <small>
+              {tr(t.archived ? "已归档" : t.completed_at ? "已完成" : "未完成")}
+            </small>
+          </span>
         </Link>
       ))}
       <Button
@@ -78,9 +103,11 @@ export function ReportTodos({
       >
         {tr("创建任务")}
       </Button>
-      {(report.author_id === meta.current_user || meta.role === "admin") && (
-        <p className="muted">{tr("编辑简报可关联已有任务。")}</p>
-      )}
+      {!tasks.length &&
+        !loading &&
+        (report.author_id === meta.current_user || meta.role === "admin") && (
+          <p className="muted">{tr("编辑简报可关联已有任务。")}</p>
+        )}
       {error && (
         <p role="alert" className="error-text">
           {tr(error)}

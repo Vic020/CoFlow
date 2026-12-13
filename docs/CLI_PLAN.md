@@ -2,9 +2,11 @@
 
 日常使用请看 [CoFlow Skill 的 CLI 指南](../skills/coflow/references/cli.md) 和 [完整命令表](../skills/coflow/references/cli-commands.md)。修改 `apps/cli/commands.json` 后运行 `node scripts/sync-cli-reference.mjs` 并一并提交生成文件。文档检查和 Web 构建都会核对命令表。已安装的 CLI 用 `coflow help --json` 查询该版本实际支持的命令。
 
-建议作为 0.7 的主线。CLI 是 CoFlow 的完整产品入口，人可以在终端操作，Agent 可以按同一套命令和协议代办。验收目标是：网页上用户有权完成的产品操作，都有对应的 CLI 命令，或者可以从终端发起并由本人确认。CLI 使用现有 Go 业务服务、对象权限和审计记录。
+0.7 已交付用户与 Agent 共用的 Rust CLI。后续逐项核对网页操作的覆盖情况，支持从终端直接执行或发起请求交由本人确认。CLI 使用现有 Go 业务服务、对象权限和审计记录。
 
 当前 `apps/cli` 提供 Rust 1.83+ 源码和独立的 `coflow` 可执行文件，支持 OAuth 2.0 设备授权和团队绑定的 Agent Token。已接通身份核验、工作区、Todo、Timeline、Calendar、Context、Data 和交接查询。项目与领域管理、账号管理、助手和回收站可从 CLI 生成请求，再由登录用户在网页执行。
+
+[0.8](https://github.com/Vic020/CoFlow/milestone/5) 计划在现有收件箱命令之外支持[查询 Activity 和管理关注](https://github.com/Vic020/CoFlow/issues/8)，并允许原提交人从终端[查询网页审批状态和结果](https://github.com/Vic020/CoFlow/issues/9)。两项均待开发，排期见[版本工作计划](ROADMAP.md)。
 
 ## 身份与授权
 

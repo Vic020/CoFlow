@@ -1,11 +1,12 @@
 "use client";
+import { ActivityDigest } from "./activity-digest";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { activityGroups, activityHref, activityTitle, type ActivityEntry, type InboxPage } from "@/lib/activity";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { activityFollowsChanged, listActivityFollows, setActivityFollow, type ActivityFollow } from "@/lib/activity-follows";
-import { Bell, Check, Inbox, RefreshCw, Star } from "lucide-react";
+import { Bell, Check, Inbox, RefreshCw, Sparkles, Star } from "lucide-react";
 import { request, type Meta } from "@/lib/types";
 import { Button } from "./ui/button";
 import { ContentSkeleton, LoadingStatus } from "./ui/loading-status";
@@ -14,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 
 const views = [
   ["recent", "最近动态"],
+  ["summary", "AI 总结"],
   ["starred", "星标动态"],
   ["all", "收件箱"],
   ["unread", "未读消息"],
@@ -57,7 +59,7 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
     };
   }, [demo]);
   useEffect(() => {
-    if (demo) return;
+    if (demo || view === "summary") return;
     let active = true;
     generation.current++;
     setLoadingMore(false);
@@ -164,7 +166,7 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
   return (
     <section className="personal-inbox" aria-label="Activity">
       <Dialog open={manage} onOpenChange={setManage}>
-        {headerTarget && createPortal(
+        {view !== "summary" && headerTarget && createPortal(
           <>
             <LoadingStatus active={!demo && loading && items !== undefined} />
             <Button variant="ghost" size="icon" disabled={demo || loading}
@@ -218,16 +220,17 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
           {views.map(([id, label]) => (
             <button key={id} type="button" className={view === id ? "active" : ""}
               aria-pressed={view === id} onClick={() => setView(id)}>
-              {t(label)}{page && id === "unread" ? ` (${page.unread_count})` : page && id === "response" ? ` (${page.response_count})` : ""}
+              {id === "summary" && <Sparkles size={14} aria-hidden="true" />}{t(label)}{page && id === "unread" ? ` (${page.unread_count})` : page && id === "response" ? ` (${page.response_count})` : ""}
             </button>
           ))}
         </div>
-        {!feedView && (
+        {view !== "summary" && !feedView && (
           <button className="trash-toggle" type="button" disabled={demo || busy || !page?.unread_count} onClick={() => void mark("")}>
             {t("全部标为已读")}
           </button>
         )}
       </div>
+      {view === "summary" ? <ActivityDigest key={meta.team.id+":"+meta.current_user} meta={meta} header={headerTarget} /> : <>
       {error && (
         <p className="error-text" role="alert">
           {t(error)}
@@ -253,6 +256,7 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
         items && <p className="muted">{t(view === "starred" ? "暂无星标相关动态。" : feedView ? "最近没有符合条件的动态。" : "这个列表暂时没有消息。")}</p>
       )}
       {!feedView && page?.next_cursor && <Button size="sm" variant="outline" disabled={loading || loadingMore} onClick={() => void loadMore()}>{t("加载更多")}</Button>}
+      </>}
     </section>
   );
 }

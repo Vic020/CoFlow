@@ -1,5 +1,7 @@
 # 可续跑的手动发布工具
 
+收到「标准上线」「完整上线」等口令时，先按[上线口令与执行清单](RELEASE_PROFILES.md)选择步骤。口令由 Agent 识别。版本整理、提交、CLI 附件、业务验收和排期需要在 runner 外处理。
+
 入口为 [`scripts/release/run.mjs`](../scripts/release/run.mjs)。它减少 GitHub 页面操作、重复查询和 Agent 重读日志；版本、公开提交审查及当次发布／部署／上报授权仍由维护者决定。不会自动改版本、暂存文件、创建提交、建立定时任务或添加发布触发器。
 
 ## 公开逻辑与私有配置
@@ -51,7 +53,7 @@ CLI 附件按 [CLI 发布说明](CLI_RELEASE.md) 单独构建和上传。`--rele
 | `--ci` | 等待同源码、main、push 事件、指定 CI 工作流成功；失败即停 |
 | `--release` | 校验或新建固定标签及正式 Release，正文读取该提交中的版本发布说明 |
 | `--images` | 手动触发 images.yml，复用 run；匿名核验 GHCR 内容摘要与 amd64 平台 |
-| `--pages` | 独立触发 pages.yml，核对规范六文件与源码一致，确认 API 为 404 |
+| `--pages` | 独立触发 pages.yml，核对 Skill 入口、该提交的全部 Markdown 参考文件和 OpenAPI，确认 `/api/v1/meta` 为 404 |
 | `--server` | 调用仅本机存在的服务器适配；必须返回当前版本／源码的已验证证据 |
 | `--report` | 调用本机上报适配；遵守私有配置中的部署前提及当前项目绑定 |
 

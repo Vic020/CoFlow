@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"coflow/api/internal/identity"
@@ -19,6 +20,7 @@ type ActivityFollow struct {
 }
 
 type ActivityItem struct {
+	Excerpt           string    `json:"-"`
 	Action            string    `json:"action,omitempty"`
 	RequestID         string    `json:"request_id,omitempty"`
 	PreviousProjectID string    `json:"previous_project_id,omitempty"`
@@ -34,6 +36,15 @@ type ActivityItem struct {
 	ContextID         string    `json:"context_id,omitempty"`
 	Starred           bool      `json:"starred"`
 	CreatedAt         time.Time `json:"created_at"`
+}
+
+// Sensitive fields are never needed for a model summary. Drop the whole
+// field on a match, including multiline keys and text following a token.
+func BriefingText(s string) string {
+	if contextSecret.MatchString(s) {
+		return "[redacted]"
+	}
+	return s
 }
 
 func (s *Service) ActivityFollows(ctx context.Context, p identity.Principal) ([]ActivityFollow, error) {
@@ -88,6 +99,17 @@ func (s *Service) SetActivityFollow(ctx context.Context, p identity.Principal, k
 }
 
 func (s *Service) RecentActivity(ctx context.Context, p identity.Principal, view string) ([]ActivityItem, error) {
+	now := time.Now()
+	limit := 200
+	return s.activityBetween(ctx, p, view, now.Add(-30*24*time.Hour), now, &limit)
+}
+
+// Digest generation uses the same visibility checks as the feed without its
+// presentation limits. A boundary event belongs to just one login interval.
+func (s *Service) ActivityBetween(ctx context.Context, p identity.Principal, from, to time.Time) ([]ActivityItem, error) {
+	return s.activityBetween(ctx, p, "recent", from, to, nil)
+}
+func (s *Service) activityBetween(ctx context.Context, p identity.Principal, view string, from, to time.Time, limit *int) ([]ActivityItem, error) {
 	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
@@ -96,20 +118,30 @@ func (s *Service) RecentActivity(ctx context.Context, p identity.Principal, view
 	rows, err := tx.Query(ctx, `
 		WITH board AS (SELECT document FROM todo_boards WHERE team_id=$1),
 		tasks AS (
-			SELECT task->>'id' AS id, task->'comments' AS comments
+			SELECT task->>'id' AS id, task->'comments' AS comments,task
 			FROM board CROSS JOIN LATERAL jsonb_array_elements(NULLIF(document->'tasks','null')) task
 		),
 		events AS (
 			SELECT n.id, CASE WHEN COALESCE(c.parent_id,'')<>'' THEN 'comment-reply' ELSE substr(n.kind,5) END AS kind, n.title, n.actor_id,
 				n.project_id,
 				COALESCE(r.id,'') AS report_id, COALESCE(t.id,'') AS todo_id, n.comment_id,
-				COALESCE(e.id,'') AS calendar_event_id, n.created_at,n.event_action,n.request_id,n.previous_project_id
+				COALESCE(e.id,'') AS calendar_event_id, n.created_at,n.event_action,n.request_id,n.previous_project_id,
+       CASE WHEN $6::integer IS NULL THEN left(COALESCE(
+        c.body,(SELECT tc->>'body' FROM jsonb_array_elements(NULLIF(t.comments,'null')) tc WHERE tc->>'id'=n.comment_id LIMIT 1),
+        CASE WHEN cr.updated_at <= $5 THEN cr.body END,
+        CASE WHEN n.request_id='' AND n.comment_id='' AND r.updated_at <= $5 THEN r.body END,
+        CASE WHEN (t.task->>'updated_at')::timestamptz <= $5 AND n.comment_id='' THEN
+          concat_ws(' ', NULLIF(t.task->'schedule','null')::text, t.task->>'due_date', t.task->>'body') END,
+        CASE WHEN (e.document->>'updated_at')::timestamptz <= $5 THEN
+          concat_ws(' ', (e.document->'schedule')::text, e.document->>'body') END,
+        ''),320) ELSE '' END AS excerpt
 			FROM notifications n
 			LEFT JOIN tasks t ON t.id=n.todo_id
 			LEFT JOIN reports r ON r.team_id=n.team_id AND r.id=n.report_id AND r.deleted_at IS NULL
 			LEFT JOIN calendar_events e ON e.team_id=n.team_id AND e.id=n.calendar_event_id
-			LEFT JOIN comments c ON c.id=n.comment_id AND c.report_id=r.id AND c.deleted_at IS NULL
-			WHERE n.team_id=$1 AND left(n.kind,4)='own-' AND n.created_at >= now()-interval '30 days'
+			LEFT JOIN collaboration_requests cr ON cr.team_id=n.team_id AND cr.id=n.request_id
+            LEFT JOIN comments c ON c.id=n.comment_id AND c.report_id=r.id AND c.deleted_at IS NULL
+			WHERE n.team_id=$1 AND left(n.kind,4)='own-' AND n.created_at > $4 AND ($6::integer IS NOT NULL OR n.created_at <= $5)
 				AND (t.id IS NOT NULL OR r.id IS NOT NULL OR e.id IS NOT NULL) AND (n.comment_id='' OR c.id IS NOT NULL OR EXISTS (
                         SELECT 1 FROM jsonb_array_elements(NULLIF(t.comments,'null')) tc
                         WHERE tc->>'id'=n.comment_id AND tc->>'deleted'='false'))
@@ -121,14 +153,14 @@ func (s *Service) RecentActivity(ctx context.Context, p identity.Principal, view
                 SELECT 1 FROM todo_follows f WHERE f.team_id=$1 AND f.user_id=$2 AND f.todo_id=events.todo_id) AS starred
 			FROM events
 			UNION ALL
-			SELECT 'starred-report:'||r.id,'starred-report',r.title,r.author_id,r.project_id,r.id,'','','',f.followed_at,'','','',true
+			SELECT 'starred-report:'||r.id,'starred-report',r.title,r.author_id,r.project_id,r.id,'','','',f.followed_at,'','','','',true
 			FROM activity_follows f JOIN reports r ON r.team_id=f.team_id AND r.id=f.target_id AND r.deleted_at IS NULL
 			WHERE $3='starred' AND f.team_id=$1 AND f.user_id=$2 AND f.kind='report'
 				AND NOT EXISTS (SELECT 1 FROM events WHERE report_id=r.id)
 		)
-		SELECT id,kind,title,actor_id,project_id,report_id,todo_id,comment_id,calendar_event_id,event_action,request_id,previous_project_id,starred,created_at
+		SELECT id,kind,title,actor_id,project_id,report_id,todo_id,comment_id,calendar_event_id,event_action,request_id,previous_project_id,starred,created_at,excerpt
 		FROM scoped WHERE $3='recent' OR ($3='starred' AND starred) OR ($3='mine' AND actor_id=$2)
-		ORDER BY created_at DESC,id DESC LIMIT 200`, p.TeamID, p.UserID, view)
+		ORDER BY created_at DESC,id DESC LIMIT $6`, p.TeamID, p.UserID, view, from, to, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +168,7 @@ func (s *Service) RecentActivity(ctx context.Context, p identity.Principal, view
 	out := []ActivityItem{}
 	for rows.Next() {
 		var item ActivityItem
-		if err := rows.Scan(&item.ID, &item.Kind, &item.Title, &item.ActorID, &item.ProjectID, &item.ReportID, &item.TodoID, &item.CommentID, &item.CalendarEventID, &item.Action, &item.RequestID, &item.PreviousProjectID, &item.Starred, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Kind, &item.Title, &item.ActorID, &item.ProjectID, &item.ReportID, &item.TodoID, &item.CommentID, &item.CalendarEventID, &item.Action, &item.RequestID, &item.PreviousProjectID, &item.Starred, &item.CreatedAt, &item.Excerpt); err != nil {
 			return nil, err
 		}
 		out = append(out, item)
@@ -145,7 +177,7 @@ func (s *Service) RecentActivity(ctx context.Context, p identity.Principal, view
 		return nil, err
 	}
 	rows.Close()
-	contextEvents, err := s.contextActivity(ctx, tx, p, view)
+	contextEvents, err := s.contextActivity(ctx, tx, p, view, from, to, limit == nil)
 	if err != nil {
 		return nil, err
 	}
@@ -156,25 +188,24 @@ func (s *Service) RecentActivity(ctx context.Context, p identity.Principal, view
 		}
 		return out[i].CreatedAt.After(out[j].CreatedAt)
 	})
-	if len(out) > 200 {
-		out = out[:200]
+	if limit != nil && len(out) > *limit {
+		out = out[:*limit]
 	}
 	return out, tx.Commit(ctx)
 }
 
 // Use the same current-entry and historical-source checks as the Context reader.
 // Read the board, follows and event rows from one consistent snapshot.
-func (s *Service) contextActivity(ctx context.Context, tx pgx.Tx, p identity.Principal, view string) ([]ActivityItem, error) {
+func (s *Service) contextActivity(ctx context.Context, tx pgx.Tx, p identity.Principal, view string, cutoff, until time.Time, includeBody bool) ([]ActivityItem, error) {
 	var board TodoBoard
-	var cutoff time.Time
+
 	var projects, members []string
 	err := tx.QueryRow(ctx, `SELECT jsonb_build_object('contexts',document->'contexts','tasks',
       (SELECT jsonb_agg(jsonb_build_object('id',t->'id','revision',t->'revision','archived',t->'archived'))
        FROM jsonb_array_elements(NULLIF(document->'tasks','null')) t)),
-      now()-interval '30 days',
       ARRAY(SELECT target_id FROM activity_follows WHERE team_id=$1 AND user_id=$2 AND kind='project'),
       ARRAY(SELECT target_id FROM activity_follows WHERE team_id=$1 AND user_id=$2 AND kind='member')
-      FROM todo_boards WHERE team_id=$1`, p.TeamID, p.UserID).Scan(&board, &cutoff, &projects, &members)
+      FROM todo_boards WHERE team_id=$1`, p.TeamID, p.UserID).Scan(&board, &projects, &members)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -202,7 +233,7 @@ func (s *Service) contextActivity(ctx context.Context, tx pgx.Tx, p identity.Pri
 			return nil, err
 		}
 		for i, h := range visible.History {
-			if h.Unavailable || h.At.Before(cutoff) || view == "mine" && h.ActorID != p.UserID {
+			if h.Unavailable || !h.At.After(cutoff) || includeBody && h.At.After(until) || view == "mine" && h.ActorID != p.UserID {
 				continue
 			}
 			action := "context-" + h.Action
@@ -224,12 +255,145 @@ func (s *Service) contextActivity(ctx context.Context, tx pgx.Tx, p identity.Pri
 			if view == "starred" && !starred {
 				continue
 			}
-			out = append(out, ActivityItem{
+			excerpt := ""
+			if includeBody {
+				body := []rune(h.Body)
+				excerpt = string(body[:min(len(body), 320)])
+			}
+			out = append(out, ActivityItem{Excerpt: excerpt,
 				ID: fmt.Sprintf("context:%s:%d", entry.ID, h.Revision), Kind: "context", Action: action,
 				Title: h.Title, ActorID: h.ActorID, ProjectID: h.ProjectID, PreviousProjectID: previousProject,
 				ContextID: entry.ID, Starred: starred, CreatedAt: h.At,
 			})
 		}
 	}
+	return out, nil
+}
+
+// ActivitySignals describes current issues separately from historical changes.
+// Project only what is needed; never send the board, private histories or keys.
+func (s *Service) ActivitySignals(ctx context.Context, p identity.Principal, now time.Time) ([]ActivityItem, error) {
+	var b TodoBoard
+	var zone string
+	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	err = tx.QueryRow(ctx, `SELECT timezone, jsonb_build_object('contexts',(
+ SELECT jsonb_agg(x - ARRAY['history','body']) FROM jsonb_array_elements(NULLIF(b.document->'contexts','null')) x),
+ 'tasks',(
+ SELECT jsonb_agg(t - ARRAY['history','links','comments','body']) FROM jsonb_array_elements(NULLIF(b.document->'tasks','null')) t))
+ FROM teams LEFT JOIN todo_boards b ON b.team_id=teams.id WHERE teams.id=$1`, p.TeamID).Scan(&zone, &b)
+	if err != nil {
+		return nil, err
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, err
+	}
+	today := now.In(loc).Format("2006-01-02")
+	var out []ActivityItem
+	active, unassigned, overdue, stalled := 0, 0, 0, 0
+	reviews := make(map[string]bool)
+	for _, t := range b.Tasks {
+		if t.Archived || t.CompletedAt != nil || !p.AllowsTodo(t.ID, t.ProjectID) {
+			continue
+		}
+		active++
+		kind := "gap"
+		var reasons []string
+		if t.AssigneeID == "" {
+			unassigned++
+		}
+		if t.Review != nil && t.Review.State == "pending" && t.Review.ReviewerID == p.UserID {
+			kind = "review"
+			reviews[t.ID] = true
+			reasons = append(reasons, "awaiting your acceptance")
+		}
+		if blocked(&b, t) {
+			reasons = append(reasons, "blocked")
+		}
+		late := t.DueDate != "" && t.DueDate < today
+		if x := t.Schedule; x != nil {
+			if x.EndDate != "" && x.EndDate < today {
+				late = true
+			}
+			if at, e := time.Parse(time.RFC3339, x.EndAt); e == nil && at.Before(now) {
+				late = true
+			}
+		}
+		if late {
+			overdue++
+			reasons = append(reasons, "overdue")
+		}
+		if t.UpdatedAt.Before(now.Add(-7 * 24 * time.Hour)) {
+			stalled++
+			reasons = append(reasons, "no recorded task update for 7 days")
+		}
+		if len(reasons) == 0 {
+			continue
+		}
+		out = append(out, ActivityItem{ID: kind + ":" + t.ID, Kind: kind, Action: strings.Join(reasons, ", "), Title: t.Title, TodoID: t.ID, ProjectID: t.ProjectID, CreatedAt: t.UpdatedAt})
+	}
+	for _, raw := range b.Contexts {
+		if raw.State == "archived" || !contextVisible(p, raw) {
+			continue
+		}
+		entry, e := s.safeContext(ctx, tx, p, &b, raw, false)
+		if errors.Is(e, store.ErrNotFound) {
+			continue
+		}
+		if e != nil {
+			return nil, e
+		}
+		var action string
+		switch {
+		case entry.State == "expired":
+			action = "Context expired " + entry.ValidUntil
+		case entry.State == "pending":
+			action = "Context pending confirmation"
+		case entry.NeedsReview:
+			action = "Context needs review"
+		default:
+			continue
+		}
+		out = append(out, ActivityItem{ID: fmt.Sprintf("check:%s:%d", entry.ID, entry.Revision), Kind: "gap", Title: entry.Title, Action: action, ContextID: entry.ID, ProjectID: entry.ProjectID, CreatedAt: entry.UpdatedAt})
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	page, err := s.Inbox(ctx, p, "response", "", 200)
+	if err != nil {
+		return nil, err
+	}
+	responses := page.Response
+	for {
+		for _, n := range page.Items {
+			// Keep one actionable card per review, without hiding comments.
+			if reviews[n.TodoID] && (n.Kind == "todo-review" || n.Kind == "todo-assigned") {
+				continue
+			}
+			out = append(out, ActivityItem{ID: "response:" + n.ID, Kind: "attention", Action: "needs response: " + n.Kind, ActorID: n.ActorID, ProjectID: n.ProjectID, Title: n.Title, CreatedAt: n.CreatedAt, ReportID: n.ReportID, CommentID: n.CommentID, RequestID: n.RequestID, TodoID: n.TodoID, CalendarEventID: n.CalendarEventID})
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		page, err = s.Inbox(ctx, p, "response", page.NextCursor, 200)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var actions int
+	if err = s.Pool.QueryRow(ctx, `SELECT count(*) FROM assistant_actions a
+ JOIN assistant_conversations c ON c.id=a.conversation_id
+ WHERE a.team_id=$1 AND a.owner_id=$2 AND a.state='pending'
+ AND c.deleted_at IS NULL AND c.archived_at IS NULL`, p.TeamID, p.UserID).Scan(&actions); err != nil {
+		return nil, err
+	}
+	if actions > 0 {
+		out = append(out, ActivityItem{ID: "assistant", Kind: "assistant", Action: "pending AI confirmations", Title: fmt.Sprint(actions), CreatedAt: now})
+	}
+	out = append(out, ActivityItem{ID: "data", Kind: "data", Action: "current task totals", Title: fmt.Sprintf("open=%d, unassigned=%d, overdue=%d, unchanged for 7 days=%d, needs response=%d", active, unassigned, overdue, stalled, responses), CreatedAt: now})
 	return out, nil
 }

@@ -129,7 +129,7 @@ func TestCLIDeviceAuthorization(t *testing.T) {
 	r.Header.Set("X-CoFlow-CLI-Team", otherTeam.(string))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	if w.Code != 409 {
+	if w.Code != 409 || w.Header().Get("X-CoFlow-Session-Changed") != "1" {
 		t.Fatal("browser review did not check the expected identity")
 	}
 

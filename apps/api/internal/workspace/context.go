@@ -361,9 +361,21 @@ func contextAgent(p identity.Principal) string {
 	}
 	return ""
 }
-func contextHistory(p identity.Principal, x *ContextEntry, action string) {
+
+// Activity events and login boundaries use PostgreSQL time. Use the same
+// clock for Context revisions even when the API host clock differs.
+func contextRevisionTime(ctx context.Context, tx pgx.Tx) (time.Time, error) {
+	if tx == nil {
+		return time.Now().UTC(), nil
+	} // in-memory demo
+	var at time.Time
+	err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&at)
+	return at.UTC(), err
+}
+
+func contextHistory(p identity.Principal, x *ContextEntry, action string, at time.Time) {
 	x.Revision++
-	x.UpdatedAt = time.Now().UTC()
+	x.UpdatedAt = at
 	x.History = append(x.History, ContextRevision{ParentID: x.ParentID, SupersededBy: x.SupersededBy, ProjectID: x.ProjectID, Domains: append([]string{}, x.Domains...), Kind: x.Kind, ValidFrom: x.ValidFrom, ValidUntil: x.ValidUntil, State: x.State, ReviewOn: x.ReviewOn, Agent: contextAgent(p), Visibility: x.Visibility, Revision: x.Revision, ActorID: p.UserID, ActorKind: p.Kind, Action: action, At: x.UpdatedAt, Title: x.Title, Body: x.Body, Sources: append([]ContextSource{}, x.Sources...)})
 }
 func (s *Service) ChangeContext(ctx context.Context, p identity.Principal, id string, in ContextInput) (ContextEntry, error) {
@@ -386,6 +398,10 @@ func (s *Service) ChangeContext(ctx context.Context, p identity.Principal, id st
 			}
 			out, e = s.safeContext(ctx, tx, p, b, *current, true)
 			return e
+		}
+		at, err := contextRevisionTime(ctx, tx)
+		if err != nil {
+			return err
 		}
 		var x *ContextEntry
 		if id != "" {
@@ -423,7 +439,7 @@ func (s *Service) ChangeContext(ctx context.Context, p identity.Principal, id st
 			if len(b.Contexts) >= 1000 {
 				return identity.Invalid("当前团队 Context 已达 1000 条，请先整理")
 			}
-			b.Contexts = append(b.Contexts, ContextEntry{Agent: contextAgent(p), ID: store.ID(), CreatorID: p.UserID, SourceID: in.SourceID, CreatedAt: time.Now().UTC()})
+			b.Contexts = append(b.Contexts, ContextEntry{Agent: contextAgent(p), ID: store.ID(), CreatorID: p.UserID, SourceID: in.SourceID, CreatedAt: at})
 			x = &b.Contexts[len(b.Contexts)-1]
 		}
 		switch in.Action {
@@ -458,7 +474,7 @@ func (s *Service) ChangeContext(ctx context.Context, p identity.Principal, id st
 			if e := s.validateWiki(ctx, tx, p, b, *target); e != nil {
 				return e
 			}
-			contextHistory(p, target, "merge-sources")
+			contextHistory(p, target, "merge-sources", at)
 			x.State = "archived"
 			x.SupersededBy = target.ID
 		case "", "edit", "confirm", "review":
@@ -535,7 +551,7 @@ func (s *Service) ChangeContext(ctx context.Context, p identity.Principal, id st
 		default:
 			return identity.Invalid("Context 操作无效")
 		}
-		contextHistory(p, x, in.Action)
+		contextHistory(p, x, in.Action, at)
 		var e error
 		out, e = s.safeContext(ctx, tx, p, b, *x, true)
 		if e != nil {

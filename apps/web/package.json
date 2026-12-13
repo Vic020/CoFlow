@@ -1,7 +1,8 @@
 {
   "name": "@coflow/web",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",
@@ -11,7 +12,7 @@
     "prebuild": "node ../../scripts/sync-agent-assets.mjs"
   },
   "dependencies": {
-    "next": "16.4.2",
+    "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "lucide-react": "latest",

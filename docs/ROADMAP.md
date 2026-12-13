@@ -1,6 +1,6 @@
 # CoFlow 版本工作计划
 
-当前版本为 **0.7.3**，见 [0.7.3 发布说明](releases/v0.7.3.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
+当前版本为 **0.7.4**，见 [0.7.4 发布说明](releases/v0.7.4.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
 
 [GitHub Projects 产品路线图](https://github.com/users/Vic020/projects/1)
 
@@ -18,8 +18,21 @@
 | 0.4 | AI 助手 | 通过对话串联各模块；团队共用与个人 API 配置，适配 DeepSeek、GLM、OpenAI／Codex 等服务 |
 | 0.5 | Context 知识库 | 从简报、看板与日历沉淀重点、决策和约束，为团队与 AI 提供可追溯的长期上下文 |
 | 0.6 | 数据统计 | 按团队、项目、领域、成员与 Agent 来源查看进展、任务流转及交付趋势，回溯原始记录 |
+| 0.7 | CLI 与 Activity | 通过 Rust CLI 接入团队，关注项目、成员、简报和任务，分享只读助手会话 |
 
-不预设发布日期，按验收结果推进。
+0.7.4 增加 Activity 个人 AI 总结和 Timeline 分栏阅读。CLI 查询动态、管理关注和回查网页审批仍属于 0.8 的验收范围。
+
+## 后续双周计划
+
+2026-12-13 复核。每个功能版本两周，每周安排一项尚未交付的功能。日期按上海时间计算，含首尾两天。两项均通过验收后再决定是否发布。
+
+| 里程碑 | 第一周 | 第二周 | 计划验收日 |
+| --- | --- | --- | --- |
+| [0.8 · CLI 动态与审批回查](https://github.com/Vic020/CoFlow/milestone/5) | 12/14–12/20 [查询 Activity 与管理关注](https://github.com/Vic020/CoFlow/issues/8) | 12/21–12/27 [查询网页审批状态与结果](https://github.com/Vic020/CoFlow/issues/9) | 2026-12-27 |
+| [0.9 · MCP 授权与团队 AI 预算](https://github.com/Vic020/CoFlow/milestone/6) | 12/28–01/03 [远程 MCP OAuth 连接与撤销](https://github.com/Vic020/CoFlow/issues/10) | 01/04–01/10 [团队 AI 共用配置用量预算](https://github.com/Vic020/CoFlow/issues/11) | 2027-01-10 |
+| [0.10 · Data 知识指标与导出](https://github.com/Vic020/CoFlow/milestone/7) | 01/11–01/17 [Context 复核和有效性指标](https://github.com/Vic020/CoFlow/issues/12) | 01/18–01/24 [按当前筛选导出 CSV](https://github.com/Vic020/CoFlow/issues/13) | 2027-01-24 |
+
+[跨版本专项验收](https://github.com/Vic020/CoFlow/milestone/1)保留三项开放工作。真实模型与联网服务、不同工具与成员的协作、异地网络与容量测试分别等待对应的账号、授权或测试环境就绪，再单独排期。已交付的版本不重复占用开发甘特。
 
 ## 0.2 · Todo 协同交付
 
@@ -151,9 +164,9 @@
 
 ## 0.4 · AI 助手
 
-首版纳入 0.4.0，发布与部署结果独立记录，详见 [AI 助手使用与实现边界](ASSISTANT_V0.4.md)。包含独立页／侧面板、三个常见任务、团队／个人配置、DeepSeek／GLM 的 Chat Completions 与 OpenAI／Codex 的 Responses 协议适配，以及查询和待确认的任务创建／排期／简报操作。真实服务商账户仍待验证；已支持 SSE 正文流式及完整回复切换，其余原生协议、预算统计和全模块管理继续按下列范围推进，其余范围仍需独立验收。
+首版纳入 0.4.0，发布与部署结果独立记录，详见 [AI 助手使用与实现边界](ASSISTANT_V0.4.md)。包含独立页／侧面板、三个常见任务、团队／个人配置、DeepSeek／GLM 的 Chat Completions 与 OpenAI／Codex 的 Responses 协议适配，以及查询和待确认的任务创建／排期／简报操作。已支持 SSE 正文流式及完整回复切换。真实服务商的测试范围见下方协作闭环。
 
-0.4.0 已纳入历史搜索／分页／归档恢复、版本化任务模板、默认草稿的持久定时执行，以及经过清单授权的远程只读 MCP Client，范围见 [助手工作流](ASSISTANT_NEXT_STEPS.md)。真实账户联调、OAuth、外部写入和对外 MCP Server 仍未开通；本次首版不代表全部扩展方向已经实现。
+0.4.0 已纳入历史搜索／分页／归档恢复、版本化任务模板、默认草稿的持久定时执行，以及经过清单授权的远程只读 MCP Client，范围见 [助手工作流](ASSISTANT_NEXT_STEPS.md)。远程 MCP 的 OAuth 授权、外部写入和对外 MCP Server 仍未开通。
 
 ### 目标与入口
 
@@ -232,12 +245,12 @@ AI 使用与网页相同的业务接口，支持增删改查（CRUD），实际�
 | P0 | 助手任务推进 | 0.4.1 起提供：移动、完成、重开、转派、评论确认卡；复用原 Todo 修订／幂等／权限，新增接续与推进模板，不改旧模板版本 |
 | P0 | Agent 增量反馈 | 0.4.1 起提供：能力发现、模块权限过滤的变化游标；事务提交与读取串行、分页可恢复，不消耗网页未读状态 |
 | P0 | 跨会话接续 | 0.4.1 起提供：指定项目／任务的有限事实与近期反馈；明确摘录、截断、权限缺失及原对象来源，外部 Skill 与内置助手共用 |
-| P0 | 真实工具验收 | 待验收：自己的 DeepSeek／GLM／OpenAI 账号、实际 MCP，以及两个 Coding Agent 跨会话读取反馈、复用 Todo、处理冲突、成果回链；不得以模拟测试替代 |
+| P0 | 真实工具验收 | 已完成一次 DeepSeek 只读统计查询和同一成员两个 Codex 会话的接续验证。其余[服务商与联网场景](https://github.com/Vic020/CoFlow/issues/1)、[跨工具与跨成员协作](https://github.com/Vic020/CoFlow/issues/2)继续单独验收 |
 | P1 | 验收与交接 | 0.4.1 起提供：可选验收标准／单验收人，提交、撤回、通过／退回及证据历史；通过后完成，阻止其他完成路径绕过，详见 [任务验收](TODO_ACCEPTANCE.md) |
 | P1 | 轻量阻塞依赖 | 0.5.0：前置任务、等待成员、解除条件、循环检测及完成保护，不自动排程，见 [Context 与协作](CONTEXT.md) |
 | P1 | 持续委托记录 | 0.5.0：任务／项目、成员、编辑／推进／评论／排期、有效期和撤销；逐次复核原权限，不含提醒／分配／外部 Agent 执行，见 [Context 与协作](CONTEXT.md) |
 
-完成本批必要能力与真实工具验收后推进 0.5；后续新服务商、OAuth、复杂编排和完整对外 MCP Server 不阻塞协作闭环。团队共用服务的预算限额在扩大使用前单独设计，现有限流不等于日／月预算。
+阻塞依赖和持续委托已随 [0.5](https://github.com/Vic020/CoFlow/milestone/2) 交付。远程 MCP OAuth 和团队共用配置的用量预算排在 0.9。
 
 ## 0.5 · Context 团队上下文
 
@@ -293,7 +306,7 @@ Context 是团队主动维护的长期知识库，也是 AI 助手可检索、�
 
 ## 0.6 · 数据统计
 
-首版纳入 0.6.0，见 [统计手册与准确口径](STATISTICS.md)。真实厂商／外部工具兼容及容量上限不因本批实现自动验收。
+[0.6 首版](https://github.com/Vic020/CoFlow/milestone/3)已交付，见[统计手册与准确口径](STATISTICS.md)。合成样本已验证统计与来源下钻，[异地网络与容量测试](https://github.com/Vic020/CoFlow/issues/3)仍待验收。
 
 ### 目标与首版范围
 
@@ -345,6 +358,8 @@ Context 是团队主动维护的长期知识库，也是 AI 助手可检索、�
 - 0.2 先完成稳定的 Todo 模型及操作接口，0.3 在其上扩展日期和视图，0.4 复用这些接口执行 AI 工具操作，避免另建一套业务与权限系统；0.5 在现有事实来源上沉淀长期上下文，并复用助手工具和权限机制；0.6 基于前述事实与历史事件提供可追溯统计，不另建业务状态。
 - 每一阶段同步更新协议、Skill 下载副本、变更日志与验证记录；通过验收后再安排实际发版。
 
-## 0.7 · CoFlow CLI
+## 0.7 · CoFlow CLI 与 Activity
 
-先建设供用户与 Agent 共用的终端入口。CLI 使用用户身份和实际授权，在 Go 统一检查权限。先打通日常交付，再按网页能力清单补齐各模块操作。[CLI 实施计划](CLI_PLAN.md)
+[0.7](https://github.com/Vic020/CoFlow/milestone/4) 已交付 Rust CLI、设备登录、多空间切换、网页审批、Activity 和可撤销的只读会话分享。Go 统一检查身份和权限。详见 [CLI 实施计划](CLI_PLAN.md)。
+
+[0.7.1](releases/v0.7.1.md) 至 [0.7.3](releases/v0.7.3.md) 完善了安装、凭证和网页动态，包括关注任务、来源可见性、跨项目历史及待回应筛选。终端查询动态、管理关注和回查审批结果保留在 0.8。

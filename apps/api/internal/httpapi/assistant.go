@@ -150,7 +150,9 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 		}
 		c.JSON(200, v)
 	})
+	registerActivityDigest(g, s, aiLimit)
 	if cfg.AIWorkerContext != nil {
+		go s.RunDigestWorker(cfg.AIWorkerContext)
 		go s.RunScheduler(cfg.AIWorkerContext)
 	}
 	g.GET("/jobs", func(c *gin.Context) {

@@ -1,6 +1,16 @@
 import type { NextConfig } from "next";
+import path from "node:path";
+
+// Keep the Docker entry point at standalone/apps/web/server.js even when a
+// parent directory contains another lockfile. Next can load this config as CJS or ESM.
+const root = path.resolve(
+  typeof __dirname === "string" ? __dirname : import.meta.dirname,
+  "../..",
+);
 const demo = process.env.NEXT_PUBLIC_COFLOW_PUBLIC_DEMO === "true";
 const config: NextConfig = {
+  outputFileTracingRoot: root,
+  turbopack: { root },
   output: demo ? "export" : "standalone",
   distDir: demo ? ".next-pages" : process.env.COFLOW_WEB_DIST_DIR || ".next",
   ...(demo

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { digestTiles, nextTile } from "../apps/web/lib/activity-digest.ts";
 import { activityGroups, activityHref, activityTitle } from "../apps/web/lib/activity.ts";
 
 const edit = { id: "event", context_id: "doc", created_at: "2026-11-20T12:00:00Z", actor_id: "author", kind: "context", action: "context-edit", title: "First draft" };
@@ -23,4 +24,24 @@ test("only consecutive edits to the same object by the same actor collapse", () 
   const entries = [edit, {...edit, action:"rename"}, {...edit,actor_id:"other"}, edit, {...edit,created_at:"2026-11-20T11:50:00Z"}, {...edit,action:"context-create"}];
   assert.deepEqual(activityGroups(entries).map(group => group.length), [2,1,1,1,1]);
   assert.deepEqual(activityGroups(entries).flat(), entries);
+});
+
+test("AI brief groups by priority and preserves module refresh windows", () => {
+  const board = { sections: {
+    timeline: {from:"before", to:"login", updated:"morning", cards:[{id:"a",priority:"progress"}]},
+    todo: {from:"before", to:"now", updated:"afternoon", cards:[{id:"b",priority:"gap"}, {id:"c",priority:"attention"}]},
+    data: {cards:[{id:"d",priority:"highlight"}]},
+  }};
+  assert.deepEqual(digestTiles(board,"all").map(c=>c.id),["c","b","d","a"]);
+  assert.deepEqual(digestTiles(board,"todo").map(c=>[c.id,c.to]),[["c","now"],["b","now"]]);
+  assert.equal(digestTiles(board,"timeline")[0].to,"login");
+  assert.deepEqual(digestTiles(board,"context"),[]);
+});
+
+test("focus review skips finished cards, wraps and returns to tiles", () => {
+  const ids = ["a","b","c","d"];
+  assert.equal(nextTile(ids,"a",["b"]), "c");
+  assert.equal(nextTile(ids,"d",["a","c"]), "b");
+  assert.equal(nextTile(ids,"d",["a","b","c"]), "");
+  assert.equal(nextTile(["a"],"a",[]), "");
 });
