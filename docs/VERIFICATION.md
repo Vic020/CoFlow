@@ -2,6 +2,21 @@
 
 以下按验收时间倒序记录结果。各节的版本、发布状态和限制均以当次验收为准。
 
+## 0.7.6 AI 后台任务、排期与 Context 阅读（2026-12-14）
+
+- [Release v0.7.6](https://github.com/Vic020/CoFlow/releases/tag/v0.7.6) 固定源码 `56ac6aad90e191e330bbc44236f741c4536f1249`。[源码 CI](https://github.com/Vic020/CoFlow/actions/runs/49144668585) 的 Web、两平台 Rust CLI 和三组 Go race 与 PostgreSQL 检查均通过。
+- 在隔离 PostgreSQL 上用合成账号从 0.7.5 升级、回退并再次升级，验证原会话、任务阻塞关系、简报回链和日历记录。新版本的提取预览返回对应来源并拒绝匿名访问。迁移 027 新增后台任务表及个人用量设置。
+- 使用合成账号和模拟响应，检查中英文界面、桌面与窄屏、慢响应、逐轮查看、刷新重连及暂停后继续。修复排期确认兼容性后，原有中断重放用例、Go 全量测试和 AI 相关并发检查通过。未在正式站触发付费模型，真实服务商兼容性和线上失败率变化仍需单独验证。
+- [CLI 构建](https://github.com/Vic020/CoFlow/actions/runs/49145432965) 的 Linux x64 和 macOS arm64 归档从 Release 重新下载后均通过 SHA-256 校验。Apple Silicon 临时安装后，`coflow --version` 返回 `0.7.6`。
+- [镜像构建](https://github.com/Vic020/CoFlow/actions/runs/49145482614)（第 1 次执行）的两个公开镜像已匿名核对索引、Linux amd64 清单、配置摘要、版本和源码。团队实例按摘要升级，备份完整解码、业务记录与配置保留、27 项迁移校验和及备份定时器检查通过。
+- [Pages 部署](https://github.com/Vic020/CoFlow/actions/runs/49145461816) 后，在[离线演示](https://vic020.github.io/CoFlow/)用浏览器核对 AI 入口、Context 预览、Timeline 详情及 Activity 总结提示，未观察到业务 API 请求。团队实例核对登录边界，用 CLI 只读核对任务、简报、交接和排期。两站共 54 项 HTTP 检查通过，覆盖 Skill 全部参考文件、OpenAPI、安装脚本及匿名访问边界。
+- Wiki 的七组双语页面均存在，路线图内容落后于仓库。[公开 Projects](https://github.com/users/Vic020/projects/1) 仍将 0.5 Context 和 0.6 数据统计列为 Todo。本轮未修改这两处。升级与回退见[版本说明](releases/v0.7.6.md)。
+
+| 组件 | 镜像摘要 |
+| --- | --- |
+| API | `ghcr.io/vic020/coflow-api@sha256:09acc68f96f7b642ac74616f8ce705bdada1f3610083795950bd400974b2cb20` |
+| Web | `ghcr.io/vic020/coflow-web@sha256:10057a671fe47fce48ceb2086c6bb0f7028779a8c08438d87f0416aa500ebab7` |
+
 ## 0.7.5 AI 对话恢复与 Context 提取（2026-12-13）
 
 - [Release v0.7.5](https://github.com/Vic020/CoFlow/releases/tag/v0.7.5) 固定源码 `e4e6be8f3141ab9eabe30baa012ee6aaa7f57b52`。[源码 CI](https://github.com/Vic020/CoFlow/actions/runs/49125411860) 的 Web、两平台 Rust CLI 和三组 Go race 与 PostgreSQL 检查均通过。
