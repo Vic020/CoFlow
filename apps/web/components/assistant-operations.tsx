@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { ChevronRight, LoaderCircle } from "lucide-react";
+import type { AIConversation } from "@/lib/assistant";
 import { request } from "@/lib/types";
 import { publicDemo } from "@/lib/runtime";
 import {
@@ -11,6 +12,7 @@ import {
   type ContextOperationInput,
   failureCount,
 } from "@/lib/ai-operations";
+import { RunDetails } from "./assistant-run";
 import { useAssistant } from "./assistant-provider";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
@@ -26,6 +28,7 @@ export function useAIOperations(identity: string) {
         window.dispatchEvent(new Event("coflow:assistant-change"));
       },
       publicDemo,
+      identity.startsWith("team:"),
     );
   const current = store.current;
   useEffect(() => {
@@ -40,14 +43,29 @@ export function useAIOperations(identity: string) {
         sessionStorage.setItem(key, JSON.stringify(current.snapshot()));
       } catch {}
     };
-    return () => current.dispose();
+    let active = true;
+    const sync = () => {
+      if (active) void current.syncTasks().catch(() => {});
+    };
+    sync();
+    const timer = setInterval(() => {
+      if (active && current.watching)
+        void current.syncTasks(true).catch(() => {});
+    }, 1400);
+    window.addEventListener("focus", sync);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", sync);
+      current.dispose();
+    };
   }, [current, identity]);
   return {
     operations: current.records,
     startOperation: (v: ContextOperationInput) => current.start(v),
     stopOperation: (id: string) => current.stop(id),
     retryOperation: (id: string) => current.retry(id),
-    canRetryOperation: (id: string) => current.runtimes.has(id),
+    canRetryOperation: (id: string) => current.canRetry(id),
   };
 }
 export function OperationProgress() {
@@ -83,11 +101,13 @@ export function OperationProgress() {
   const step = job.steps.find((s) => s.state === "running");
   const processed = job.completed + failureCount(job);
   const label = t(
-    job.status === "stopping"
-      ? "正在停止"
-      : job.kind === "organize"
-        ? "AI 整理"
-        : "AI 提取",
+    job.rateLimited
+      ? "限流中，稍后自动继续"
+      : job.status === "stopping"
+        ? "正在停止"
+        : job.kind === "organize"
+          ? "AI 整理"
+          : "AI 提取",
   );
   const count =
     job.total > 0
@@ -124,6 +144,53 @@ const statuses = {
   stopped: "已停止",
   unconfirmed: "状态待确认",
 } as const;
+// Only read the saved explanation on demand. Polling and browser storage
+// never receive the text of every source conversation.
+function SourceConversation({
+  id,
+  onOpen,
+}: {
+  id: string;
+  onOpen: () => void;
+}) {
+  const ai = useAssistant();
+  const { t } = useI18n();
+  const [reply, setReply] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  return (
+    <details
+      onToggle={async (e) => {
+        if (!e.currentTarget.open || loading || reply) return;
+        setLoading(true);
+        setError("");
+        try {
+          const conversation = await request<AIConversation>(
+            "/assistant/conversations/" + encodeURIComponent(id),
+            { cache: "no-store" },
+          );
+          setReply(conversation.turns?.[0]?.reply || "");
+        } catch (e) {
+          setError((e as Error).message);
+        } finally {
+          setLoading(false);
+        }
+      }}
+    >
+      <summary>{t("处理说明")}</summary>
+      {reply && <p className="ai-operation-reply">{reply}</p>}
+      {error && <p role="alert">{t(error)}</p>}
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={ai.busy || loading}
+        onClick={() => void ai.openConversation(id).then(onOpen)}
+      >
+        {t("查看助手记录")}
+      </Button>
+    </details>
+  );
+}
 export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
   const ai = useAssistant(),
     { t: tr, date } = useI18n();
@@ -160,7 +227,13 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
                 })}
               </small>
               <span className="ai-operation-state" role="status">
-                {tr(v.queued ? "正在排队" : statuses[v.status])}
+                {tr(
+                  v.rateLimited
+                    ? "限流中，稍后自动继续"
+                    : v.queued
+                      ? "正在排队"
+                      : statuses[v.status],
+                )}
               </span>
               <time dateTime={v.started_at}>
                 {date(v.started_at, { hour: "2-digit", minute: "2-digit" })}
@@ -219,13 +292,19 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
             {v.demo && (
               <p className="muted">{tr("离线演示：未调用真实 AI。")}</p>
             )}
-            {v.status === "failed" && v.saved > 0 && (
-              <p>
-                {tr("已保留 {count} 条保存结果，可单独重试失败项。", {
-                  count: v.saved,
-                })}
-              </p>
+            {v.status === "failed" &&
+              v.saved > 0 &&
+              ai.canRetryOperation(v.id) && (
+                <p>
+                  {tr("已保留 {count} 条保存结果，可单独重试失败项。", {
+                    count: v.saved,
+                  })}
+                </p>
+              )}
+            {!!v.tokens && (
+              <small>{tr("累计 {count} Token", { count: v.tokens })}</small>
             )}
+            <RunDetails events={v.events} />
             <div className="ai-operation-steps">
               <h4>{tr("任务明细（{count} 项）", { count: v.steps.length })}</h4>
               {!v.steps.length ? (
@@ -294,6 +373,18 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
                               {tr("未收到保存结果，可到原页面核对。")}
                             </p>
                           )}
+                        {step.replan && (
+                          <p className="muted">
+                            {tr("请返回来源页面，核对已保存的内容后重新选择。")}
+                          </p>
+                        )}
+                        {step.conversation_id && (
+                          <SourceConversation
+                            id={step.conversation_id}
+                            key={step.conversation_id}
+                            onOpen={onOpen}
+                          />
+                        )}
                         {v.total > 1 && step.reply && (
                           <details>
                             <summary>{tr("处理说明")}</summary>

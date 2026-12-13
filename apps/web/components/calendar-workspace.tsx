@@ -20,8 +20,7 @@ import {
   Pencil,
   CalendarDays,
 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { Markdown } from "./markdown";
 import { useSharedFilters } from "./shared-filters";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
@@ -1845,11 +1844,7 @@ function CalendarEventDialog({
               {meta.members.find((m) => m.id === initial.assignee_id)?.name ||
                 tr("未分配")}
             </p>
-            <div className="todo-detail-markdown">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                {initial.body}
-              </ReactMarkdown>
-            </div>
+            <Markdown allowImages>{initial.body}</Markdown>
             <div className="calendar-related">
               {(initial.todo_ids || []).map((id) => (
                 <Link key={id} href={`/todo?todo=${id}`}>

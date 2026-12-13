@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
+import { reportPreview } from "@/lib/report-preview";
 import { createPortal } from "react-dom";
 import { useSearchParams } from "next/navigation";
 import { ContextExploreView } from "./context-explore";
@@ -9,8 +9,7 @@ import type { KnowledgeGraph } from "@/lib/context-graph";
 import { Plus, Search, RotateCw } from "lucide-react";
 import { ContextAIAction } from "./context-ai-action";
 import { ContextDirectory, ContextDocument } from "./context-wiki";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { ContextReader } from "./context-reader";
 import { SelectMenu } from "./ui/select-menu";
 import { useI18n } from "./i18n-provider";
 import { useSharedFilters } from "./shared-filters";
@@ -37,6 +36,8 @@ export function ContextDialog({
   initial,
   meta,
   onClose,
+  opening,
+  onOpen,
   onSaved,
   capture = false,
   initialEditing = false,
@@ -45,12 +46,15 @@ export function ContextDialog({
   initial: ContextEntry;
   meta: Meta;
   onClose: () => void;
+  opening: boolean;
+  onOpen: (id: string, onFailure: (message: string) => void) => void;
   onSaved?: (v: ContextEntry) => void;
   capture?: boolean;
   initialEditing?: boolean;
   nodes?: ContextNode[];
 }) {
-  const { t: tr, date } = useI18n();
+  const { t: tr } = useI18n();
+  const [linkError, setLinkError] = useState("");
   const [available, setAvailable] = useState(true);
   const [value, setValue] = useState(initial),
     [editing, setEditing] = useState(!initial.id || initialEditing),
@@ -175,6 +179,7 @@ export function ContextDialog({
       setBusy(false);
     }
   }
+  const reading = available && !editing;
   return (
     <Dialog
       open
@@ -182,15 +187,32 @@ export function ContextDialog({
         if (!o && !busy) onClose();
       }}
     >
-      <DialogContent className="info-dialog context-dialog">
-        <DialogTitle className="modal-title">
-          {!available
-            ? tr("Context 不可用")
-            : value.id
-              ? value.title
-              : tr("新建 Context")}
-        </DialogTitle>
-        <DialogDescription className="modal-description">
+      <DialogContent
+        onOpenAutoFocus={(event) => {
+          // A read-only document can have its first link or table far below the title.
+          if (reading && event.currentTarget instanceof HTMLElement) {
+            event.preventDefault();
+            event.currentTarget.focus({ preventScroll: true });
+          }
+        }}
+        className={
+          reading
+            ? "detail-dialog context-reader-dialog"
+            : "info-dialog context-dialog"
+        }
+      >
+        {!reading && (
+          <DialogTitle className="modal-title">
+            {!available
+              ? tr("Context 不可用")
+              : value.id
+                ? value.title
+                : tr("新建 Context")}
+          </DialogTitle>
+        )}
+        <DialogDescription
+          className={reading ? "sr-only" : "modal-description"}
+        >
           {tr("可追溯的背景、决定与约束")}
         </DialogDescription>
         {error && (
@@ -206,6 +228,7 @@ export function ContextDialog({
                       "/context/" + value.id,
                     );
                     setValue(v);
+                    setAvailable(true);
                     setEditing(false);
                     setError("");
                   } catch (e) {
@@ -541,69 +564,21 @@ export function ContextDialog({
             </div>
           </form>
         ) : (
-          <>
-            <div className="context-meta">
-              <span>{tr(contextKinds[value.kind])}</span>
-              <span>{tr(contextStates[value.state])}</span>
-              <span>
-                {tr(value.visibility === "personal" ? "仅自己" : "团队")}
-              </span>
-              {value.needs_review && (
-                <strong className="context-warning">
-                  {tr("来源变化或到期，需复核")}
-                </strong>
-              )}
-            </div>
-            <div className="markdown-body context-body">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                {value.body}
-              </ReactMarkdown>
-            </div>
-            <div className="context-meta">
-              {value.valid_from && (
-                <span>
-                  {tr("生效日期")} {value.valid_from}
-                </span>
-              )}
-              {value.valid_until && (
-                <span>
-                  {tr("有效截至")} {value.valid_until}
-                </span>
-              )}
-              {value.review_on && (
-                <span>
-                  {tr("复核日期")} {value.review_on}
-                </span>
-              )}
-            </div>
-            {value.sources.length > 0 && (
-              <section>
-                <h3>{tr("来源")}</h3>
-                {value.sources.map((s) => (
-                  <div className="context-source" key={s.kind + s.id}>
-                    <Link
-                      href={
-                        s.url ||
-                        `/${s.kind === "todo" ? "todo?todo=" : s.kind === "report" ? "?report=" : s.kind === "context" ? "context?context=" : "calendar?event="}${encodeURIComponent(s.id)}`
-                      }
-                    >
-                      {s.kind} · {s.id.slice(0, 12)}
-                    </Link>
-                    <small>{s.revision}</small>
-                    {(s.changed || s.archived || s.needs_review) && (
-                      <span className="context-warning">{tr("需复核")}</span>
-                    )}
-                    {s.quote && <blockquote>{s.quote}</blockquote>}
-                  </div>
-                ))}
-              </section>
-            )}
-            {value.superseded_by && (
-              <Link
-                href={`/context?context=${encodeURIComponent(value.superseded_by)}`}
-              >
-                {tr("查看替代内容")}
-              </Link>
+          <ContextReader
+            value={value}
+            nodes={nodes}
+            meta={meta}
+            onOpen={(id) => {
+              if (busy || id === value.id) return;
+              setLinkError("");
+              onOpen(id, setLinkError);
+            }}
+          >
+            <LoadingStatus active={opening} />
+            {linkError && (
+              <p role="alert" className="error-text">
+                {tr(linkError)}
+              </p>
             )}
             {writable && (
               <div className="context-actions">
@@ -625,29 +600,39 @@ export function ContextDialog({
                 />
 
                 <Button
+                  size="sm"
                   variant="outline"
-                  disabled={busy}
-                  onClick={() => setEditing(true)}
+                  disabled={busy || opening}
+                  onClick={() => {
+                    setLinkError("");
+                    setEditing(true);
+                  }}
                 >
                   {tr("编辑")}
                 </Button>
                 {value.state === "pending" && (
-                  <Button disabled={busy} onClick={() => void save("confirm")}>
+                  <Button
+                    size="sm"
+                    disabled={busy || opening}
+                    onClick={() => void save("confirm")}
+                  >
                     {tr("确认有效")}
                   </Button>
                 )}
                 {value.needs_review && (
                   <Button
+                    size="sm"
                     variant="outline"
-                    disabled={busy}
+                    disabled={busy || opening}
                     onClick={() => void save("review")}
                   >
                     {tr("已核对来源，完成复核")}
                   </Button>
                 )}
                 <Button
+                  size="sm"
                   variant="ghost"
-                  disabled={busy}
+                  disabled={busy || opening}
                   onClick={() =>
                     void save(
                       value.state === "archived" ? "restore" : "archive",
@@ -657,8 +642,9 @@ export function ContextDialog({
                   {tr(value.state === "archived" ? "恢复" : "归档")}
                 </Button>
                 <Button
+                  size="sm"
                   variant="ghost"
-                  disabled={busy}
+                  disabled={busy || opening}
                   onClick={async () => {
                     try {
                       const v = await request<{ items: ContextEntry[] }>(
@@ -696,7 +682,8 @@ export function ContextDialog({
                   ))}
                 </select>
                 <Button
-                  disabled={!target || busy}
+                  size="sm"
+                  disabled={!target || busy || opening}
                   onClick={() => void save("merge")}
                 >
                   {tr("合并")}
@@ -704,31 +691,7 @@ export function ContextDialog({
                 <small>{tr("保留目标正文，合并来源并归档当前记录。")}</small>
               </div>
             )}
-            <details>
-              <summary>{tr("变更历史")}</summary>
-              {value.history?.map((h) => (
-                <div className="context-source" key={h.revision}>
-                  <small>
-                    {date(h.at)} ·{" "}
-                    {tr(
-                      h.agent === "CoFlow Assistant"
-                        ? "AI 助手"
-                        : h.actor_kind === "token"
-                          ? "Agent"
-                          : "人工",
-                    )}{" "}
-                    ·{" "}
-                    {meta.members.find((m) => m.id === h.actor_id)?.name ||
-                      h.actor_id}{" "}
-                    · r{h.revision}
-                  </small>
-                  <p>
-                    {h.unavailable ? tr("来源不可用，历史内容已隐藏") : h.body}
-                  </p>
-                </div>
-              ))}
-            </details>
-          </>
+          </ContextReader>
         )}
       </DialogContent>
     </Dialog>
@@ -759,7 +722,13 @@ export function RememberContext({
       label="AI 提取"
       variant="ghost"
       size="sm"
-      scope={{ project, source_kind: kind, source_id: id, source_revision: revision, mode: "extract" }}
+      scope={{
+        project,
+        source_kind: kind,
+        source_id: id,
+        source_revision: revision,
+        mode: "extract",
+      }}
       contextTitles={{ [id]: title }}
     />
   );
@@ -929,11 +898,17 @@ export function ContextWorkspace({ meta }: { meta: Meta }) {
       active = false;
     };
   }, [meta.team.id]);
-  async function open(x: { id: string }, inDialog = false) {
+  async function open(
+    x: { id: string },
+    inDialog = false,
+    onFailure: (message: string) => void = setError,
+  ) {
     const n = ++openSeq.current;
     setOpening(true);
     try {
-      const value = await request<ContextEntry>("/context/" + x.id);
+      const value = await request<ContextEntry>(
+        "/context/" + encodeURIComponent(x.id),
+      );
       if (n === openSeq.current) {
         if (inDialog) {
           setEditDetail(false);
@@ -942,7 +917,7 @@ export function ContextWorkspace({ meta }: { meta: Meta }) {
         setError("");
       }
     } catch (e) {
-      if (n === openSeq.current) setError((e as Error).message);
+      if (n === openSeq.current) onFailure((e as Error).message);
     } finally {
       if (n === openSeq.current) setOpening(false);
     }
@@ -969,6 +944,7 @@ export function ContextWorkspace({ meta }: { meta: Meta }) {
             </label>
             <div className="context-create-actions">
               <ContextAIAction
+                meta={meta}
                 size="sm"
                 key={`${project}:${domain}:${member}`}
                 scope={{ project, domain, member, mode: "extract" }}
@@ -1177,7 +1153,9 @@ export function ContextWorkspace({ meta }: { meta: Meta }) {
                           {tr(contextStates[x.state])}
                         </span>
                       </div>
-                      <p className="context-excerpt">{x.body.slice(0, 200)}</p>
+                      <p className="context-excerpt">
+                        {reportPreview(x.title, x.body)}
+                      </p>
                       <small>
                         {tr(contextKinds[x.kind])} ·{" "}
                         {tr("{count} 个来源", { count: x.sources.length })}
@@ -1235,10 +1213,16 @@ export function ContextWorkspace({ meta }: { meta: Meta }) {
         <ContextDialog
           key={detail.id || detail.source_id}
           initial={detail}
+          opening={opening}
+          onOpen={(id, onFailure) => void open({ id }, true, onFailure)}
           initialEditing={editDetail}
           nodes={tree}
           meta={meta}
-          onClose={() => setDetail(null)}
+          onClose={() => {
+            openSeq.current++;
+            setOpening(false);
+            setDetail(null);
+          }}
           onSaved={(v) => {
             setDetail(v);
             setDocument((current) => (current?.id === v.id ? v : current));

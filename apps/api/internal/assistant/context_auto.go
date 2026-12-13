@@ -111,8 +111,22 @@ func (s *Service) guardAutoTool(ctx context.Context, p identity.Principal, scope
 			return err
 		}
 		k.Sources = refs
-		if a.ContextID == "" && k.ProjectID == "" && in.SourceID != "" {
-			k.ProjectID = in.Project
+		// Resolve omitted fields from the scoped snapshot before checking
+		// boundaries. Explicitly conflicting values still fail below.
+		if node, ok := scope.nodes[a.ContextID]; ok {
+			if k.ProjectID == "" {
+				k.ProjectID = node.ProjectID
+			}
+			if len(k.Domains) == 0 {
+				k.Domains = node.Domains
+			}
+		} else if a.ContextID == "" && in.SourceID != "" {
+			if k.ProjectID == "" {
+				k.ProjectID = in.Project
+			}
+			if len(k.Domains) == 0 && in.Domain != "" {
+				k.Domains = []string{in.Domain}
+			}
 		}
 		if a.ContextID == "" {
 			k.SourceID = "auto-context:" + identity.Hash(p.TeamID + ":" + p.UserID + ":" + k.ProjectID + ":" + k.Visibility + ":" + strings.ToLower(strings.TrimSpace(k.Title)))[:40]
@@ -223,13 +237,18 @@ func (s *Service) AutoContext(ctx context.Context, p identity.Principal, in Cont
 	for _, n := range nodes {
 		scope.nodes[n.ID] = n
 	}
-	template := Template{ID: "context-one-click", Scope: "builtin", Version: 1, Revision: 1, Title: "AI Context extraction", Instructions: "The user explicitly authorized one-click Context extraction and organization. Read the specified source and relevant existing knowledge, deduplicate and preserve human edits. Use propose_context to CREATE or UPDATE only relevant knowledge/documents/indexes; cite each (kind,id) only once, even when using several excerpts. Use short quotes without credentials. Omit source revision fields (the server binds them to observed versions). For an update, read the current document and supply its exact expected_revision. Do not cite the destination itself. On a conflict reread the affected originals before preparing a revised proposal. Do not duplicate documents or invent citations. Prefer an existing main topic document and coherent directory. For a specified source, prepare one concise main-topic write; avoid repeating full originals in the body or source quotes. Otherwise prepare at most three concise useful writes, no filler. Batch independent read tools when possible, read only relevant originals, and leave room for a brief completion response within eight model rounds and twelve tool calls. Clearly separate established facts from open issues. This browser action automatically saves proposals and activates only records whose sources do not need review; do not ask the user to confirm routine Context writes. Never modify Todo/Timeline/Calendar, create schedules, invoke remote tools or archive conflicting material. If a real conflict or missing evidence prevents safe organization, explain it honestly and leave it for review." + contextWritingGuidance, Tools: []string{"read_workspace", "read_context_tree", "find_context", "read_context", "find_todos", "find_reports", "read_todo", "read_report", "read_calendar", "read_calendar_event", "propose_context"}}
+	template := Template{ID: "context-one-click", Scope: "builtin", Version: 1, Revision: 1, Title: "AI Context extraction", Instructions: "The user explicitly authorized one-click Context extraction and organization. Read the specified source and relevant existing knowledge, deduplicate and preserve human edits. Use propose_context to CREATE or UPDATE only relevant knowledge/documents/indexes; cite each (kind,id) only once, even when using several excerpts. Use short quotes without credentials. Omit source revision fields (the server binds them to observed versions). For an update, read the current document and supply its exact expected_revision. Do not cite the destination itself. On a conflict reread the affected originals before preparing a revised proposal. Do not duplicate documents or invent citations. Prefer an existing main topic document and coherent directory. For a specified source, prepare one concise main-topic write; avoid repeating full originals in the body or source quotes. Otherwise prepare at most three concise useful writes, no filler. Batch independent read tools when possible, read only relevant originals, and finish once the selected sources have been covered. Clearly separate established facts from open issues. This browser action automatically saves proposals and activates only records whose sources do not need review; do not ask the user to confirm routine Context writes. Never modify Todo/Timeline/Calendar, create schedules, invoke remote tools or archive conflicting material. If a real conflict or missing evidence prevents safe organization, explain it honestly and leave it for review." + contextWritingGuidance, Tools: []string{"read_workspace", "read_context_tree", "find_context", "read_context", "find_todos", "find_reports", "read_todo", "read_report", "read_calendar", "read_calendar_event", "propose_context"}}
 	message := fmt.Sprintf("Organize Context automatically within project=%q domain=%q member=%q. Mode=%q. Selected source kind=%q id=%q. Read this source in full when specified, reuse existing topic documents, and save useful sourced knowledge. Report actual coverage and unresolved issues; do not claim unread material is organized.", scope.input.Project, scope.input.Domain, scope.input.Member, in.Mode, in.SourceKind, in.SourceID)
 	if in.SourceRevision != "" {
 		message += fmt.Sprintf(" Selected revision=%q.", in.SourceRevision)
 	}
 	turn, e := s.Chat(ctx, p, ChatInput{ConfigID: in.ConfigID, RequestID: in.RequestID, Message: message, Locale: in.Locale, Context: PageContext{Page: "/context", Project: scope.input.Project, Domain: scope.input.Domain, Member: scope.input.Member}, PinnedTemplate: &template, ContextAuto: scope})
 	if e != nil {
+		if e.Error() == outputLimitMessage {
+			// A definitive per-source failure. No drafts were committed.
+			out.Errors = append(out.Errors, outputLimitMessage)
+			return out, nil
+		}
 		return out, e
 	}
 	out.ConversationID = turn.ConversationID
@@ -275,6 +294,11 @@ func (s *Service) AutoContext(ctx context.Context, p identity.Principal, in Cont
 		if denied {
 			continue
 		}
+		if x, _ := ctx.Value(taskKey{}).(*execution); x != nil {
+			if e := x.check(ctx); e != nil {
+				return out, e
+			}
+		}
 		done, e := s.Confirm(ctx, p, draft.ID, "confirm")
 		if e != nil {
 			out.Errors = append(out.Errors, e.Error())
@@ -303,6 +327,11 @@ func (s *Service) AutoContext(ctx context.Context, p identity.Principal, in Cont
 			continue
 		}
 		if !current.NeedsReview && current.State == "pending" && current.Revision == receipt.Revision {
+			if x, _ := ctx.Value(taskKey{}).(*execution); x != nil {
+				if err := x.check(ctx); err != nil {
+					return out, err
+				}
+			}
 			var args ToolArgs
 			_ = json.Unmarshal(draft.Payload, &args)
 			candidate := *args.Knowledge

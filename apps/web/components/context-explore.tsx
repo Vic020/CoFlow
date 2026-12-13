@@ -2,8 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { Markdown } from "./markdown";
 import {
   ArrowLeft,
   ArrowDown,
@@ -26,6 +25,8 @@ import {
   blankContext,
   contextKinds,
   contextStates,
+  contextSourceNames,
+  contextSourceHref,
   type ContextEntry,
   type ContextNode,
 } from "@/lib/context";
@@ -67,6 +68,8 @@ export function ContextExploreView({
     [error, setError] = useState(""),
     [readVersion, setReadVersion] = useState(0);
   const seq = useRef(0);
+  const toolbar = useRef<HTMLDivElement>(null);
+  const branchList = useRef<HTMLDivElement>(null);
   const topic = topics.find((t) => t.key === location.topic);
   const path = topic ? explorePath(topic, location.node) : [];
   const current = path.at(-1);
@@ -87,7 +90,14 @@ export function ContextExploreView({
   }, [params]);
   useEffect(() => {
     setLimit(8);
+    setError("");
+    if (toolbar.current && toolbar.current.getBoundingClientRect().top < 0)
+      toolbar.current.scrollIntoView({ block: "start" });
   }, [location.topic, location.node]);
+  function openReference(id: string) {
+    if (topic?.nodes.some((n) => n.id === id)) navigate(topic.key, id);
+    else onRead(id);
+  }
   function navigate(topicKey = "", id = "") {
     if (topicKey === location.topic && id === location.node) return;
     setLocation({ topic: topicKey, node: id });
@@ -183,7 +193,7 @@ export function ContextExploreView({
   }
   return (
     <section className="context-explore" aria-label={tr("知识探索")}>
-      <div className="context-explore-toolbar">
+      <div className="context-explore-toolbar" ref={toolbar}>
         <nav aria-label={tr("探索路径")}>
           <button onClick={() => navigate()}>
             <Compass size={14} />
@@ -216,7 +226,7 @@ export function ContextExploreView({
           {tr("本次已浏览 {count}/{total}", { count: readCount, total })}
         </small>
       </div>
-      <div className="context-explore-stage">
+      <div className="context-explore-stage" data-reading={!!current}>
         <div className="context-explore-focus">
           <span className="context-explore-level">
             {topic ? tr("第 {level} 层", { level: depth }) : tr("探索起点")}
@@ -226,7 +236,9 @@ export function ContextExploreView({
             {current ? (
               <>
                 <span>{tr(contextKinds[current.kind])}</span>
-                <span>{tr(contextStates[current.state])}</span>
+                <span className="context-state" data-state={current.state}>
+                  {tr(contextStates[current.state])}
+                </span>
                 {current.needs_review && (
                   <span className="context-warning">{tr("需复核")}</span>
                 )}
@@ -267,6 +279,21 @@ export function ContextExploreView({
                 {tr("阅读全文")}
               </Button>
             )}
+            {current && branches.length > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  branchList.current
+                    ?.querySelector("button")
+                    ?.focus({ preventScroll: true });
+                  branchList.current?.scrollIntoView({ block: "start" });
+                }}
+              >
+                <ArrowDown size={14} />
+                {tr("跳至分支（{count}）", { count: branches.length })}
+              </Button>
+            )}
             <ContextAIAction
               key={current?.id || topic?.key || "root"}
               label="AI 整理"
@@ -303,37 +330,9 @@ export function ContextExploreView({
               <ContentSkeleton rows={2} />
             ) : readable ? (
               <>
-                <div className="markdown-body context-explore-preview">
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm]}
-                    components={{
-                      img: ({ alt }) => <span>{alt}</span>,
-                      a: ({ href, children }) => (
-                        <a
-                          href={href}
-                          onClick={(e) => {
-                            if (href?.startsWith("/context?")) {
-                              const id = new URL(
-                                href,
-                                "https://local.invalid",
-                              ).searchParams.get("context");
-                              if (id) {
-                                e.preventDefault();
-                                if (topic?.nodes.some((n) => n.id === id))
-                                  navigate(topic.key, id);
-                                else onRead(id);
-                              }
-                            }
-                          }}
-                        >
-                          {children}
-                        </a>
-                      ),
-                    }}
-                  >
-                    {readable.body}
-                  </ReactMarkdown>
-                </div>
+                <Markdown title={readable.title} onOpenContext={openReference}>
+                  {readable.body}
+                </Markdown>
                 {readable.sources.length > 0 && (
                   <div className="context-explore-sources">
                     <span>{tr("来源")}</span>
@@ -341,32 +340,16 @@ export function ContextExploreView({
                       s.kind === "context" ? (
                         <button
                           key={s.kind + s.id}
-                          onClick={() => {
-                            if (topic?.nodes.some((n) => n.id === s.id))
-                              navigate(topic.key, s.id);
-                            else onRead(s.id);
-                          }}
+                          onClick={() => openReference(s.id)}
                         >
                           {nodes.find((n) => n.id === s.id)?.title || "Context"}
                         </button>
                       ) : (
                         <Link
                           key={s.kind + s.id}
-                          href={shared.href(
-                            s.url ||
-                              (s.kind === "todo"
-                                ? "/todo?todo="
-                                : s.kind === "report"
-                                  ? "/?report="
-                                  : "/calendar?event=") +
-                                encodeURIComponent(s.id),
-                          )}
+                          href={shared.href(contextSourceHref(s))}
                         >
-                          {s.kind === "todo"
-                            ? "Todo"
-                            : s.kind === "report"
-                              ? "Timeline"
-                              : "Calendar"}
+                          {contextSourceNames[s.kind]}
                         </Link>
                       ),
                     )}
@@ -416,6 +399,7 @@ export function ContextExploreView({
           </div>
         ) : (
           <div
+            ref={branchList}
             className="context-explore-branches"
             style={{ width: branchWidth }}
           >

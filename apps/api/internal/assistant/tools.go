@@ -67,13 +67,26 @@ type ToolArgs struct {
 	TodoIDs              []string                `json:"todo_ids"`
 }
 
+// Echo the effective scope after page defaults and extraction restrictions.
+// A zero result only describes this scope, not the whole project.
+func (a ToolArgs) filters() map[string]string {
+	return map[string]string{"project_id": a.ProjectID, "domain": a.Domain, "member_id": a.MemberID}
+}
+
+type statisticsPage struct {
+	workspace.StatisticsResult
+	Filters map[string]string `json:"applied_filters"`
+}
+
 func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a ToolArgs) (any, *Action, []Link, error) {
 	links := []Link{}
 	switch name {
 	case "read_statistics":
 		v, e := s.Workspace.Statistics(ctx, p, workspace.StatisticsQuery{CalendarQuery: workspace.CalendarQuery{From: a.From, To: a.To, Timezone: a.Timezone, Project: a.ProjectID, Domain: a.Domain, Member: a.MemberID, Agent: a.Agent, Model: a.Model}, Metric: a.Metric, GroupBy: a.GroupBy, Group: a.Group, Offset: a.Offset, Revision: a.Revision})
 		q := url.Values{"from": {a.From}, "to": {a.To}, "timezone": {a.Timezone}, "filters": {"1"}, "project": {a.ProjectID}, "domain": {a.Domain}, "member": {a.MemberID}, "metric": {a.Metric}, "group_by": {a.GroupBy}, "group": {a.Group}, "agent": {a.Agent}, "model": {a.Model}}
-		return v, nil, []Link{{"Statistics", "/statistics?" + q.Encode()}}, e
+		filters := a.filters()
+		filters["agent"], filters["model"] = a.Agent, a.Model
+		return statisticsPage{v, filters}, nil, []Link{{"Statistics", "/statistics?" + q.Encode()}}, e
 	case "read_context_tree":
 		xs, e := s.Workspace.ContextTree(ctx, p, workspace.ContextFilter{Project: a.ProjectID, Domain: a.Domain, Member: a.MemberID})
 		if e != nil {
@@ -90,7 +103,7 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 		if end > len(xs) {
 			end = len(xs)
 		}
-		return map[string]any{"items": xs[start:end], "total": len(xs), "next_offset": end, "has_more": end < len(xs), "content_included": false}, nil, nil, nil
+		return map[string]any{"applied_filters": a.filters(), "items": xs[start:end], "total": len(xs), "next_offset": end, "has_more": end < len(xs), "content_included": false}, nil, nil, nil
 	case "find_context":
 		state := a.ContextState
 		if state == "" {
@@ -120,7 +133,7 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 			out = append(out, x)
 			links = append(links, Link{x.Title, "/context?context=" + url.QueryEscape(x.ID)})
 		}
-		return map[string]any{"items": out, "total_candidates": total, "next_offset": a.Offset + len(xs), "has_more": a.Offset+len(xs) < total, "excerpted": true, "conflicts_require_human_review": true}, nil, links, e
+		return map[string]any{"applied_filters": a.filters(), "items": out, "total_candidates": total, "next_offset": a.Offset + len(xs), "has_more": a.Offset+len(xs) < total, "excerpted": true, "conflicts_require_human_review": true}, nil, links, e
 	case "read_context":
 		x, e := s.Workspace.GetContext(ctx, p, a.ContextID)
 		x.History = nil
@@ -158,14 +171,6 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 		}
 		start, end := window(a.Offset, len(filtered))
 		return map[string]any{"items": filtered[start:end], "total": len(filtered), "next_offset": end, "has_more": end < len(filtered), "does_not_dispatch_agents": true}, nil, nil, e
-	case "propose_context":
-		if e := s.validateAction(ctx, p, name, a); e != nil {
-			return nil, nil, nil, e
-		}
-		a.Knowledge.State = "pending"
-		raw, _ := json.Marshal(a)
-		action := &Action{ID: store.ID(), Kind: name, Title: a.Knowledge.Title, Payload: raw, State: "pending"}
-		return map[string]any{"action_id": action.ID, "state": "awaiting_user_confirmation", "not_executed": true}, action, nil, nil
 	case "read_workspace":
 		m, e := s.Identity.Metadata(ctx, p)
 		if e != nil {
@@ -176,7 +181,12 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 			return nil, nil, nil, e
 		}
 		board, e := s.Workspace.TodoBoard(ctx, p)
-		return map[string]any{"metadata": m, "catalog": catalog, "columns": board.Columns, "board_revision": board.Revision, "default_done_id": board.DefaultDoneID}, nil, nil, e
+		// TodoBoard returns column definitions without computing task_count.
+		columns := make([]map[string]any, 0, len(board.Columns))
+		for _, col := range board.Columns {
+			columns = append(columns, map[string]any{"id": col.ID, "name": col.Name, "done": col.Done, "archived": col.Archived, "revision": col.Revision})
+		}
+		return map[string]any{"metadata": m, "catalog": catalog, "columns": columns, "board_revision": board.Revision, "default_done_id": board.DefaultDoneID}, nil, nil, e
 	case "find_todos":
 		xs, e := s.Workspace.Todos(ctx, p)
 		if e != nil {
@@ -190,11 +200,11 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 				out = append(out, x)
 			}
 		}
-		start, end := window(a.Offset, len(out))
+		start, end := sourceWindow(a.Offset, out)
 		for _, x := range out[start:end] {
 			links = append(links, Link{x.Title, "/todo?todo=" + url.QueryEscape(x.ID)})
 		}
-		return map[string]any{"items": out[start:end], "total": len(out), "next_offset": end, "has_more": end < len(out)}, nil, links, nil
+		return map[string]any{"applied_filters": a.filters(), "items": out[start:end], "total": len(out), "next_offset": end, "has_more": end < len(out)}, nil, links, nil
 	case "find_reports":
 		xs, e := s.Repo.List(ctx, p.TeamID)
 		if e != nil {
@@ -208,11 +218,11 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 			}
 		}
 		sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
-		start, end := window(a.Offset, len(out))
+		start, end := sourceWindow(a.Offset, out)
 		for _, x := range out[start:end] {
 			links = append(links, Link{x.Title, "/?report=" + url.QueryEscape(x.ID)})
 		}
-		return map[string]any{"items": out[start:end], "total": len(out), "next_offset": end, "has_more": end < len(out)}, nil, links, nil
+		return map[string]any{"applied_filters": a.filters(), "items": out[start:end], "total": len(out), "next_offset": end, "has_more": end < len(out)}, nil, links, nil
 	case "read_handoff":
 		v, e := s.Workspace.Handoff(ctx, p, s.Repo, a.ProjectID, a.TodoID)
 		if e != nil {
@@ -231,8 +241,13 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 			return nil, nil, nil, e
 		}
 		v, e := s.Workspace.CalendarSchedule(ctx, p, q)
-		links = append(links, Link{"Calendar", "/calendar?mode=schedule&date=" + url.QueryEscape(a.From)})
-		return v, nil, links, e
+		params := url.Values{"mode": {"schedule"}, "date": {q.From}, "timezone": {q.Timezone}, "filters": {"1"}, "project": {q.Project}, "domain": {q.Domain}, "member": {q.Member}}
+		links = append(links, Link{"Calendar", "/calendar?" + params.Encode()})
+		return map[string]any{
+			"applied_filters": a.filters(), "from": q.From, "to": q.To, "timezone": q.Timezone,
+			"items": v.Items, "total": v.Total, "capabilities": v.Capabilities,
+			"revision": v.Revision, "next_cursor": v.NextCursor, "has_more": v.NextCursor != "",
+		}, nil, links, e
 	case "read_calendar_event":
 		v, e := s.Workspace.GetCalendarEvent(ctx, p, a.EventID)
 		return v, nil, []Link{{v.Title, "/calendar?event=" + url.QueryEscape(a.EventID)}}, e
@@ -263,7 +278,22 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 			r.Comments = r.Comments[len(r.Comments)-10:]
 		}
 		return map[string]any{"report": r, "discussion_truncated": truncated}, nil, []Link{{r.Title, "/?report=" + url.QueryEscape(r.ID)}}, nil
-	case "propose_todo", "propose_schedule", "propose_report", "propose_task_change":
+	case "propose_todo", "propose_schedule", "propose_report", "propose_task_change", "propose_context":
+		if name == "propose_schedule" {
+			a = ToolArgs{TodoID: a.TodoID, ExpectedRevision: a.ExpectedRevision, Schedule: a.Schedule}
+			if a.Schedule != nil {
+				// Models often echo the calendar query's timezone. Civil dates
+				// have no zone. Keep mixed date/timestamp inputs invalid.
+				v := *a.Schedule
+				v.Kind = strings.TrimSpace(v.Kind)
+				if v.Kind == "date-range" {
+					v.StartDate = strings.TrimSpace(v.StartDate)
+					v.EndDate = strings.TrimSpace(v.EndDate)
+					v.Timezone = ""
+				}
+				a.Schedule = &v
+			}
+		}
 		if name == "propose_task_change" {
 			clean := ToolArgs{TodoID: a.TodoID, ExpectedRevision: a.ExpectedRevision, BoardRevision: a.BoardRevision, ChangeAction: a.ChangeAction}
 			switch a.ChangeAction {
@@ -280,14 +310,11 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 			return nil, nil, nil, e
 		}
 		title := a.Title
-		if name == "propose_schedule" || name == "propose_task_change" {
-			t, e := s.Workspace.GetTodo(ctx, p, a.TodoID)
-			if e != nil {
-				return nil, nil, nil, e
-			}
-			title = t.Title
+		if name == "propose_context" {
+			a = ToolArgs{Knowledge: a.Knowledge, ContextID: a.ContextID, ExpectedRevision: a.ExpectedRevision, ProjectID: a.Knowledge.ProjectID}
+			a.Knowledge.State = "pending"
+			title = a.Knowledge.Title
 		}
-
 		a.ProjectName = ""
 		a.ColumnName = ""
 		a.OriginalSchedule = nil
@@ -303,6 +330,10 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 			if e != nil {
 				return nil, nil, nil, e
 			}
+			if t.Revision != a.ExpectedRevision {
+				return nil, nil, nil, conflict()
+			}
+			title = t.Title
 			a.ProjectID = t.ProjectID
 			a.OriginalSchedule = t.Schedule
 			if name == "propose_task_change" {
@@ -363,7 +394,7 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 				return nil, nil, nil, e
 			}
 			for _, c := range catalog {
-				if c.ID == a.ProjectID {
+				if c.Kind == "project" && c.ID == a.ProjectID {
 					a.ProjectName = c.Name
 				}
 			}
@@ -381,11 +412,34 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 		}
 		b, _ := json.Marshal(a)
 		action := &Action{ID: store.ID(), Kind: name, Title: title, Payload: b, State: "pending"}
-		return map[string]any{"action_id": action.ID, "state": "awaiting_user_confirmation", "not_executed": true}, action, nil, nil
+		result := map[string]any{"action_id": action.ID, "state": "awaiting_user_confirmation", "not_executed": true}
+		if name == "propose_schedule" {
+			result["todo_id"], result["schedule"] = a.TodoID, a.Schedule
+		}
+		return result, action, nil, nil
 	default:
 		return nil, nil, nil, invalid("助手不支持此操作")
 	}
 }
+
+const toolResultBytes = 60000
+
+// Keep complete rows together. Leave space for the list envelope, and
+// always advance by at least one available row. The outer check still
+// rejects an individual object that cannot fit without truncation.
+func sourceWindow[T any](offset int, items []T) (int, int) {
+	start, end := window(offset, len(items))
+	remaining := toolResultBytes - 2048
+	for i := start; i < end; i++ {
+		row, _ := json.Marshal(items[i])
+		remaining -= len(row) + 1
+		if remaining < 0 && i > start {
+			return start, i
+		}
+	}
+	return start, end
+}
+
 func window(offset, n int) (int, int) {
 	if offset < 0 {
 		offset = 0
@@ -414,6 +468,27 @@ func (s *Service) validateAction(ctx context.Context, p identity.Principal, name
 			}
 			if x.CreatorID != p.UserID && (!admin(p) || x.Visibility == "personal") {
 				return identity.Denied("无权维护此 Context")
+			}
+			// Context edits replace the entry. Missing classification fields in
+			// a content draft must not detach it from its project or directory.
+			k := a.Knowledge
+			if k.ProjectID == "" {
+				k.ProjectID = x.ProjectID
+			}
+			if len(k.Domains) == 0 {
+				k.Domains = x.Domains
+			}
+			if k.ParentID == "" {
+				k.ParentID = x.ParentID
+			}
+			if k.ValidFrom == "" {
+				k.ValidFrom = x.ValidFrom
+			}
+			if k.ValidUntil == "" {
+				k.ValidUntil = x.ValidUntil
+			}
+			if k.ReviewOn == "" {
+				k.ReviewOn = x.ReviewOn
 			}
 		}
 		return nil
@@ -488,9 +563,15 @@ func (s *Service) validateAction(ctx context.Context, p identity.Principal, name
 	}
 	if name == "propose_schedule" {
 		if a.Schedule == nil {
-			return invalid("请选择排期")
+			return invalid("请提供 schedule 对象，kind 为 date-range 或 time-range")
 		}
 		if e := a.Schedule.Validate(false); e != nil {
+			switch a.Schedule.Kind {
+			case "date-range":
+				return invalid("全天排期只填 kind、start_date 和 end_date（YYYY-MM-DD）。结束日包含在内，不能早于开始日，单日请填写相同日期。请保留用户指定的天数。")
+			case "time-range":
+				return invalid("分时排期只填 kind、start_at 和 end_at（含时区偏移的 RFC3339 时间）及 timezone（IANA 时区名），结束时刻必须晚于开始时刻。")
+			}
 			return e
 		}
 		t, e := s.Workspace.GetTodo(ctx, p, a.TodoID)
@@ -502,6 +583,9 @@ func (s *Service) validateAction(ctx context.Context, p identity.Principal, name
 		}
 		if !admin(p) && t.CreatorID != p.UserID && t.AssigneeID != p.UserID && !has(t.AllowedActions, "schedule") {
 			return identity.Denied("无权修改此任务")
+		}
+		if t.Review != nil && t.Review.State == "approved" {
+			return invalid("请先重新打开任务，再修改已验收内容")
 		}
 		return nil
 	}
@@ -564,7 +648,7 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, id, kind st
 		// Existing Todo service owns revision, board revision, permissions and replay.
 		// Do not pre-check revisions here: a committed write must still replay after a lost response.
 		var in workspace.TodoInput
-		v := map[string]any{"action": a.ChangeAction, "expected_revision": a.ExpectedRevision, "operation_id": "assistant:" + id, "agent": "CoFlow Assistant"}
+		v := map[string]any{"action": a.ChangeAction, "expected_revision": a.ExpectedRevision, "operation_id": "assistant:" + id}
 		switch a.ChangeAction {
 		case "assign":
 			v["action"] = "edit"
@@ -582,17 +666,17 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, id, kind st
 		if e := json.Unmarshal(raw, &in); e != nil {
 			return nil, e
 		}
-		return s.Workspace.ChangeTodo(ctx, p, a.TodoID, in)
+		return s.Workspace.ChangeTodoFromAssistant(ctx, p, a.TodoID, in)
 	case "propose_todo":
 		return s.Workspace.ChangeTodo(ctx, p, "", workspace.TodoInput{Todo: workspace.Todo{Title: a.Title, Body: a.Body, ColumnID: a.ColumnID, ProjectID: a.ProjectID, SourceID: "assistant:" + id, Agent: "CoFlow Assistant"}, OperationID: "assistant:" + id})
 	case "propose_schedule":
 		// Let the existing service apply object ownership, revision, schedule validation and history atomically.
 		var in workspace.TodoInput
-		b, _ := json.Marshal(map[string]any{"action": "edit", "schedule": a.Schedule, "expected_revision": a.ExpectedRevision, "operation_id": "assistant:" + id, "agent": "CoFlow Assistant"})
+		b, _ := json.Marshal(map[string]any{"action": "edit", "schedule": a.Schedule, "expected_revision": a.ExpectedRevision, "operation_id": "assistant:" + id})
 		if e := json.Unmarshal(b, &in); e != nil {
 			return nil, e
 		}
-		return s.Workspace.ChangeTodo(ctx, p, a.TodoID, in)
+		return s.Workspace.ChangeTodoFromAssistant(ctx, p, a.TodoID, in)
 	case "propose_report":
 		if !p.Can("reports:write") {
 			return nil, identity.Denied("需要 reports:write 权限")

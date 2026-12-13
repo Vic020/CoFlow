@@ -37,6 +37,11 @@ func redactedStream(key string, emit func(string)) (func(string), func()) {
 	}
 	return func(s string) { buffer += s; send(false) }, func() { send(true) }
 }
+
+type incompleteStream struct{ data []byte }
+
+func (*incompleteStream) Error() string { return outputLimitMessage }
+
 func readProviderStream(r io.Reader, protocol, key string, emit func(string)) ([]byte, error) {
 	const maxBytes = 2 << 20
 	limited := &io.LimitedReader{R: r, N: maxBytes + 1}
@@ -59,6 +64,16 @@ func readProviderStream(r io.Reader, protocol, key string, emit func(string)) ([
 		var event map[string]any
 		if json.Unmarshal([]byte(raw), &event) != nil {
 			return invalid("模型流格式无效")
+		}
+		if protocol == "responses" && event["type"] == "response.incomplete" {
+			resp, _ := event["response"].(map[string]any)
+			details, _ := resp["incomplete_details"].(map[string]any)
+			if details["reason"] == "max_output_tokens" {
+				response = resp
+				response["status"] = "incomplete"
+				done = true
+				return nil
+			}
 		}
 		if event["error"] != nil || event["type"] == "error" || event["type"] == "response.failed" || event["type"] == "response.incomplete" {
 			return invalid("模型流返回错误或未完成")
@@ -146,16 +161,21 @@ func readProviderStream(r io.Reader, protocol, key string, emit func(string)) ([
 	if limited.N == 0 {
 		return nil, invalid("模型回复过长")
 	}
+	if finish == "length" {
+		done = true
+	}
 	if !done && !(protocol != "responses" && finish == "stop" && len(calls) == 0 && text != "") {
 		return nil, invalid("模型流已中断，请重试同一请求")
 	}
 	flush()
 	if protocol == "responses" {
+		if response["status"] == "incomplete" {
+			raw, _ := json.Marshal(response)
+			return nil, &incompleteStream{raw}
+		}
 		return json.Marshal(response)
 	}
-	if finish == "length" {
-		return nil, invalid(outputLimitMessage)
-	}
+
 	if finish == "" || finish == "content_filter" {
 		return nil, invalid("模型回复未完成")
 	}
@@ -172,5 +192,9 @@ func readProviderStream(r io.Reader, protocol, key string, emit func(string)) ([
 	if reasoningText != "" {
 		message["reasoning_content"] = reasoningText
 	}
-	return json.Marshal(map[string]any{"usage": usage, "choices": []any{map[string]any{"finish_reason": finish, "message": message}}})
+	raw, err := json.Marshal(map[string]any{"usage": usage, "choices": []any{map[string]any{"finish_reason": finish, "message": message}}})
+	if finish == "length" {
+		return nil, &incompleteStream{raw}
+	}
+	return raw, err
 }

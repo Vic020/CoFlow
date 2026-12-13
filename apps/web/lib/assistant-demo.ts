@@ -239,6 +239,8 @@ export async function assistantDemo(
     const q = url.searchParams,
       history = q.get("mode") === "history";
     const offset = Number(q.get("offset") || 0);
+    const limit = Number(q.get("limit") || extractionPageSize);
+    const coverage = q.get("coverage") || (history ? "all" : "pending");
     const docs = (await call("/context?limit=100")) as {
       items: import("./context").ContextEntry[];
     };
@@ -246,7 +248,9 @@ export async function assistantDemo(
       docs.items
         .filter((x) => ["active", "pending"].includes(x.state))
         .flatMap((x) =>
-          x.sources.map((r) => JSON.stringify([r.kind, r.id, r.revision])),
+          x.sources
+            .filter((r) => !r.changed && !r.archived)
+            .map((r) => JSON.stringify([r.kind, r.id, r.revision])),
         ),
     );
     let skipped = 0;
@@ -269,22 +273,28 @@ export async function assistantDemo(
       kind: string,
       values: (Report | Todo | import("./calendar").CalendarEvent)[],
     ) =>
-      values
-        .filter(scope)
-        .map((x) => ({
-          kind,
-          id: x.id,
-          title: x.title,
-          updated_at: x.updated_at,
-          revision: String("revision" in x ? x.revision : x.updated_at),
-        }));
+      values.filter(scope).map((x) => ({
+        kind,
+        id: x.id,
+        title: x.title,
+        updated_at: x.updated_at,
+        revision: String("revision" in x ? x.revision : x.updated_at),
+      }));
     const items = [
       ...rows("report", reports),
       ...rows("todo", todos),
       ...rows("calendar", statisticsCalendarEvents()),
     ]
+      .map((x) => ({
+        ...x,
+        covered: seen.has(JSON.stringify([x.kind, x.id, x.revision])),
+      }))
       .filter((x) => {
-        if (!history && seen.has(JSON.stringify([x.kind, x.id, x.revision]))) {
+        if (q.get("kind") && x.kind !== q.get("kind")) return false;
+        if (!x.title.toLowerCase().includes((q.get("q") || "").toLowerCase()))
+          return false;
+        if (coverage === "covered") return x.covered;
+        if (coverage === "pending" && x.covered) {
           skipped++;
           return false;
         }
@@ -296,7 +306,10 @@ export async function assistantDemo(
           a.id.localeCompare(b.id),
       );
     return {
-      items: items.slice(offset, offset + extractionPageSize),
+      snapshot: JSON.stringify(
+        items.map((x) => [x.kind, x.id, x.revision, x.covered]),
+      ),
+      items: items.slice(offset, offset + limit),
       total: items.length,
       skipped,
     };

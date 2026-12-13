@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"sort"
 	"strings"
@@ -523,6 +524,30 @@ func todoReviewer(t Todo, kind string) string {
 }
 
 func (s *Service) ChangeTodo(ctx context.Context, p identity.Principal, id string, in TodoInput) (Todo, error) {
+	return s.changeTodo(ctx, p, id, in, false)
+}
+
+// ChangeTodoFromAssistant identifies confirmed edits without adding metadata to
+// the editable fields, which would change ownership labels and delegation checks.
+func (s *Service) ChangeTodoFromAssistant(ctx context.Context, p identity.Principal, id string, in TodoInput) (Todo, error) {
+	return s.changeTodo(ctx, p, id, in, true)
+}
+
+func (s *Service) changeTodo(ctx context.Context, p identity.Principal, id string, in TodoInput, fromAssistant bool) (Todo, error) {
+	operation := struct {
+		ID     string
+		Input  TodoInput
+		Fields map[string]json.RawMessage
+	}{id, in, in.Fields}
+	if fromAssistant {
+		// Keep the pre-0.7.6 fingerprint so an interrupted confirmation can
+		// replay across both an upgrade and a rollback, with all arguments checked.
+		operation.Input.Agent = "CoFlow Assistant"
+		operation.Fields = make(map[string]json.RawMessage, len(in.Fields)+1)
+		maps.Copy(operation.Fields, in.Fields)
+		operation.Fields["agent"], _ = json.Marshal(operation.Input.Agent)
+	}
+
 	var out Todo
 	err := s.todoTransaction(ctx, p, func(tx pgx.Tx, b *TodoBoard) error {
 		if p.LimitedGrant() {
@@ -547,11 +572,7 @@ func (s *Service) ChangeTodo(ctx context.Context, p identity.Principal, id strin
 				return identity.Denied("受限凭证不能执行此任务操作")
 			}
 		}
-		replay, err := replayTodo(b, p, in.OperationID, struct {
-			ID     string
-			Input  TodoInput
-			Fields map[string]json.RawMessage
-		}{id, in, in.Fields}, &out)
+		replay, err := replayTodo(b, p, in.OperationID, operation, &out)
 		if err != nil || replay {
 			return err
 		}
@@ -562,11 +583,7 @@ func (s *Service) ChangeTodo(ctx context.Context, p identity.Principal, id strin
 			for _, t := range b.Tasks {
 				if t.CreatorID == p.UserID && t.SourceID == in.SourceID {
 					out = t
-					saveTodoReplay(b, p, in.OperationID, struct {
-						ID     string
-						Input  TodoInput
-						Fields map[string]json.RawMessage
-					}{id, in, in.Fields}, out)
+					saveTodoReplay(b, p, in.OperationID, operation, out)
 					return nil
 				}
 			}
@@ -838,11 +855,7 @@ func (s *Service) ChangeTodo(ctx context.Context, p identity.Principal, id strin
 			out.ReportIDs = []string{}
 		}
 		out.AllowedActions = allowedTodoActions(ctx, tx, p, b, out)
-		saveTodoReplay(b, p, in.OperationID, struct {
-			ID     string
-			Input  TodoInput
-			Fields map[string]json.RawMessage
-		}{id, in, in.Fields}, out)
+		saveTodoReplay(b, p, in.OperationID, operation, out)
 		return nil
 	})
 	return out, err

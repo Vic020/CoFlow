@@ -1,7 +1,25 @@
 import type { AIConversation, AIPendingRequest, AITurn } from "./assistant";
 
 export type ChatProgress = {
-  phase: "model" | "retry" | "tools" | "summary" | "recover";
+  phase:
+    | "queued"
+    | "stopping"
+    | "usage"
+    | "memory"
+    | "continue"
+    | "model"
+    | "retry"
+    | "tools"
+    | "summary"
+    | "recover"
+    | "tool"
+    | "compact"
+    | "skipped";
+  elapsed_ms?: number;
+  items?: number;
+  tokens?: number;
+  tool?: string;
+  state?: "read" | "prepared" | "failed";
   count: number;
 };
 export type ChatResult = { conversation_id: string; turn: AITurn };
@@ -69,11 +87,42 @@ export async function consumeAssistantStream(
     const v = JSON.parse(data);
     if (
       kind === "progress" &&
-      ["model", "tools", "summary", "retry"].includes(v.phase) &&
+      [
+        "model",
+        "usage",
+        "continue",
+        "memory",
+        "tools",
+        "summary",
+        "retry",
+        "compact",
+        "skipped",
+        "tool",
+      ].includes(v.phase) &&
       Number.isSafeInteger(v.count) &&
       v.count > 0
-    )
-      onProgress?.({ phase: v.phase, count: v.count });
+    ) {
+      const stats: Partial<ChatProgress> = {};
+      for (const field of ["elapsed_ms", "tokens", "items"] as const) {
+        if (Number.isSafeInteger(v[field]) && v[field] >= 0)
+          stats[field] = v[field];
+      }
+      if (v.phase !== "tool")
+        onProgress?.({ phase: v.phase, count: v.count, ...stats });
+      else if (
+        typeof v.tool === "string" &&
+        /^[a-z_]{1,64}$/.test(v.tool) &&
+        ["read", "prepared", "failed"].includes(v.state)
+      ) {
+        onProgress?.({
+          phase: "tool",
+          count: v.count,
+          tool: v.tool,
+          state: v.state,
+          ...stats,
+        });
+      }
+    }
     if (kind === "delta") onDelta(String(v.text || ""));
     if (kind === "done") {
       if (!v.conversation_id || !v.turn) throw new InterruptedReply();

@@ -120,3 +120,77 @@ test("stream progress is bounded to known phases, final response survives failed
   assert.deepEqual(phases, ["model", "tools", "retry", "summary"]);
   assert.deepEqual(result.turn, turn);
 });
+
+test("tool events contain only safe metadata and remain available after a terminal error", async () => {
+  const events = [
+    { phase: "model", count: 1 },
+    {
+      phase: "tool",
+      count: 1,
+      tool: "read_context",
+      state: "read",
+      arguments: "private",
+      text: "untrusted",
+    },
+    { phase: "tool", count: 1, tool: "invalid label", state: "read" },
+    { phase: "tool", count: 1, tool: "read_context", state: "invalid" },
+    { phase: "compact", count: 2 },
+    { phase: "skipped", count: 4 },
+  ];
+  const body = new ReadableStream({
+    start(c) {
+      c.enqueue(
+        new TextEncoder().encode(
+          events
+            .map(
+              (event) =>
+                "event: progress\ndata: " + JSON.stringify(event) + "\n\n",
+            )
+            .join("") + 'event: error\ndata: {"error":"truncated"}\n\n',
+        ),
+      );
+      c.close();
+    },
+  });
+  const observed = [];
+  await assert.rejects(
+    consumeAssistantStream(
+      body,
+      () => assert.fail(),
+      (event) => observed.push(event),
+    ),
+    /truncated/,
+  );
+  assert.deepEqual(observed, [
+    events[0],
+    { phase: "tool", count: 1, tool: "read_context", state: "read" },
+    events[4],
+    events[5],
+  ]);
+});
+
+test("task observer tolerates a dropped read and detaches on abort", async () => {
+  const { watchTask } = await import("../apps/web/lib/assistant-tasks.ts");
+  const controller = new AbortController();
+  let reads = 0;
+  const seen = [];
+  const done = await watchTask(
+    { id: "t", status: "running" },
+    controller.signal,
+    async () => {
+      if (++reads === 1) throw new TypeError("offline");
+      return { id: "t", status: "completed" };
+    },
+    (v) => seen.push(v.status),
+  );
+  assert.equal(done.status, "completed");
+  assert.equal(reads, 2);
+  const pending = watchTask(
+    { id: "t", status: "running" },
+    controller.signal,
+    async () => assert.fail(),
+    () => {},
+  );
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+});

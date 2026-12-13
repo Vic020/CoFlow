@@ -556,11 +556,21 @@ func TestContextOneClickCommitsProposalWithoutExtraNarrationRound(t *testing.T) 
 	owner, _, repo := assistantFixture(t, "propose_context", map[string]any{})
 	config := configureAI(owner, "personal")
 	task := owner.call("POST", "/api/v1/todos", map[string]any{"title": "Synthetic bounded extraction source", "column_id": "backlog", "source_id": store.ID(), "operation_id": store.ID()}, 200)
-	for _, proposalRound := range []int{5, 6} {
+	// Productive reads may cross the old round cutoff. A repeated empty
+	// lookup would correctly trigger the no-progress guard instead.
+	ids := []string{task["id"].(string)}
+	for i := 1; i < 9; i++ {
+		entry := owner.call("POST", "/api/v1/todos", map[string]any{"title": fmt.Sprintf("Synthetic evidence %d", i), "column_id": "backlog", "source_id": store.ID(), "operation_id": store.ID()}, 200)
+		ids = append(ids, entry["id"].(string))
+	}
+	for _, proposalRound := range []int{5, 10} {
 		calls := 0
 		client := &http.Client{Transport: modelTransport(func(r *http.Request) (*http.Response, error) {
 			calls++
-			name, args := "read_workspace", map[string]any{}
+			name, args := "read_todo", map[string]any{}
+			if calls < proposalRound {
+				args["todo_id"] = ids[calls-1]
+			}
 			if calls == proposalRound {
 				name = "propose_context"
 				args["knowledge"] = map[string]any{"title": fmt.Sprintf("Synthetic bounded proposal %d", proposalRound), "body": "A source-backed extraction.", "kind": "document", "visibility": "team", "sources": []any{map[string]any{"kind": "todo", "id": task["id"], "revision": "1"}}}
@@ -639,6 +649,26 @@ func TestContextExtractionPlanScopeAndCoverage(t *testing.T) {
 	token.call("GET", query+"&mode=incremental", nil, 403)
 	for i := 0; i < 8; i++ {
 		owner.call("POST", "/api/v1/todos", map[string]any{"title": "Synthetic pagination", "project_id": pid, "column_id": "backlog", "operation_id": store.ID(), "source_id": store.ID()}, 200)
+	}
+	all := owner.call("GET", query+"&mode=incremental&coverage=all&limit=100", nil, 200)
+	if len(all["items"].([]any)) != 11 || all["snapshot"] == "" {
+		t.Fatal("combined preview incomplete")
+	}
+	if owner.call("GET", query+"&mode=incremental&coverage=all&limit=1&offset=2", nil, 200)["snapshot"] != all["snapshot"] {
+		t.Fatal("snapshot changed on pagination")
+	}
+	covered := owner.call("GET", query+"&mode=incremental&coverage=covered&kind=todo", nil, 200)
+	if covered["total"] != float64(1) || covered["items"].([]any)[0].(map[string]any)["covered"] != true {
+		t.Fatal("coverage filter")
+	}
+	if guest.call("GET", query+"&mode=incremental&coverage=covered", nil, 200)["total"] != float64(0) {
+		t.Fatal("private coverage leaked")
+	}
+	if guest.call("GET", query+"&mode=incremental&kind=todo&q=PagInation", nil, 200)["total"] != float64(8) {
+		t.Fatal("module or title filter")
+	}
+	for _, opt := range []string{"limit=0", "limit=101", "coverage=unknown", "kind=other"} {
+		owner.call("GET", query+"&mode=incremental&"+opt, nil, 400)
 	}
 	first := guest.call("GET", query+"&mode=incremental", nil, 200)["items"].([]any)
 	second := guest.call("GET", query+"&mode=incremental&offset=10", nil, 200)["items"].([]any)

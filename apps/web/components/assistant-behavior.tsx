@@ -10,6 +10,8 @@ import { ContentSkeleton } from "./ui/loading-status";
 
 type Behavior = {
   model_retries: number;
+  output_tokens: number;
+  task_tokens: number;
   system_prompt_append: string;
   revision: number;
 };
@@ -85,6 +87,35 @@ export function AssistantBehavior() {
         }
       }}
     >
+      {(["output_tokens", "task_tokens"] as const).map((field) => (
+        <label key={field}>
+          {t(
+            field === "output_tokens"
+              ? "单次输出上限（Token）"
+              : "单个任务预算（Token）",
+          )}
+          <input
+            type="number"
+            min={0}
+            max={2147483647}
+            step={1}
+            disabled={busy}
+            value={settings[field] || ""}
+            placeholder={t(
+              field === "output_tokens" ? "使用模型默认值" : "不限",
+            )}
+            onChange={(event) => {
+              setSaved(false);
+              setSettings({ ...settings, [field]: Number(event.target.value) });
+            }}
+          />
+        </label>
+      ))}
+      <p className="muted">
+        {t(
+          "留空或填 0 使用默认值。任务按模型返回的输入和输出累计用量，达到预算后暂停下一次调用。",
+        )}
+      </p>
       <label>
         {t("模型自动重试次数")}
         <select
@@ -107,7 +138,7 @@ export function AssistantBehavior() {
       </label>
       <p className="muted">
         {t(
-          "默认 2 次。连接未建立、限流或服务暂时不可用时可重试，额外请求可能计费。",
+          "默认 2 次。连接重试、截断续写和精简重试共用次数，额外调用可能计费。",
         )}
       </p>
       <label>

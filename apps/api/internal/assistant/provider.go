@@ -13,13 +13,13 @@ import (
 	"time"
 )
 
-// Context drafts include source citations and structured tool arguments. Keep their
-// bounded output allowance separate from ordinary chat.
+// Omit output length to use the provider's default. Standalone background
+// features (digest and scheduled jobs) have a separate, bounded contract.
 type contextOutputBudget struct{}
 
 func outputTokenBudget(ctx context.Context) int {
-	if enabled, _ := ctx.Value(contextOutputBudget{}).(bool); enabled {
-		return 8192
+	if n, ok := ctx.Value(contextOutputBudget{}).(int); ok {
+		return n
 	}
 	return 2048
 }
@@ -45,15 +45,15 @@ func tools() []tool {
 		{"read_context", "Read paged body (4000 Unicode characters per page; follow next_offset until has_more=false for full content). Read one knowledge entry and source revisions; check needs_review and state before relying on it.", map[string]any{"context_id": prop("string"), "offset": prop("integer")}, []string{"context_id"}},
 		{"read_delegations", "Read scoped human mandates, expiry/revocation and allowed actions. These never expand token/object permissions or start an agent.", map[string]any{"project_id": prop("string"), "todo_id": prop("string"), "offset": prop("integer")}, nil},
 		{"propose_context", "Prepare knowledge for a human confirmation card. Always pending; never silently publish inferred decisions. Update requires current entry revision. Include only explicitly relevant excerpts; never store credentials.", map[string]any{"context_id": prop("string"), "expected_revision": prop("integer"), "knowledge": map[string]any{"type": "object", "properties": map[string]any{"parent_id": prop("string"), "title": prop("string"), "body": prop("string"), "kind": map[string]any{"type": "string", "enum": []string{"background", "decision", "rule", "conclusion", "risk", "date", "document", "index"}}, "visibility": map[string]any{"type": "string", "enum": []string{"team", "personal"}}, "project_id": prop("string"), "domains": map[string]any{"type": "array", "maxItems": 20, "items": prop("string")}, "valid_from": prop("string"), "valid_until": prop("string"), "review_on": prop("string"), "sources": map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "object", "properties": map[string]any{"kind": prop("string"), "id": prop("string"), "revision": prop("string"), "quote": prop("string")}, "required": []string{"kind", "id"}, "additionalProperties": false}}}, "required": []string{"title", "body", "kind", "visibility"}, "additionalProperties": false}}, []string{"knowledge"}},
-		{"read_statistics", "Read exact team metrics with source-module permissions. from inclusive/to exclusive civil dates (1–93 days), timezone required. Current snapshots differ from period events; report coverage and missing cycles, never infer quality or work hours. Optional metric returns 50 source records: page with offset and revision; group_by project/domain/member/agent/model. Counts are authoritative, not model estimates.", map[string]any{"from": prop("string"), "to": prop("string"), "timezone": prop("string"), "project_id": prop("string"), "domain": prop("string"), "member_id": prop("string"), "agent": prop("string"), "model": prop("string"), "metric": prop("string"), "group_by": prop("string"), "group": prop("string"), "offset": prop("integer"), "revision": prop("string")}, []string{"from", "to", "timezone"}},
-		{"read_workspace", "Read current team's verified projects, members and Todo columns.", map[string]any{}, nil},
-		{"find_todos", "Search active tasks; returns IDs, revisions, schedule, completion and source links. Page with offset; do not claim completeness if truncated.", map[string]any{"project_id": prop("string"), "q": prop("string"), "offset": prop("integer"), "domain": prop("string"), "member_id": prop("string")}, nil},
+		{"read_statistics", "Read exact team metrics with source-module permissions. from inclusive/to exclusive civil dates (1–93 days), timezone required. Current snapshots differ from period events; report coverage and missing cycles, never infer quality or work hours. Omit metric for the overview. Use a returned metric key for 50 source records: page with offset and revision; group_by project/domain/member/agent/model. Counts are authoritative, not model estimates.", map[string]any{"from": prop("string"), "to": prop("string"), "timezone": prop("string"), "project_id": prop("string"), "domain": prop("string"), "member_id": prop("string"), "agent": prop("string"), "model": prop("string"), "metric": prop("string"), "group_by": prop("string"), "group": prop("string"), "offset": prop("integer"), "revision": prop("string")}, []string{"from", "to", "timezone"}},
+		{"read_workspace", "Read current team's verified projects, members and Todo column definitions. Use find_todos for task counts.", map[string]any{}, nil},
+		{"find_todos", "Search non-archived tasks including completed ones. Use applied_filters to interpret totals. Domain is a name, not a category ID. Page with offset; do not claim completeness if truncated.", map[string]any{"project_id": prop("string"), "q": prop("string"), "offset": prop("integer"), "domain": prop("string"), "member_id": prop("string")}, nil},
 		{"find_reports", "Search progress reports and delivery evidence, newest first. Page with offset.", map[string]any{"project_id": prop("string"), "q": prop("string"), "offset": prop("integer"), "domain": prop("string"), "member_id": prop("string")}, nil},
-		{"read_calendar", "Read schedules, phases and milestones: from inclusive, to exclusive, civil dates, maximum 93 days, selected timezone. For pagination send BOTH next_cursor and revision from the first result until empty.", map[string]any{"from": prop("string"), "to": prop("string"), "timezone": prop("string"), "project_id": prop("string"), "cursor": prop("string"), "revision": prop("string"), "domain": prop("string"), "member_id": prop("string")}, []string{"from", "to", "timezone"}},
+		{"read_calendar", "Read scheduled tasks, deadlines, phases and milestones. Use find_todos for unscheduled tasks. Query window: from inclusive, to exclusive, civil dates, maximum 93 days, selected timezone. For pagination send BOTH next_cursor and revision from the first result until empty.", map[string]any{"from": prop("string"), "to": prop("string"), "timezone": prop("string"), "project_id": prop("string"), "cursor": prop("string"), "revision": prop("string"), "domain": prop("string"), "member_id": prop("string")}, []string{"from", "to", "timezone"}},
 		{"read_todo", "Read one verified current-team task by ID, with recent discussion/history. Full details remain available via the source link.", map[string]any{"todo_id": prop("string")}, []string{"todo_id"}},
 		{"read_report", "Read one current-team report and recent comments by ID, with original task references.", map[string]any{"report_id": prop("string")}, []string{"report_id"}},
 		{"propose_todo", "Prepare a task draft for user confirmation; does not execute. Resolve project and column IDs first. Never invent a person or deadline.", map[string]any{"title": prop("string"), "body": prop("string"), "column_id": prop("string"), "project_id": prop("string")}, []string{"title", "column_id"}},
-		{"propose_schedule", "Prepare scheduling ONE existing Todo for confirmation, preserving its deadline and state. Read the task first. Dates YYYY-MM-DD inclusive; timed schedules require RFC3339 offsets and IANA timezone.", map[string]any{"todo_id": prop("string"), "expected_revision": prop("integer"), "schedule": map[string]any{"type": "object", "properties": map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"date-range", "time-range"}}, "start_date": prop("string"), "end_date": prop("string"), "start_at": prop("string"), "end_at": prop("string"), "timezone": prop("string")}, "required": []string{"kind"}}}, []string{"todo_id", "expected_revision", "schedule"}},
+		{"propose_schedule", "Prepare scheduling ONE existing Todo for confirmation, preserving its deadline and state. Read the task first. Choose exactly one schedule format. All-day: kind=date-range with only start_date and end_date (YYYY-MM-DD, BOTH inclusive, equal for one day). Never send timezone or timestamps for all-day tasks. Timed: kind=time-range with only start_at and end_at (RFC3339 with offsets, end strictly later) and timezone (IANA name).", map[string]any{"todo_id": prop("string"), "expected_revision": prop("integer"), "schedule": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"kind": map[string]any{"type": "string", "enum": []string{"date-range", "time-range"}}, "start_date": prop("string"), "end_date": prop("string"), "start_at": prop("string"), "end_at": prop("string"), "timezone": prop("string")}, "required": []string{"kind"}}}, []string{"todo_id", "expected_revision", "schedule"}},
 		{"propose_report", "Prepare an editable delivery brief for confirmation, linked to verified Todo IDs. Read source evidence first; do not mark unverified work delivered.", map[string]any{"title": prop("string"), "body": prop("string"), "project_id": prop("string"), "todo_ids": map[string]any{"type": "array", "items": prop("string"), "maxItems": 20}}, []string{"title", "body"}},
 	}
 }
@@ -102,7 +102,10 @@ func (s *Service) callWithRetry(ctx context.Context, c Config, key string, messa
 
 func (s *Service) call(ctx context.Context, c Config, key string, messages []map[string]any, ts []tool) (string, []toolCall, []map[string]any, error) {
 	endpointPath := "/chat/completions"
-	payload := map[string]any{"model": c.Model, "messages": messages, "max_tokens": outputTokenBudget(ctx), "stream": false}
+	payload := map[string]any{"model": c.Model, "messages": messages, "stream": false}
+	if n := outputTokenBudget(ctx); n > 0 {
+		payload["max_tokens"] = n
+	}
 	schemas := []any{}
 	for _, t := range ts {
 		required := t.Required
@@ -123,7 +126,9 @@ func (s *Service) call(ctx context.Context, c Config, key string, messages []map
 		endpointPath = "/responses"
 		delete(payload, "messages")
 		delete(payload, "max_tokens")
-		payload["max_output_tokens"] = outputTokenBudget(ctx)
+		if n := outputTokenBudget(ctx); n > 0 {
+			payload["max_output_tokens"] = n
+		}
 		payload["input"] = messages
 		payload["store"] = false
 		payload["include"] = []string{"reasoning.encrypted_content"}
@@ -194,6 +199,9 @@ func (s *Service) call(ctx context.Context, c Config, key string, messages []map
 	var raw []byte
 	if emit, ok := ctx.Value(streamContext{}).(func(string)); ok && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		raw, e = readProviderStream(resp.Body, c.Protocol, key, emit)
+		if truncated, ok := e.(*incompleteStream); ok {
+			raw, e = truncated.data, nil
+		}
 	} else {
 		raw, e = readBody(resp.Body)
 	}
@@ -224,7 +232,7 @@ func (s *Service) call(ctx context.Context, c Config, key string, messages []map
 			}
 			u.Input += input
 			u.Output += output
-			u.Total += input + output
+			u.Total += max(input+output, usageCount(raw["total_tokens"]))
 		}
 	}
 	text := ""
@@ -234,7 +242,22 @@ func (s *Service) call(ctx context.Context, c Config, key string, messages []map
 		if status, _ := v["status"].(string); status == "failed" || status == "incomplete" {
 			details, _ := v["incomplete_details"].(map[string]any)
 			if str(details, "reason") == "max_output_tokens" {
-				return "", nil, nil, invalid(outputLimitMessage)
+				var partial string
+				for _, it := range array(v, "output") {
+					item, _ := it.(map[string]any)
+					if str(item, "type") == "function_call" {
+						return "", nil, nil, invalid(outputLimitMessage)
+					}
+					if str(item, "type") == "message" {
+						for _, x := range array(item, "content") {
+							part, _ := x.(map[string]any)
+							if str(part, "type") == "output_text" {
+								partial += str(part, "text")
+							}
+						}
+					}
+				}
+				return strings.ReplaceAll(partial, key, "[redacted]"), nil, nil, invalid(outputLimitMessage)
 			}
 			return "", nil, nil, invalid("模型未完成请求，请查看模型配置或稍后重试")
 		}
@@ -267,6 +290,10 @@ func (s *Service) call(ctx context.Context, c Config, key string, messages []map
 		}
 		choice, _ := choices[0].(map[string]any)
 		if str(choice, "finish_reason") == "length" {
+			m, _ := choice["message"].(map[string]any)
+			if len(array(m, "tool_calls")) == 0 && m["function_call"] == nil {
+				return strings.ReplaceAll(str(m, "content"), key, "[redacted]"), nil, nil, invalid(outputLimitMessage)
+			}
 			return "", nil, nil, invalid(outputLimitMessage)
 		}
 		m, _ := choice["message"].(map[string]any)

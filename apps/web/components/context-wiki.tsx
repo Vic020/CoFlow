@@ -1,8 +1,8 @@
 "use client";
 import { ContextAIAction } from "./context-ai-action";
 import { useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { Markdown } from "./markdown";
+import { ContextSources } from "./context-reader";
 import {
   BookOpen,
   ChevronLeft,
@@ -272,35 +272,9 @@ export function ContextDocument({
           )}
         </div>
       </header>
-      <div className="markdown-body context-markdown">
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          components={{
-            img: ({ alt }) => <span>{alt}</span>,
-            a: ({ href, children }) => (
-              <a
-                href={href}
-                onClick={(e) => {
-                  if (href?.startsWith("/context?")) {
-                    const id = new URL(
-                      href,
-                      "https://local.invalid",
-                    ).searchParams.get("context");
-                    if (id) {
-                      e.preventDefault();
-                      onOpen(id);
-                    }
-                  }
-                }}
-              >
-                {children}
-              </a>
-            ),
-          }}
-        >
-          {value.body}
-        </ReactMarkdown>
-      </div>
+      <Markdown title={value.title} onOpenContext={onOpen}>
+        {value.body}
+      </Markdown>
       {nodes.some((n) => n.reference_ids?.includes(value.id)) && (
         <section className="context-document-sources">
           <h3>{tr("引用此页")}</h3>
@@ -317,35 +291,9 @@ export function ContextDocument({
             ))}
         </section>
       )}
-      {value.sources.length > 0 && (
+      {(value.sources.length > 0 || value.superseded_by) && (
         <footer className="context-document-sources">
-          <h3>{tr("来源")}</h3>
-          {value.sources.map((s) => (
-            <div className="context-source" key={s.kind + s.id}>
-              <a
-                href={s.url}
-                onClick={(e) => {
-                  if (s.kind === "context") {
-                    e.preventDefault();
-                    onOpen(s.id);
-                  }
-                }}
-              >
-                {s.kind === "context"
-                  ? "Context"
-                  : s.kind === "report"
-                    ? "Timeline"
-                    : s.kind === "todo"
-                      ? "Todo"
-                      : "Calendar"}{" "}
-                · {s.id}
-              </a>
-              {s.quote && <blockquote>{s.quote}</blockquote>}
-              {(s.changed || s.archived || s.needs_review) && (
-                <small className="context-warning">{tr("需复核")}</small>
-              )}
-            </div>
-          ))}
+          <ContextSources value={value} nodes={nodes} onOpen={onOpen} />
         </footer>
       )}
     </article>

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.7.5
+  version: 0.7.6
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -349,7 +349,7 @@ paths:
       - sessionCookie: []
       description: >-
         Preview visible Todo, report and calendar sources without calling a model.
-        Incremental mode skips revisions already cited in active or pending knowledge.
+        By default incremental mode skips revisions already cited in active or pending knowledge.
         History requires from, to and timezone and includes both local dates.
       parameters:
       - in: query
@@ -359,6 +359,20 @@ paths:
       - in: query
         name: offset
         schema: {type: integer, minimum: 0, default: 0}
+      - in: query
+        name: limit
+        schema: {type: integer, minimum: 1, maximum: 100, default: 10}
+      - in: query
+        name: kind
+        schema: {type: string, enum: [todo, report, calendar]}
+      - in: query
+        name: q
+        description: Case-insensitive source title substring (up to 480 UTF-8 bytes)
+        schema: {type: string}
+      - in: query
+        name: coverage
+        description: Defaults to pending for incremental and all for history. Covered means this revision has a current citation.
+        schema: {type: string, enum: [pending, covered, all]}
       - in: query
         name: project
         schema: {type: string, maxLength: 160}
@@ -386,15 +400,17 @@ paths:
                 type: object
                 required: [items, total, skipped]
                 properties:
+                  snapshot: {type: string, description: Fingerprint of all matching rows for cross-page selection}
                   total: {type: integer}
                   skipped: {type: integer}
                   items:
                     type: array
-                    maxItems: 10
+                    maxItems: 100
                     items:
                       type: object
                       required: [kind, id, revision, title, updated_at]
                       properties:
+                        covered: {type: boolean}
                         kind: {type: string, enum: [todo, report, calendar]}
                         id: {type: string}
                         revision: {type: string}
@@ -414,7 +430,7 @@ paths:
       description: 'One-click browser mandate for scoped automatic Context maintenance
         only. Verified model required. Auto saves and activates current sourced knowledge;
         stale/pending sources retain review status. Partial writes are possible: inspect
-        errors and reuse the same request_id on uncertain retries. No original module
+        errors and reuse the same request_id on uncertain retries. Explicit output truncation after any compact retry is an item error with no committed draft. No original module
         writes, web, MCP or schedules. Not available to Agent Tokens.'
       requestBody:
         required: true
@@ -1158,6 +1174,8 @@ paths:
               type: object
               required: [model_retries, system_prompt_append, revision]
               properties:
+                output_tokens: {type: integer, minimum: 0, maximum: 2147483647, default: 0, description: Zero omits the provider generation cap.}
+                task_tokens: {type: integer, minimum: 0, maximum: 2147483647, default: 0, description: Pause before the next call once reported usage reaches this amount. Zero disables the budget.}
                 model_retries: {type: integer, minimum: 0, maximum: 5, default: 2}
                 system_prompt_append: {type: string, description: Maximum 6000 UTF-8 bytes. Appended to the system defaults.}
                 revision: {type: integer, minimum: 0}
@@ -1243,7 +1261,7 @@ paths:
     get:
       operationId: assistantConversation
       security: [{sessionCookie: []}]
-      description: Private conversation detail. Action drafts, edits and execution states are refreshed from their authoritative records, including decided_at and current result availability (available). Deleted or inaccessible source objects keep execution evidence but lose navigation.
+      description: Private conversation detail. An unanswered prompt may have last_failure with a server-defined code and run events. Completed turns can include run events and the preceding unanswered prompt in previous. Action drafts, edits and execution states are refreshed from their authoritative records, including decided_at and current result availability (available). Deleted or inaccessible source objects keep execution evidence but lose navigation.
       responses:
         '200': {description: 'Conversation metadata and turns, each containing request_id, user, reply, actions and server-generated object links.'}
         '404': {$ref: '#/components/responses/Error'}
@@ -1396,11 +1414,72 @@ paths:
       responses:
         '200': {description: Approved connection with new revision.}
         '409': {$ref: '#/components/responses/Error'}
+  /assistant/runs:
+    get:
+      security: [{sessionCookie: []}]
+      summary: List recent private chat and Context tasks for the originating login and team
+      responses:
+        '200': {description: Items with progress and usage. Active runs first.}
+    post:
+      security: [{sessionCookie: []}]
+      summary: Submit one background chat turn or an ordered Context batch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string, minLength: 1, maxLength: 120}
+                stream: {type: boolean, description: Enable temporary text previews.}
+                chat: {type: object, description: Chat request with request_id equal to id.}
+                sources:
+                  type: array
+                  minItems: 1
+                  items: {type: object, description: Context auto input with shared config_id. Request IDs are assigned by the server.}
+              oneOf:
+              - required: [chat]
+              - required: [sources]
+      responses:
+        '202': {description: Admitted run or prior receipt for the same input.}
+        '409': {description: Conflicting request or stale configuration.}
+  /assistant/runs/{id}:
+    get:
+      security: [{sessionCookie: []}]
+      summary: Read private execution progress
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      - {in: query, name: pending, schema: {type: string, enum: ['1']}, description: Include own unanswered chat input on reconnect.}
+      responses:
+        '200': {description: Status queued/running/stopping/stopped/failed/completed with tokens and safe events. Read the final answer from the conversation. Context steps carry source and saved identifiers.}
+        '404': {description: Task unavailable for this login.}
+  /assistant/runs/{id}/stop:
+    post:
+      security: [{sessionCookie: []}]
+      summary: Stop queued or running work without undoing completed operations
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Current task status.}
+  /assistant/runs/{id}/resume:
+    post:
+      security: [{sessionCookie: []}]
+      summary: Resume stopped or failed work and skip completed sources
+      parameters:
+      - {in: path, name: id, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Current task status.}
   /assistant/chat:
     post:
       operationId: assistantChat
       security: [{sessionCookie: []}]
-      description: Returns JSON by default, or SSE with Accept text/event-stream. Events start/delta/done/error; deltas are temporary, only done confirms the saved result. Provider supports Chat Completions and Responses text SSE; hidden reasoning is never emitted, split credentials are redacted, incomplete upstream streams are rejected. No automatic billable retry. Verified accessible configuration required. History is server-owned and team/member isolated. New conversations derive a stable ID from request_id for uncertain-response recovery. Repeating request_id/message/web_enabled/web_config_id returns the saved turn; switching providers requires a new conversation. Read tools reuse current-team business services; write tools prepare drafts only, including task move/complete/reopen/reassign/comment via propose_task_change. read_handoff and read_changes resume scoped facts and original source links; read_workspace returns board_revision. No task write tool is available to background jobs. No business changes execute here. Maximum 20 turns, 12 tool calls, 8 proposals, 5 provider round trips and 24-second total timeout. Chat/verification limited to 10 requests per member/team/minute. Shared Go concurrency limited to 3. No platform credit or automatic provider fallback.
+      description: Returns JSON by default, or SSE with Accept text/event-stream. Events start/progress/delta/done/error. Progress includes phase and count, plus safe tool and state labels for individual tool events. Deltas are temporary. Only done confirms the saved result. Provider supports Chat Completions and Responses text SSE; hidden reasoning is never emitted, split credentials are redacted, incomplete upstream streams are rejected. Continuation or compact regeneration after explicit output truncation may consume a configured retry and incur charges. No replay for ambiguous network outcomes. Verified accessible configuration required. History is server-owned and team/member isolated. New conversations derive a stable ID from request_id for uncertain-response recovery. Repeating request_id/message/web_enabled/web_config_id returns the saved turn; switching providers requires a new conversation. Read tools reuse current-team business services; write tools prepare drafts only, including task move/complete/reopen/reassign/comment via propose_task_change. read_handoff and read_changes resume scoped facts and original source links; read_workspace returns board_revision. No task write tool is available to background jobs. No business changes execute here. Fresh evidence advances the loop. Two stalled rounds or eight proposals trigger a tool-free summary. Output length defaults to the provider setting. This synchronous endpoint retains the 55-second deadline. Chat/verification limited to 10 requests per member/team/minute. Shared Go concurrency limited to 3. No platform credit or automatic provider fallback.
+      parameters:
+      - in: header
+        name: X-CoFlow-Progress-Only
+        description: With SSE, send progress and final results without text deltas.
+        schema: {type: string, enum: ['1']}
       requestBody:
         required: true
         content:

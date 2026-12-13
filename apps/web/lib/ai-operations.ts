@@ -1,3 +1,4 @@
+import type { AssistantTask } from "./assistant-tasks";
 import type { ContextEntry, ContextNode } from "./context";
 export type ContextAIScope = {
   project?: string;
@@ -19,6 +20,7 @@ export type AIOperationStep = {
   source_kind: string;
   source_id: string;
   title: string;
+  conversation_id?: string;
   reply?: string;
   replan?: boolean;
   state: "pending" | "running" | "completed" | "failed" | "unconfirmed";
@@ -26,11 +28,14 @@ export type AIOperationStep = {
   error: string;
 };
 export type AIOperation = {
+  events?: AssistantTask["events"];
+  tokens?: number;
   id: string;
   fingerprint: string;
   kind: "extract" | "organize";
   status: OperationStatus;
   queued?: boolean;
+  rateLimited?: boolean;
   origin: string;
   started_at: string;
   updated_at: string;
@@ -57,7 +62,7 @@ export type ContextOperationInput = {
 };
 type Client = <T>(
   path: string,
-  options?: { method?: string; body?: string },
+  options?: { method?: string; body?: string; cache?: RequestCache },
 ) => Promise<T>;
 export async function planContextSources(
   client: Client,
@@ -94,7 +99,22 @@ export async function planContextSources(
 }
 export const sourceKey = (s: ContextAIScope) =>
   s.source_kind + ":" + s.source_id;
-export const extractionPageSize = 10;
+export const extractionPageSize = 20;
+export type ExtractionRow = {
+  kind: string;
+  id: string;
+  title: string;
+  revision: string;
+  updated_at: string;
+  covered?: boolean;
+};
+type ExtractionPreview = {
+  items: ExtractionRow[];
+  total: number;
+  skipped: number;
+  snapshot?: string;
+};
+export const rowKey = (row: ExtractionRow) => row.kind + ":" + row.id;
 export type ExtractionMode = "incremental" | "history" | "existing";
 export type PlanOptions = {
   mode: ExtractionMode;
@@ -102,12 +122,17 @@ export type PlanOptions = {
   to: string;
   timezone: string;
   offset: number;
+  limit?: number;
+  kind?: string;
+  coverage?: "pending" | "covered" | "all";
+  q?: string;
 };
 export async function previewExtraction(
   client: Client,
-  scope: ContextAIScope,
+  scope: Pick<ContextAIScope, "project" | "domain" | "member">,
   opt: PlanOptions,
-) {
+): Promise<ExtractionPreview> {
+  const limit = opt.limit ?? extractionPageSize;
   const params = new URLSearchParams({
     project: scope.project || "",
     domain: scope.domain || "",
@@ -117,21 +142,28 @@ export async function previewExtraction(
     const tree = await client<{ items: ContextNode[] }>(
       "/context-tree?" + params,
     );
-    const items = tree.items.filter((n) => n.state !== "archived");
+    const items = tree.items.filter(
+      (n) =>
+        n.state !== "archived" &&
+        (!opt.q || n.title.toLowerCase().includes(opt.q.trim().toLowerCase())),
+    );
     return {
+      snapshot: JSON.stringify(items.map((n) => [n.id, n.revision])),
       total: items.length,
       skipped: 0,
-      items: items
-        .slice(opt.offset, opt.offset + extractionPageSize)
-        .map((n) => ({
-          kind: "context",
-          id: n.id,
-          title: n.title,
-          revision: String(n.revision),
-          updated_at: n.updated_at,
-        })),
+      items: items.slice(opt.offset, opt.offset + limit).map((n) => ({
+        kind: "context",
+        id: n.id,
+        title: n.title,
+        revision: String(n.revision),
+        updated_at: n.updated_at,
+      })),
     };
   }
+  params.set("limit", String(limit));
+  if (opt.kind) params.set("kind", opt.kind);
+  if (opt.coverage) params.set("coverage", opt.coverage);
+  if (opt.q?.trim()) params.set("q", opt.q.trim());
   params.set("mode", opt.mode);
   params.set("offset", String(opt.offset));
   if (opt.mode === "history") {
@@ -139,17 +171,44 @@ export async function previewExtraction(
     params.set("to", opt.to);
     params.set("timezone", opt.timezone);
   }
-  return client<{
-    items: {
-      kind: string;
-      id: string;
-      title: string;
-      revision: string;
-      updated_at: string;
-    }[];
-    total: number;
-    skipped: number;
-  }>("/assistant/context-plan?" + params);
+  return client<ExtractionPreview>("/assistant/context-plan?" + params);
+}
+
+// Collect only the explicitly requested selection. Do not mix different
+// revisions, repeat a page, or send a partial selection after a read error.
+export async function allExtractionRows(
+  client: Client,
+  scope: Pick<ContextAIScope, "project" | "domain" | "member">,
+  opt: PlanOptions,
+  page: ExtractionPreview,
+  signal: AbortSignal,
+) {
+  const rows = new Map<string, ExtractionRow>();
+  const limit = opt.mode === "existing" ? page.total : 100;
+  while (rows.size < page.total) {
+    signal.throwIfAborted();
+    const part =
+      rows.size === 0 && opt.offset === 0 && page.items.length === page.total
+        ? page
+        : await previewExtraction(client, scope, {
+            ...opt,
+            offset: rows.size,
+            limit,
+          });
+    signal.throwIfAborted();
+    if (
+      part.snapshot !== page.snapshot ||
+      part.total !== page.total ||
+      !part.items.length ||
+      rows.size + part.items.length > page.total
+    )
+      throw Error("来源已变化，请刷新后重新选择");
+    for (const row of part.items) {
+      if (rows.has(rowKey(row))) throw Error("来源已变化，请刷新后重新选择");
+      rows.set(rowKey(row), row);
+    }
+  }
+  return rows;
 }
 type Runtime = {
   input: ContextOperationInput;
@@ -160,6 +219,7 @@ type Runtime = {
   queued: boolean;
   stop: boolean;
   executing: boolean;
+  wake?: () => void;
 };
 export function failureCount(v: AIOperation) {
   return v.steps.filter((s) => s.state === "failed").length;
@@ -224,16 +284,150 @@ export class AIOperationStore {
   changed: () => void;
   notify: () => void;
   demo: boolean;
+  background: boolean;
+  private remote = new Set<string>();
+  private syncing = false;
   constructor(
     client: Client,
     changed: () => void,
     notify: () => void,
     demo = false,
+    background = false,
   ) {
     this.client = client;
     this.changed = changed;
     this.notify = notify;
     this.demo = demo;
+    this.background = background && !demo;
+  }
+  canRetry(id: string) {
+    if (!this.remote.has(id)) return this.runtimes.has(id);
+    return !!this.records
+      .find((v) => v.id === id)
+      ?.steps.some((s) => s.state !== "completed" && !s.replan);
+  }
+  get watching() {
+    return this.records.some(
+      (v) => this.remote.has(v.id) && operationActive(v),
+    );
+  }
+  async syncTasks(activeOnly = false) {
+    if (!this.background || !this.alive || this.syncing) return;
+    this.syncing = true;
+    try {
+      if (activeOnly) {
+        const running = this.records.filter(
+          (v) => this.remote.has(v.id) && operationActive(v),
+        );
+        await Promise.allSettled(
+          running.map(async (v) => {
+            try {
+              const task = await this.client<AssistantTask>(
+                "/assistant/runs/" + encodeURIComponent(v.id),
+                { cache: "no-store" },
+              );
+              if (this.alive) this.accept(task);
+            } catch (err) {
+              if (this.alive && (err as { status?: number }).status === 404) {
+                this.remote.delete(v.id);
+                this.runtimes.delete(v.id);
+                this.publish(v.id, { status: "unconfirmed", queued: false });
+              }
+            }
+          }),
+        );
+        return;
+      }
+      const { items } = await this.client<{ items: AssistantTask[] }>(
+        "/assistant/runs",
+        { cache: "no-store" },
+      );
+      for (const task of items.slice().reverse())
+        if (task.kind === "context") this.accept(task);
+    } finally {
+      this.syncing = false;
+    }
+  }
+  private accept(task: AssistantTask) {
+    if (!this.alive) return;
+    const id = task.id,
+      prev = this.records.find((v) => v.id === id);
+    if (
+      this.remote.has(id) &&
+      prev &&
+      (prev.updated_at === task.updated_at ||
+        Date.parse(prev.updated_at) > Date.parse(task.updated_at))
+    )
+      return;
+    this.remote.add(id);
+    const steps = (task.steps || []).map((step, i) => ({
+      ...step,
+      source_kind: step.source_kind || "scope",
+      title: prev?.steps[i]?.title || "",
+    }));
+    const results = [...new Set(steps.flatMap((v) => v.results))];
+    const next: AIOperation = {
+      id,
+      fingerprint: prev?.fingerprint || id,
+      origin: prev?.origin || "/context",
+      kind: task.organize ? "organize" : "extract",
+      demo: false,
+      status: task.status === "queued" ? "running" : task.status,
+      queued: task.status === "queued",
+      started_at: task.started_at,
+      updated_at: task.updated_at,
+      steps,
+      total: steps.length,
+      completed: steps.filter((v) => v.state === "completed").length,
+      results,
+      saved: results.length,
+      review: steps.reduce((sum, v) => sum + (v.review || 0), 0),
+      conversations: [],
+      error: task.error || "",
+      reply: "",
+      events: task.events,
+      tokens: task.tokens,
+    };
+    this.records = prev
+      ? this.records.map((v) => (v.id === id ? next : v))
+      : [next, ...this.records];
+    this.changed();
+    const runtime = this.runtimes.get(id);
+    if (
+      prev &&
+      (next.saved !== prev.saved || next.completed !== prev.completed)
+    ) {
+      this.notify();
+      if (runtime?.input.onSaved) {
+        for (const [i, step] of steps.entries()) {
+          if (prev.steps[i]?.state === step.state) continue;
+          for (const result of step.results)
+            void this.client<ContextEntry>(
+              "/context/" + encodeURIComponent(result),
+              { cache: "no-store" },
+            )
+              .then((entry) => {
+                if (this.alive) runtime.input.onSaved?.(entry);
+              })
+              .catch(() => {});
+        }
+      }
+    }
+    if (next.status === "completed") this.runtimes.delete(id);
+  }
+  private control(id: string, action: "resume" | "stop") {
+    void this.client<AssistantTask>(
+      "/assistant/runs/" + encodeURIComponent(id) + "/" + action,
+      { method: "POST" },
+    )
+      .then((v) => this.accept(v))
+      .catch((e: Error) => {
+        if (!this.alive) return;
+        this.records = this.records.map((v) =>
+          v.id === id ? { ...v, error: e.message } : v,
+        );
+        this.changed();
+      });
   }
   private publish(id: string, patch: Partial<AIOperation>) {
     if (!this.alive) return;
@@ -315,16 +509,19 @@ export class AIOperationStore {
     return id;
   }
   stop(id: string) {
+    if (this.remote.has(id)) return this.control(id, "stop");
     const r = this.runtimes.get(id);
     if (r?.queued) {
       r.queued = false;
       this.publish(id, { status: "stopped", queued: false });
     } else if (r?.executing) {
       r.stop = true;
+      r.wake?.();
       this.publish(id, { status: "stopping" });
     }
   }
   retry(id: string) {
+    if (this.remote.has(id)) return this.control(id, "resume");
     const r = this.runtimes.get(id),
       v = this.records.find((x) => x.id === id);
     if (
@@ -342,8 +539,12 @@ export class AIOperationStore {
   }
   dispose() {
     this.alive = false;
-    for (const r of this.runtimes.values()) r.stop = true;
+    for (const r of this.runtimes.values()) {
+      r.stop = true;
+      r.wake?.();
+    }
     this.runtimes.clear();
+    this.remote.clear();
   }
   // Chat serializes model requests per user. Keep this browser's batches in
   // submission order instead of racing the server's conversation lock.
@@ -396,6 +597,30 @@ export class AIOperationStore {
           })),
         });
       }
+      if (this.background && this.alive && !r.stop && r.queue.length) {
+        const admitted = await this.client<AssistantTask>("/assistant/runs", {
+          method: "POST",
+          body: JSON.stringify({
+            id,
+            sources: r.queue.map((source) => ({
+              ...source,
+              config_id: configID,
+              locale,
+            })),
+          }),
+        }).catch(async (error) => {
+          if (error.status && error.status < 500) throw error;
+          return this.client<AssistantTask>(
+            "/assistant/runs/" + encodeURIComponent(id),
+            { cache: "no-store" },
+          ).catch(() => {
+            throw error;
+          });
+        });
+        this.accept(admitted);
+        if (this.alive && r.stop) this.control(id, "stop");
+        return;
+      }
       while (this.alive && !r.stop && r.index < r.queue.length) {
         const current = this.records.find((x) => x.id === id)!;
         if (
@@ -406,22 +631,50 @@ export class AIOperationStore {
           continue;
         }
         this.step(id, r.index, { state: "running", error: "", reply: "" });
-        const result = await this.client<{
-          items: ContextEntry[];
-          errors: string[];
-          reply: string;
-          conversation_id?: string;
-          replan?: boolean;
-        }>("/assistant/context-auto", {
-          method: "POST",
-          body: JSON.stringify({
-            ...r.queue[r.index],
-            config_id: configID,
-            request_id: `${id}-${r.index}-${r.attempts[r.index] || 0}`,
-            locale,
-          }),
+        const source = r.queue[r.index];
+        const submit = () =>
+          this.client<{
+            items: ContextEntry[];
+            errors: string[];
+            reply: string;
+            conversation_id?: string;
+            replan?: boolean;
+          }>("/assistant/context-auto", {
+            method: "POST",
+            body: JSON.stringify({
+              ...source,
+              config_id: configID,
+              request_id: `${id}-${r.index}-${r.attempts[r.index] || 0}`,
+              locale,
+            }),
+          });
+        // Only the local pre-admission limiter guarantees no model or write ran.
+        // Wake immediately when stopped. All other errors retain manual recovery.
+        const result = await submit().catch(async (error: unknown) => {
+          if (!this.alive || r.stop) return;
+          if (
+            !(error instanceof Error) ||
+            (error as { status?: number }).status !== 429 ||
+            error.message !== "模型请求过于频繁，请一分钟后再试"
+          )
+            throw error;
+          this.publish(id, { rateLimited: true });
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 60_000);
+            r.wake = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+          r.wake = undefined;
+          this.publish(id, { rateLimited: false });
+          if (this.alive && !r.stop) return submit();
         });
         if (!this.alive) return;
+        if (!result) {
+          this.step(id, r.index, { state: "pending" });
+          break;
+        }
         for (const item of result.items) {
           r.items.set(item.id, item);
           r.input.onSaved?.(item);
@@ -493,10 +746,12 @@ export class AIOperationStore {
   }
   // Persist only scoped identifiers/counts; never bodies, replies, errors, keys or executable callbacks.
   snapshot() {
-    return this.records.map(({ error, reply, queued, steps, ...v }) => ({
-      ...v,
-      steps: steps.map(({ title, error, reply, ...step }) => step),
-    }));
+    return this.records.map(
+      ({ error, reply, queued, rateLimited, steps, events, ...v }) => ({
+        ...v,
+        steps: steps.map(({ title, error, reply, ...step }) => step),
+      }),
+    );
   }
   restore(value: unknown) {
     if (!Array.isArray(value)) return;

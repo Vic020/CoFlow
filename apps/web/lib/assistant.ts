@@ -11,7 +11,11 @@ export type AIConfig = {
   verified_at: string | null;
   editable: boolean;
 };
-export type AIActionDecision = "confirm" | "cancel" | "allow-session" | "always-allow";
+export type AIActionDecision =
+  | "confirm"
+  | "cancel"
+  | "allow-session"
+  | "always-allow";
 
 export type AIAction = {
   available?: boolean;
@@ -32,31 +36,44 @@ export type AIAction = {
     original_assignee_name?: string;
     project_name?: string;
     column_name?: string;
-    original_schedule?: {
-      kind: string;
-      start_date?: string;
-      end_date?: string;
-      start_at?: string;
-      end_at?: string;
-      timezone?: string;
-    };
+    original_schedule?: import("./calendar").Schedule;
     title?: string;
     body?: string;
     todo_id?: string;
     project_id?: string;
-    schedule?: {
-      kind: string;
-      start_date?: string;
-      end_date?: string;
-      start_at?: string;
-      end_at?: string;
-      timezone?: string;
-    };
+    schedule?: import("./calendar").Schedule;
   };
   state: "pending" | "done" | "failed" | "cancelled";
   result?: { id?: string; error?: string; approval_mode?: "saved" };
 };
+type ChatFailure = {
+  code: string;
+  run?: import("./assistant-stream").ChatProgress[];
+};
+export function chatErrorLabel(message: string) {
+  return message === "模型输出达到长度上限，请减少单次内容后重试"
+    ? "模型输出达到长度上限，本轮草稿未提交。多篇资料可在 Context 逐项提取。"
+    : message;
+}
+export function chatFailureMessage(code?: string): string {
+  switch (code) {
+    case "output_length":
+      return "模型输出达到长度上限，请减少单次内容后重试";
+    case "timeout":
+      return "本轮处理超时，请缩小范围或重试同一请求";
+    case "task_tokens":
+      return "已达到个人任务 Token 预算，请调整预算后继续";
+    case "tool_budget":
+      return "工具步骤已达上限，请缩小请求范围";
+    case "interrupted":
+      return "模型流已中断，请重试同一请求";
+    default:
+      return "此会话尚未收到回复，可手动重试。";
+  }
+}
 export type AITurn = {
+  run?: import("./assistant-stream").ChatProgress[];
+  previous?: { message: string; failure?: ChatFailure };
   model_retries?: number;
   web_enabled?: boolean;
   web_config_id?: string;
@@ -88,6 +105,7 @@ export type AIPendingRequest = {
 };
 export type AIConversation = {
   unanswered?: AIPendingRequest;
+  last_failure?: ChatFailure;
   parameters?: Record<string, string>;
   revision: number;
   updated_at: string;
@@ -146,6 +164,20 @@ export function defaultAIConfig(configs: AIConfig[]) {
 }
 // Only Go-generated object links are navigable; model text stays plain text.
 export function safeAssistantLink(url: string) {
+  if (url.startsWith("/calendar?") && url.length < 3000) {
+    const parsed = new URL(url, "https://coflow.invalid");
+    const params = parsed.searchParams;
+    const allowed = ["mode", "date", "timezone", "filters", "project", "domain", "member"];
+    if (params.get("mode") === "schedule")
+      return (
+        parsed.pathname === "/calendar" &&
+        !parsed.hash &&
+        /^\d{4}-\d{2}-\d{2}$/.test(params.get("date") || "") &&
+        [...params.keys()].every(
+          (k) => allowed.includes(k) && params.getAll(k).length === 1,
+        )
+      );
+  }
   if (url.startsWith("/statistics?") && url.length < 3000) {
     const parsed = new URL(url, "https://coflow.invalid");
     const allowed = [
@@ -171,7 +203,7 @@ export function safeAssistantLink(url: string) {
       )
     );
   }
-  return /^\/(?:\?(?:report)=[a-zA-Z0-9_-]+|todo\?todo=[a-zA-Z0-9_-]+|context\?context=[a-zA-Z0-9_-]+|calendar\?(?:mode=schedule&date=\d{4}-\d{2}-\d{2}|event=[a-zA-Z0-9_-]+))$/.test(
+  return /^\/(?:\?(?:report)=[a-zA-Z0-9_-]+|todo\?todo=[a-zA-Z0-9_-]+|context\?context=[a-zA-Z0-9_-]+|calendar\?event=[a-zA-Z0-9_-]+)$/.test(
     url,
   );
 }

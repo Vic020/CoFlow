@@ -1,6 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { Markdown } from "./markdown";
+import { ScheduleText } from "./schedule-editor";
+import { civilDay, validCivilDay } from "../lib/calendar";
 import {
   Activity,
   ArrowUp,
@@ -38,6 +41,8 @@ import {
   DialogDescription,
 } from "./ui/dialog";
 import {
+  chatFailureMessage,
+  chatErrorLabel,
   safeAssistantLink,
   safeWebSourceLink,
   webProviders,
@@ -46,6 +51,7 @@ import {
   type AIActionDecision,
 } from "@/lib/assistant";
 import { request } from "@/lib/types";
+import { RunDetails, RunSteps } from "./assistant-run";
 import { AssistantOperations } from "./assistant-operations";
 import { operationActive } from "@/lib/ai-operations";
 import { publicDemo } from "@/lib/runtime";
@@ -66,7 +72,9 @@ export function AssistantWorkspace({ compact = false }: { compact?: boolean }) {
   const [shareID, setShareID] = useState("");
   useEffect(() => {
     if (!compact && !publicDemo) {
-      setShareID(new URLSearchParams(window.location.search).get("share") || "");
+      setShareID(
+        new URLSearchParams(window.location.search).get("share") || "",
+      );
     }
   }, [compact]);
   if (shareID && !compact) return <SharedAssistantConversation id={shareID} />;
@@ -165,6 +173,11 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
     !ai.current?.archived_at &&
     !sourceChanged;
   useEffect(() => {
+    if (
+      ai.busy &&
+      end.current?.parentElement?.querySelector(".ai-pending .ai-trace[open]")
+    )
+      return;
     end.current?.scrollIntoView({
       block: "nearest",
       behavior: ai.streamed ? "auto" : "smooth",
@@ -232,7 +245,11 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
         </div>
         <div className="ai-toolbar-end">
           {ai.current && !ai.busy && ai.turns.length > 0 && (
-            <AssistantShare key={ai.current.id} conversation={ai.current} turns={ai.turns} />
+            <AssistantShare
+              key={ai.current.id}
+              conversation={ai.current}
+              turns={ai.turns}
+            />
           )}
           {!publicDemo && (
             <button
@@ -368,7 +385,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
         </small>
       )}
       <div className="ai-messages">
-        {!ai.turns.length && !ai.busy && (
+        {!ai.turns.length && !ai.busy && !ai.pending && (
           <div className="ai-welcome">
             <div className="ai-welcome-mark">
               <MessageSquare size={25} />
@@ -421,6 +438,21 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
         )}
         {ai.turns.map((turn) => (
           <div className="ai-turn" key={turn.request_id}>
+            {turn.previous && (
+              <>
+                <div className="ai-user-message">{turn.previous.message}</div>
+                <div className="ai-assistant-message">
+                  <small>
+                    {tr(
+                      chatErrorLabel(
+                        chatFailureMessage(turn.previous.failure?.code),
+                      ),
+                    )}
+                  </small>
+                  <RunDetails events={turn.previous.failure?.run} />
+                </div>
+              </>
+            )}
             <div className="ai-user-message">{turn.user}</div>
             <div className="ai-assistant-message">
               <span className="ai-speaker">CoFlow</span>
@@ -467,18 +499,27 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
                   {tr("联网请求：{0}", { 0: turn.web_requests ?? 0 })}
                 </small>
               )}
-              {(turn.trace?.length || turn.usage || turn.model_retries) ? (
+              {turn.run?.length ||
+              turn.trace?.length ||
+              turn.usage ||
+              turn.model_retries ? (
                 <details className="ai-trace">
                   <summary>
                     {tr("执行记录")}
                     {turn.usage?.known ? ` · ${turn.usage.total} tokens` : ""}
-                    {turn.model_retries ? ` · ${tr("模型重试 {0} 次", { 0: turn.model_retries })}` : ""}
+                    {turn.model_retries
+                      ? ` · ${tr("模型重试 {0} 次", { 0: turn.model_retries })}`
+                      : ""}
                   </summary>
-                  {turn.trace?.map((x, i) => (
-                    <p key={i}>
-                      {x.name} · {tr(x.state)} · {date(x.at)}
-                    </p>
-                  ))}
+                  {turn.run?.length ? (
+                    <RunSteps events={turn.run} />
+                  ) : (
+                    turn.trace?.map((x, i) => (
+                      <p key={i}>
+                        {x.name} · {tr(x.state)} · {date(x.at)}
+                      </p>
+                    ))
+                  )}
                   {!turn.usage?.known && <small>{tr("用量未知")}</small>}
                 </details>
               ) : null}
@@ -488,33 +529,46 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
             </div>
           </div>
         ))}
-        {ai.busy && (
-          <div className="ai-turn">
+        {ai.pending && (
+          <div className="ai-turn ai-pending">
             <div className="ai-user-message">{ai.pending}</div>
-            {ai.streamed && (
+            <RunDetails events={ai.events} />
+            {ai.busy && ai.streamed && (
               <div className="ai-answer" aria-live="off">
                 {ai.streamed}
               </div>
             )}
-            <p role="status" className="ai-thinking">
-              <Loader2 className="animate-spin" size={15} />
-              {ai.progress ? tr({
-                model: "等待模型回复 · 第 {count} 轮",
-                tools: "正在处理 {count} 个工具请求…",
-                retry: "模型暂时不可用，正在第 {count} 次重试…",
-                summary: "正在汇总已查到的信息…",
-                recover: "连接中断，正在核对已保存的回复…",
-              }[ai.progress.phase], {count:ai.progress.count}) : tr("正在查询并整理…")}
-            </p>
+            {ai.busy && (
+              <p role="status" className="ai-thinking">
+                <Loader2 className="animate-spin" size={15} />
+                {ai.progress
+                  ? tr(
+                      {
+                        queued: "已排队，等待执行…",
+                        stopping: "正在暂停…",
+                        usage: "正在核对工具结果…",
+                        memory: "正在整理前面的资料…",
+                        continue: "正在接续上段回复…",
+                        tool: "正在核对工具结果…",
+                        skipped: "正在汇总已查到的信息…",
+                        compact: "输出被截断，正在精简生成…",
+                        model: "等待模型回复 · 第 {count} 轮",
+                        tools: "正在处理 {count} 个工具请求…",
+                        retry: "模型暂时不可用，正在第 {count} 次重试…",
+                        summary: "正在汇总已查到的信息…",
+                        recover: "连接中断，正在核对已保存的回复…",
+                      }[ai.progress.phase],
+                      { count: ai.progress.count },
+                    )
+                  : tr("正在查询并整理…")}
+              </p>
+            )}
           </div>
-        )}
-        {!ai.busy && ai.pending && (
-          <div className="ai-user-message">{ai.pending}</div>
         )}
         {ai.error && (
           <div className="ai-error">
             <p role="alert" className="error-text">
-              {tr(ai.error)}
+              {tr(chatErrorLabel(ai.error))}
             </p>
             {ai.pending && !ai.busy && (
               <Button
@@ -645,28 +699,46 @@ function ActionCard({
   compact: boolean;
 }) {
   const ai = useAssistant(),
-    { t: tr, date } = useI18n();
+    { t: tr, date, timeZone } = useI18n();
   const [busy, setBusy] = useState(false),
     [edit, setEdit] = useState(false),
     [title, setTitle] = useState(action.payload.title || action.title),
     [body, setBody] = useState(action.payload.body || ""),
     [error, setError] = useState("");
   const { mode } = useAuth();
-  const canRemember = mode === "team" && (
-    (action.kind === "propose_todo" && !!action.payload.project_id) ||
-    (action.kind === "propose_schedule" && !!action.payload.todo_id) ||
-    (action.kind === "propose_context" && !action.payload.context_id && !!action.payload.knowledge?.project_id)
-  );
+  const canRemember =
+    mode === "team" &&
+    ((action.kind === "propose_todo" && !!action.payload.project_id) ||
+      (action.kind === "propose_schedule" && !!action.payload.todo_id) ||
+      (action.kind === "propose_context" &&
+        !action.payload.context_id &&
+        !!action.payload.knowledge?.project_id));
   async function decide(decision: AIActionDecision) {
     if (busy) return;
     setBusy(true);
+    setError("");
     try {
       await ai.act(action, decision);
+    } catch (e) {
+      setError((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
   const schedule = action.payload.schedule;
+  const day =
+    schedule?.kind === "date-range"
+      ? schedule.start_date
+      : schedule?.start_at && civilDay(schedule.start_at, timeZone);
+  const calendar =
+    action.kind === "propose_schedule" && day && validCivilDay(day)
+      ? `/calendar?${new URLSearchParams({
+          mode: "schedule",
+          date: day,
+          filters: "1",
+          project: action.payload.project_id || "",
+        })}`
+      : "";
   const labels: Record<string, string> = {
     propose_context: "记录到 Context",
     propose_todo: "新建任务",
@@ -689,7 +761,10 @@ function ActionCard({
           {tr(
             {
               pending: "待确认",
-              done: action.result?.approval_mode === "saved" ? "已按授权自动执行" : "已执行",
+              done:
+                action.result?.approval_mode === "saved"
+                  ? "已按授权自动执行"
+                  : "已执行",
               cancelled: "已取消",
               failed: "执行失败",
             }[action.state],
@@ -750,8 +825,18 @@ function ActionCard({
           </small>
           {action.payload.knowledge && (
             <div>
-              <p>{action.payload.knowledge.title}</p>
-              <p className="context-body">{action.payload.knowledge.body}</p>
+              {action.payload.knowledge.title !== action.title && (
+                <p>{action.payload.knowledge.title}</p>
+              )}
+              <Markdown title={action.payload.knowledge.title} preview>
+                {action.payload.knowledge.body}
+              </Markdown>
+              <details>
+                <summary>{tr("查看 Markdown 原文")}</summary>
+                <pre className="ai-draft-body">
+                  {action.payload.knowledge.body}
+                </pre>
+              </details>
               <small>{tr("保存为待确认 Context")}</small>
             </div>
           )}
@@ -782,11 +867,7 @@ function ActionCard({
             action.payload.original_schedule && (
               <p className="muted ai-original-schedule">
                 {tr("原排期")} ·{" "}
-                {action.payload.original_schedule.start_date ||
-                  action.payload.original_schedule.start_at}{" "}
-                →{" "}
-                {action.payload.original_schedule.end_date ||
-                  action.payload.original_schedule.end_at}
+                <ScheduleText value={action.payload.original_schedule} />
               </p>
             )}
           {action.payload.body && (
@@ -794,9 +875,7 @@ function ActionCard({
           )}
           {schedule && (
             <p className="ai-schedule-range">
-              {schedule.kind === "date-range"
-                ? `${schedule.start_date} → ${schedule.end_date}`
-                : `${date(schedule.start_at!, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} → ${date(schedule.end_at!, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`}
+              <ScheduleText value={schedule} />
             </p>
           )}
           {action.state === "pending" && (
@@ -827,14 +906,31 @@ function ActionCard({
                 {tr("仅本次允许")}
               </Button>
               {canRemember && (
-                <ActionMenu className="ai-approval-options" label={tr("更多批准选项")}>
-                  <button type="button" role="menuitem" disabled={busy} onClick={() => void decide("allow-session")}>
+                <ActionMenu
+                  className="ai-approval-options"
+                  label={tr("更多批准选项")}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busy}
+                    onClick={() => void decide("allow-session")}
+                  >
                     {tr("本会话允许")}
                   </button>
-                  <button type="button" role="menuitem" disabled={busy} onClick={() => void decide("always-allow")}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busy}
+                    onClick={() => void decide("always-allow")}
+                  >
                     {tr("始终允许")}
                   </button>
-                  <p className="muted">{tr("仅允许同一项目或任务的同类操作。始终允许适用于当前空间内的后续对话，可在个人 AI 设定撤销。")}</p>
+                  <p className="muted">
+                    {tr(
+                      "仅允许同一项目或任务的同类操作。始终允许适用于当前空间内的后续对话，可在个人 AI 设定撤销。",
+                    )}
+                  </p>
                 </ActionMenu>
               )}
             </div>
@@ -844,14 +940,26 @@ function ActionCard({
           {action.state === "done" &&
             action.available !== false &&
             safeAssistantLink(target) && (
-              <Link
-                className="ai-action-result"
-                href={target}
-                onClick={() => compact && ai.setPanel(false)}
-              >
-                {tr("查看结果")}
-                <ArrowUpRight size={14} />
-              </Link>
+              <div className="flex flex-wrap gap-x-4">
+                <Link
+                  className="ai-action-result"
+                  href={target}
+                  onClick={() => compact && ai.setPanel(false)}
+                >
+                  {tr("查看结果")}
+                  <ArrowUpRight size={14} />
+                </Link>
+                {calendar && (
+                  <Link
+                    className="ai-action-result"
+                    href={calendar}
+                    onClick={() => compact && ai.setPanel(false)}
+                  >
+                    {tr("在日历中查看")}
+                    <ArrowUpRight size={14} />
+                  </Link>
+                )}
+              </div>
             )}
           {action.result?.error && (
             <p className="error-text">{tr(action.result.error)}</p>

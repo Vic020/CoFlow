@@ -12,7 +12,7 @@ import { useAssistant } from "./assistant-provider";
 import { useI18n } from "./i18n-provider";
 import { ActionFeedback } from "./ui/action-feedback";
 import { Button } from "./ui/button";
-import { request } from "@/lib/types";
+import { request, type Meta } from "@/lib/types";
 import { publicDemo } from "@/lib/runtime";
 import { ContentSkeleton } from "./ui/loading-status";
 import {
@@ -32,6 +32,7 @@ import {
 import type { ContextEntry } from "@/lib/context";
 export type { ContextAIScope } from "@/lib/ai-operations";
 export function ContextAIAction({
+  meta,
   scope,
   label = "AI 提取",
   size,
@@ -40,6 +41,7 @@ export function ContextAIAction({
   contextIDs,
   contextTitles,
 }: {
+  meta?: Meta;
   scope: ContextAIScope;
   contextIDs?: string[];
   contextTitles?: Record<string, string>;
@@ -345,19 +347,23 @@ export function ContextAIAction({
           }}
         >
           <DialogContent
-            className="ai-config-dialog context-ai-plan"
+            className={
+              "ai-config-dialog context-ai-plan" +
+              (pickSources && !plan.retryID ? " context-ai-picker" : "")
+            }
             onClick={(e) => e.stopPropagation()}
           >
             <DialogTitle>
               {tr(scope.mode === "organize" ? "AI 整理计划" : "AI 提取计划")}
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className={pickSources ? "sr-only" : undefined}>
               {pickSources
                 ? tr("按当前项目、领域和成员筛选。确认后才会调用模型。")
                 : explanation}
             </DialogDescription>
             {pickSources && !plan.retryID && !plan.error ? (
               <ContextExtractionPlan
+                meta={meta}
                 scope={scope}
                 model={
                   plan.configName.includes(plan.model)

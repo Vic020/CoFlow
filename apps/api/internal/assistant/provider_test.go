@@ -134,9 +134,9 @@ func TestContextOutputBudgetAndTruncation(t *testing.T) {
 					if protocol == "responses" {
 						field = "max_output_tokens"
 					}
-					want := float64(2048)
+					var want any = float64(2048)
 					if auto {
-						want = 8192
+						want = nil
 					}
 					if b[field] != want {
 						t.Fatalf("budget %v, want %v", b[field], want)
@@ -148,7 +148,7 @@ func TestContextOutputBudgetAndTruncation(t *testing.T) {
 				})}}
 				ctx := context.Background()
 				if auto {
-					ctx = context.WithValue(ctx, contextOutputBudget{}, true)
+					ctx = context.WithValue(ctx, contextOutputBudget{}, 0)
 				}
 				_, calls, continuation, e := s.call(ctx, Config{Protocol: protocol, Model: "synthetic", BaseURL: "https://models.example.com"}, "synthetic-key", nil, tools())
 				if e == nil || e.Error() != outputLimitMessage || len(calls) != 0 || len(continuation) != 0 {

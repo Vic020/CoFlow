@@ -2,8 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pencil, ExternalLink, Plus, X } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { Markdown } from "./markdown";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
 import type { Meta } from "@/lib/types";
@@ -367,18 +366,7 @@ export function TodoDetailFields({
         "body",
         tr("描述"),
         task.body ? (
-          <div className="todo-detail-markdown">
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              components={{
-                a: (props) => (
-                  <a {...props} target="_blank" rel="noopener noreferrer" />
-                ),
-              }}
-            >
-              {task.body}
-            </ReactMarkdown>
-          </div>
+          <Markdown allowImages>{task.body}</Markdown>
         ) : (
           <span className="muted">{tr("暂无描述")}</span>
         ),

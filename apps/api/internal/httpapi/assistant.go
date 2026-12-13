@@ -39,6 +39,54 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 	aiLimit := assistantLimiter()
 	g := r.Group("/api/v1/assistant", sessionOnly)
 	s := &assistant.Service{Slots: make(chan struct{}, 3), Identity: cfg.Identity, Pool: cfg.Identity.Pool, Workspace: ws, Repo: repo, Key: cfg.AIEncryptionKey, Client: cfg.AIClient}
+	session := func(c *gin.Context) string {
+		c.Header("Cache-Control", "private, no-store")
+		raw, _ := c.Cookie(sessionCookie)
+		return identity.Hash(raw)
+	}
+	g.POST("/runs", aiLimit, func(c *gin.Context) {
+		var in assistant.TaskInput
+		if !decode(c, &in) {
+			return
+		}
+		v, err := s.SubmitTask(c.Request.Context(), principal(c), session(c), in)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(202, v)
+	})
+	g.GET("/runs", func(c *gin.Context) {
+		v, err := s.Tasks(c.Request.Context(), principal(c), session(c), "")
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(200, gin.H{"items": v})
+	})
+	g.GET("/runs/:id", func(c *gin.Context) {
+		v, err := s.Task(c.Request.Context(), principal(c), session(c), c.Param("id"))
+		if err == nil && c.Query("pending") == "1" {
+			err = s.AttachPending(c.Request.Context(), principal(c), session(c), &v)
+		}
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(200, v)
+	})
+	control := func(action string) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			v, err := s.ControlTask(c.Request.Context(), principal(c), session(c), c.Param("id"), action)
+			if err != nil {
+				fail(c, err)
+				return
+			}
+			c.JSON(200, v)
+		}
+	}
+	g.POST("/runs/:id/stop", control("stop"))
+	g.POST("/runs/:id/resume", aiLimit, control("resume"))
 	g.GET("/behavior", func(c *gin.Context) {
 		v, err := s.Behavior(c.Request.Context(), principal(c))
 		if err != nil {
@@ -102,7 +150,12 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			fail(c, identity.Invalid("AI 操作范围无效"))
 			return
 		}
-		f := workspace.ContextFilter{Project: c.Query("project"), Domain: c.Query("domain"), Member: c.Query("member"), Offset: offset}
+		limit, err := strconv.Atoi(c.DefaultQuery("limit", "10"))
+		if err != nil || limit < 1 || limit > 100 {
+			fail(c, identity.Invalid("AI 操作范围无效"))
+			return
+		}
+		f := workspace.ContextFilter{Project: c.Query("project"), Domain: c.Query("domain"), Member: c.Query("member"), Offset: offset, Limit: limit, Kind: c.Query("kind"), State: c.Query("coverage"), Q: c.Query("q")}
 		plan, err := ws.ContextExtractionPlan(c.Request.Context(), principal(c), f, c.Query("mode"), c.Query("from"), c.Query("to"), c.Query("timezone"))
 		if err != nil {
 			fail(c, err)
@@ -187,6 +240,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 	registerActivityDigest(g, s, aiLimit)
 	if cfg.AIWorkerContext != nil {
 		go s.RunDigestWorker(cfg.AIWorkerContext)
+		go s.RunTasks(cfg.AIWorkerContext)
 		go s.RunScheduler(cfg.AIWorkerContext)
 	}
 	g.GET("/jobs", func(c *gin.Context) {
@@ -467,10 +521,13 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			c.Header("Cache-Control", "no-store")
 			c.Header("X-Accel-Buffering", "no")
 			emit("start", gin.H{})
-			in.OnDelta = func(delta string) { emit("delta", gin.H{"text": delta}) }
+			if c.GetHeader("X-CoFlow-Progress-Only") != "1" {
+				in.OnDelta = func(delta string) { emit("delta", gin.H{"text": delta}) }
+			}
 		}
 		phase, round, retries := "start", 0, 0
-		in.OnProgress = func(stage string, count int) {
+		in.OnProgress = func(event assistant.RunEvent) {
+			stage, count := event.Phase, event.Count
 			phase = stage
 			switch stage {
 			case "model", "summary":
@@ -479,7 +536,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 				retries = count
 			}
 			if streaming {
-				emit("progress", gin.H{"phase": stage, "count": count})
+				emit("progress", event)
 			}
 		}
 		v, e := s.Chat(ctx, principal(c), in)

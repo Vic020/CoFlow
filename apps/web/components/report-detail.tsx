@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Copy,
@@ -12,8 +12,7 @@ import {
   PanelRightOpen,
   Pencil,
 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { Markdown } from "./markdown";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
 import { DialogTitle, DialogDescription } from "./ui/dialog";
@@ -25,7 +24,7 @@ import { ReportCompose } from "./report-compose";
 import { ClassificationEditor } from "./catalog-manager";
 import { CollaborationPanel, ReportHistory } from "./collaboration-panel";
 import { publicDemo } from "@/lib/runtime";
-import { reportReadingBody, type ReportTarget } from "@/lib/report-preview";
+import type { ReportTarget } from "@/lib/report-preview";
 import {
   reportDomains,
   request,
@@ -85,28 +84,6 @@ export function Status({ value }: { value: string }) {
     </span>
   );
 }
-export const Markdown = memo(function Markdown({
-  children,
-}: {
-  children: string;
-}) {
-  return (
-    <div className="markdown">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ children, href }) => (
-            <a href={href} target="_blank" rel="noopener noreferrer">
-              {children}
-            </a>
-          ),
-        }}
-      >
-        {children}
-      </ReactMarkdown>
-    </div>
-  );
-});
 
 export function ReportDetail({
   report: r,
@@ -222,7 +199,7 @@ export function ReportDetail({
     );
   return (
     <>
-      <header className="report-heading">
+      <header className="report-heading reader-heading">
         <DialogTitle className="detail-title">{r.title}</DialogTitle>
         <DialogDescription className="detail-source">
           <Avatar member={author} small />
@@ -370,10 +347,12 @@ export function ReportDetail({
           </p>
         )}
       </header>
-      <div className="report-reader" data-collapsed={collapsed}>
-        <div className="report-main">
-          <article className="report-prose" aria-label={r.title}>
-            <Markdown>{reportReadingBody(r.title, r.body)}</Markdown>
+      <div className="report-reader reader-layout" data-collapsed={collapsed}>
+        <div className="report-main reader-main">
+          <article className="report-prose reader-prose" aria-label={r.title}>
+            <Markdown title={r.title} allowImages>
+              {r.body}
+            </Markdown>
             {r.model && (
               <p className="source-note">
                 {tr("来源 Model：")}
@@ -430,7 +409,7 @@ export function ReportDetail({
                           {tr("查看被回复的评论")}
                         </a>
                       )}
-                      <Markdown>{c.body}</Markdown>
+                      <Markdown allowImages>{c.body}</Markdown>
                       <Button
                         size="sm"
                         variant="ghost"
@@ -536,7 +515,7 @@ export function ReportDetail({
           </section>
         </div>
         {hasSidebar && (
-          <aside id="report-related" className="report-related">
+          <aside id="report-related" className="report-related reader-aside">
             {r.links.length > 0 && (
               <section className="detail-links">
                 <h3>

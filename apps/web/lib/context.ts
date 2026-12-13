@@ -8,6 +8,28 @@ export type ContextSource = {
   needs_review?: boolean;
   archived?: boolean;
 };
+const contextSourcePaths = {
+  todo: "/todo?todo=",
+  report: "/?report=",
+  calendar: "/calendar?event=",
+  context: "/context?context=",
+};
+export const contextSourceNames = {
+  todo: "Todo",
+  report: "Timeline",
+  calendar: "Calendar",
+  context: "Context",
+};
+
+export function contextSourceHref(
+  source: Pick<ContextSource, "kind" | "id" | "url">,
+) {
+  return (
+    source.url ||
+    contextSourcePaths[source.kind] + encodeURIComponent(source.id)
+  );
+}
+
 export type ContextEntry = {
   parent_id?: string;
   agent?: string;

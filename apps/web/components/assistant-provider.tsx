@@ -1,4 +1,5 @@
 "use client";
+import { chatFailureMessage } from "@/lib/assistant";
 import {
   createContext,
   useContext,
@@ -11,9 +12,14 @@ import {
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { useAuth } from "./auth-gate";
 import { useI18n } from "./i18n-provider";
-import { ApiError, request, setReadCacheScope } from "@/lib/types";
 import {
-  consumeAssistantStream,
+  activeTask,
+  taskPath,
+  watchTask,
+  type AssistantTask,
+} from "@/lib/assistant-tasks";
+import { invalidateReadCache, request } from "@/lib/types";
+import {
   receiveAssistantTurn,
   InterruptedReply,
   type ChatProgress,
@@ -41,6 +47,7 @@ import { OperationProgress, useAIOperations } from "./assistant-operations";
 
 type State = ReturnType<typeof useAIOperations> & {
   progress: ChatProgress | null;
+  events: ChatProgress[];
   streamed: string;
   streaming: boolean;
   webEnabled: boolean;
@@ -130,6 +137,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
     [panel, setPanel] = useState(false),
     [conversations, setConversations] = useState<AIConversation[]>([]);
   const [input, setInput] = useState("");
+  const [events, setEvents] = useState<ChatProgress[]>([]);
   const [progress, setProgress] = useState<ChatProgress | null>(null);
   const [streamed, setStreamed] = useState(""),
     [streaming, setStreaming] = useState(true);
@@ -169,7 +177,11 @@ function AssistantScope({ children }: { children: ReactNode }) {
   const controller = useRef<AbortController | null>(null);
   const alive = useRef(true);
   const sending = useRef(false);
-  const acting = useRef(false);
+  const background = auth.mode === "team" && !publicDemo;
+  const stopping = useRef(false);
+  const remote = useRef("");
+  const observed = useRef(false);
+  const approvals = useRef(Promise.resolve());
   const retry = useRef<AIPendingRequest | null>(null);
   useEffect(() => {
     alive.current = true;
@@ -245,6 +257,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
     id.current = "";
     setTurns([]);
     setPending("");
+    setEvents([]);
     retry.current = null;
     setError("");
   }
@@ -268,14 +281,77 @@ function AssistantScope({ children }: { children: ReactNode }) {
     if (ready && (panel || pathname.replace(/\/$/, "") === "/assistant"))
       void loadConversations().catch(() => {});
   }, [ready, panel, pathname]);
-  async function openConversation(next: string) {
+  useEffect(() => {
+    if (!ready || !background || observed.current) return;
+    let active = true;
+    void request<{ items: AssistantTask[] }>("/assistant/runs", {
+      cache: "no-store",
+    })
+      .then(({ items }) => {
+        if (
+          !active ||
+          sending.current ||
+          id.current ||
+          input ||
+          observed.current
+        )
+          return;
+        observed.current = true;
+        const live = items.find(
+          (task) => task.kind === "chat" && activeTask(task),
+        );
+        if (live?.conversation_id)
+          void openConversation(live.conversation_id, live);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [ready, background, input]);
+  async function openConversation(next: string, live?: AssistantTask) {
     if (sending.current) return;
     setError("");
     try {
-      const c = await request<AIConversation>(
-        `/assistant/conversations/${encodeURIComponent(next)}`,
-      );
-      if (!alive.current) return;
+      const read = () =>
+        request<AIConversation>(
+          `/assistant/conversations/${encodeURIComponent(next)}`,
+          { cache: "no-store" },
+        );
+      let c = await read();
+      if (!alive.current || sending.current || (live && id.current)) return;
+      let run = live;
+      if (background && !run) {
+        const data = await request<{ items: AssistantTask[] }>(
+          "/assistant/runs",
+          { cache: "no-store" },
+        ).catch(() => null);
+        run = data?.items.find((v) => v.conversation_id === next);
+      }
+      if (
+        run &&
+        run.status !== "completed" &&
+        !c.turns?.some((turn) => turn.request_id === run?.id)
+      ) {
+        run = await request<AssistantTask>(taskPath(run.id) + "?pending=1", {
+          cache: "no-store",
+        }).catch(() => undefined);
+        if (
+          run?.pending &&
+          (activeTask(run) ||
+            c.unanswered?.request_id === run.id ||
+            Date.parse(run.updated_at) >= Date.parse(c.updated_at))
+        )
+          c.unanswered = run.pending;
+      }
+      if (!alive.current || sending.current || (live && id.current)) return;
+      if (
+        run?.status === "completed" &&
+        !c.turns?.some((turn) => turn.request_id === run?.id)
+      ) {
+        // The worker may have committed between the two reads.
+        c = await read();
+        if (!alive.current || sending.current || (live && id.current)) return;
+      }
       drafts.current[id.current] = input;
       setInput(drafts.current[c.id] || "");
       setCurrent(c);
@@ -285,18 +361,30 @@ function AssistantScope({ children }: { children: ReactNode }) {
         updateWebConfig(c.unanswered.web_config_id);
       }
       setPending(c.unanswered?.message || "");
-      setError(c.unanswered ? "此会话尚未收到回复，可手动重试。" : "");
+      setEvents(c.last_failure?.run || []);
+      setError(c.unanswered ? chatFailureMessage(c.last_failure?.code) : "");
       updateTemplate(c.template || null);
       setParameters(c.parameters || {});
       setMCPIDs(c.unanswered?.mcp_ids || []);
-      if (pathname.replace(/\/$/, "") !== "/assistant") setPanel(true);
+      if (!live && pathname.replace(/\/$/, "") !== "/assistant") setPanel(true);
       id.current = c.id;
       selected.current = c.config_id;
       updateConfig(c.config_id);
-      setTurns((c.turns ?? []).map((turn) => ({ ...turn, actions: turn.actions ?? [] })));
+      setTurns(
+        (c.turns ?? []).map((turn) => ({
+          ...turn,
+          actions: turn.actions ?? [],
+        })),
+      );
       retry.current = c.unanswered
         ? { ...c.unanswered, conversation_id: c.id }
         : null;
+      if (run && retry.current?.request_id === run.id) {
+        setEvents(run.events || []);
+        if (activeTask(run) || run.status === "completed")
+          void send(retry.current.message, undefined, run);
+        else setError(run.error || "任务已暂停，可继续");
+      }
     } catch (e) {
       setError((e as Error).message);
     }
@@ -304,6 +392,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
   async function send(
     message: string,
     useTemplate?: { template: AITemplate; parameters: Record<string, string> },
+    attached?: AssistantTask,
   ) {
     if (sending.current || !message.trim()) return;
     const chosen = configs.find((c) => c.id === selected.current);
@@ -312,21 +401,26 @@ function AssistantScope({ children }: { children: ReactNode }) {
       return;
     }
     sending.current = true;
+    stopping.current = false;
+    remote.current = "";
     setBusy(true);
     setProgress(null);
     setStreamed("");
     setPending(message);
+    setEvents([]);
     setError("");
     controller.current = new AbortController();
     const { signal } = controller.current;
+    const page = pathname.replace(/\/$/, "");
     const prior = retry.current;
     const current =
       prior &&
       prior.message === message &&
-      prior.web_enabled === (!useTemplate && webEnabled && !publicDemo) &&
-      prior.web_config_id === (webEnabled ? selectedWeb.current : "") &&
-      prior.config_id === selected.current &&
-      prior.conversation_id === id.current
+      (attached ||
+        (prior.web_enabled === (!useTemplate && webEnabled && !publicDemo) &&
+          prior.web_config_id === (webEnabled ? selectedWeb.current : "") &&
+          prior.config_id === selected.current &&
+          prior.conversation_id === id.current))
         ? prior
         : {
             message,
@@ -353,8 +447,14 @@ function AssistantScope({ children }: { children: ReactNode }) {
               member: params.get("member") || "",
               todo: params.get("todo") || "",
               report: params.get("report") || "",
-              date: params.get("date") || "",
-              timezone: timeZone,
+              date:
+                (page === "/calendar" && params.get("day")) ||
+                params.get("date") ||
+                "",
+              timezone:
+                ((page === "/calendar" || page === "/statistics") &&
+                  params.get("timezone")) ||
+                timeZone,
             },
           };
     retry.current = current;
@@ -388,52 +488,64 @@ function AssistantScope({ children }: { children: ReactNode }) {
         current,
         signal,
         async () => {
-          if (streaming && !publicDemo) {
-            const response = await fetch("/api/v1/assistant/chat", {
-              method: "POST",
-              signal,
-              headers: {
-                "Content-Type": "application/json",
-                Accept: "text/event-stream",
-              },
-              body: JSON.stringify(current),
-            });
-            if (!response.ok) {
-              if (
-                response.status === 401 ||
-                (response.status === 409 &&
-                  response.headers.get("X-CoFlow-Session-Changed") === "1")
-              ) {
-                setReadCacheScope(null);
-                window.dispatchEvent(
-                  new Event(
-                    response.status === 401
-                      ? "coflow:unauthorized"
-                      : "coflow:session-changed",
-                  ),
-                );
+          if (background) {
+            const path = taskPath(current.request_id);
+            const read = () =>
+              request<AssistantTask>(path, { cache: "no-store", signal });
+            let admitted = attached;
+            // An explicit retry can resume a stopped run, but reconnects only observe it.
+            if (!admitted && prior === current) {
+              admitted = await read().catch((err) => {
+                if (err.status !== 404) throw err;
+                return undefined;
+              });
+              if (admitted && ["failed", "stopped"].includes(admitted.status)) {
+                admitted = await request<AssistantTask>(path + "/resume", {
+                  method: "POST",
+                  signal,
+                });
               }
-              const e = await response
-                .json()
-                .catch(() => ({ error: "连接失败，请稍后重试" }));
-              throw new ApiError(
-                e.error || "连接失败，请稍后重试",
-                response.status,
-              );
             }
-            if (!response.body) throw new InterruptedReply();
-            return consumeAssistantStream(
-              response.body,
-              (text) => {
-                if (alive.current) setStreamed((s) => s + text);
-              },
-              (phase) => {
-                if (!alive.current) return;
-                if (phase.phase === "model" || phase.phase === "summary")
-                  setStreamed("");
-                setProgress(phase);
-              },
+            if (!admitted) {
+              admitted = await request<AssistantTask>("/assistant/runs", {
+                method: "POST",
+                signal,
+                body: JSON.stringify({
+                  id: current.request_id,
+                  chat: current,
+                  stream: streaming,
+                }),
+              }).catch(async (err) => {
+                if (signal.aborted || (err.status && err.status < 500))
+                  throw err;
+                return read().catch(() => {
+                  throw err;
+                });
+              });
+            }
+            remote.current = path;
+            if (stopping.current)
+              await request(path + "/stop", { method: "POST" });
+            const result = await watchTask(admitted, signal, read, (task) => {
+              if (!alive.current) return;
+              setStreamed(task.preview || "");
+              setEvents(task.events || []);
+              setProgress(
+                task.status === "queued"
+                  ? { phase: "queued", count: 1 }
+                  : task.status === "stopping"
+                    ? { phase: "stopping", count: 1 }
+                    : task.events?.at(-1) || null,
+              );
+            });
+            if (result.status !== "completed")
+              throw Error(result.error || "任务已暂停，可继续");
+            recovered = await readConversation();
+            const turn = recovered.turns?.find(
+              (t) => t.request_id === current.request_id,
             );
+            if (!turn) throw new InterruptedReply();
+            return { conversation_id: recovered.id, turn };
           } else {
             return request<ChatResult>("/assistant/chat", {
               method: "POST",
@@ -464,11 +576,13 @@ function AssistantScope({ children }: { children: ReactNode }) {
       }
       setTurns((xs) =>
         xs.some((t) => t.request_id === turn.request_id)
-          ? xs.map((t) => t.request_id === turn.request_id ? turn : t)
+          ? xs.map((t) => (t.request_id === turn.request_id ? turn : t))
           : [...xs, turn],
       );
-      if (turn.actions.some((action) => action.state === "done"))
+      if (turn.actions.some((action) => action.state === "done")) {
+        invalidateReadCache();
         window.dispatchEvent(new Event("coflow:assistant-change"));
+      }
       retry.current = null;
       success = true;
       void loadConversations().catch(() => {});
@@ -481,6 +595,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
         );
     } finally {
       sending.current = false;
+      remote.current = "";
       if (alive.current) {
         setBusy(false);
         setProgress(null);
@@ -489,44 +604,50 @@ function AssistantScope({ children }: { children: ReactNode }) {
     }
   }
   function cancel() {
+    if (background) {
+      stopping.current = true;
+      setProgress({ phase: "stopping", count: 1 });
+      if (remote.current)
+        void request(remote.current + "/stop", { method: "POST" }).catch(
+          (err) => {
+            if (alive.current) setError(err.message);
+          },
+        );
+      return;
+    }
     controller.current?.abort();
+  }
+  function updateAction(v: AIAction) {
+    setTurns((xs) =>
+      xs.map((t) => ({
+        ...t,
+        actions: (t.actions || []).map((a) => (a.id === v.id ? v : a)),
+      })),
+    );
   }
   async function saveDraft(action: AIAction, title: string, body: string) {
     const v = await request<AIAction>(`/assistant/actions/${action.id}`, {
       method: "PATCH",
       body: JSON.stringify({ title, body }),
     });
-    if (alive.current)
-      setTurns((xs) =>
-        xs.map((t) => ({
-          ...t,
-          actions: t.actions.map((a) => (a.id === v.id ? v : a)),
-        })),
-      );
+    if (alive.current) updateAction(v);
   }
-  async function act(action: AIAction, decision: AIActionDecision) {
-    if (acting.current) return;
-    acting.current = true;
-    setError("");
-    try {
+  function act(action: AIAction, decision: AIActionDecision) {
+    // Each card owns its pending state and error. Preserve the order of
+    // decisions across cards, even when the previous request failed.
+    const pending = approvals.current.then(async () => {
+      if (!alive.current) return;
       const v = await request<AIAction>(`/assistant/actions/${action.id}`, {
         method: "POST",
         body: JSON.stringify({ decision }),
       });
       if (!alive.current) return;
-      setTurns((xs) =>
-        xs.map((t) => ({
-          ...t,
-          actions: t.actions.map((a) => (a.id === v.id ? v : a)),
-        })),
-      );
+      updateAction(v);
       if (v.state === "done")
         window.dispatchEvent(new Event("coflow:assistant-change"));
-    } catch (e) {
-      if (alive.current) setError((e as Error).message);
-    } finally {
-      acting.current = false;
-    }
+    });
+    approvals.current = pending.catch(() => {});
+    return pending;
   }
   async function startTemplate(t: AITemplate, p: Record<string, string>) {
     if (sending.current) return;
@@ -550,6 +671,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
   const value: State = {
     ...operations,
     progress,
+    events,
     streamed,
     streaming,
     setStreaming,

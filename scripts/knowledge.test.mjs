@@ -1,11 +1,42 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { publicDemoRequest as call } from "../apps/web/lib/public-demo.ts";
-import { blankContext } from "../apps/web/lib/context.ts";
+import { blankContext, contextSourceHref } from "../apps/web/lib/context.ts";
+import {
+  reportPreview,
+  reportReadingBody,
+} from "../apps/web/lib/report-preview.ts";
 import {
   sharedFilterPage,
   sharedFilterURL,
 } from "../apps/web/lib/shared-filters.ts";
+
+test("Context readers keep source deep links and encode fallback routes", () => {
+  for (const [kind, prefix] of Object.entries({
+    report: "/?report=",
+    todo: "/todo?todo=",
+    calendar: "/calendar?event=",
+    context: "/context?context=",
+  })) {
+    const source = { kind, id: "one&two" };
+    assert.equal(contextSourceHref(source), prefix + "one%26two");
+    const url = prefix + "one&filters=1";
+    assert.equal(contextSourceHref({ ...source, url }), url);
+  }
+});
+
+test("Context reading preserves sections and GFM tables while cards omit markup", () => {
+  const body =
+    "## 结论\n\n覆盖 **3** 项。\n\n|指标|数量|\n|---|---:|\n|草稿|3|\n\n# 补充\n文末";
+  const saved = "# 复核\n\n" + body;
+  assert.equal(reportReadingBody("复核", saved).trimStart(), body);
+  assert.equal(reportReadingBody("复核", body), body);
+  const card = reportPreview("复核", saved);
+  assert.match(card, /^结论 · 覆盖 3 项/);
+  assert.doesNotMatch(card, /复核|#|\*\*|---/);
+  assert.match(card, /文末/);
+});
+
 const mutate = (path, data, method = "POST") =>
   call(path, { method, body: JSON.stringify(data) });
 test("Context demo saves only on explicit actions; retries, revision conflict, expiry and merge remain visible", async () => {

@@ -4,6 +4,7 @@ import {
   AIOperationStore,
   planContextSources,
   previewExtraction,
+  allExtractionRows,
 } from "../apps/web/lib/ai-operations.ts";
 const input = {
   scope: { mode: "organize" },
@@ -405,4 +406,173 @@ test("stale previews require a fresh selection, recoverable failures still retry
   assert.equal(store.records[0].steps[0].replan, true);
   assert(!store.runtimes.has(id));
   assert(!JSON.stringify(store.snapshot()).includes("Synthetic result"));
+});
+
+test("select all pins the entire filtered snapshot and rejects overlapping or changed pages", async () => {
+  const seen = [];
+  const items = Array.from({ length: 137 }, (_, i) => ({
+    kind: "report",
+    id: String(i),
+    title: "Synthetic " + i,
+    revision: "7",
+    covered: true,
+  }));
+  const scope = { project: "p", domain: "d", member: "m" };
+  const query = {
+    mode: "history",
+    coverage: "covered",
+    kind: "report",
+    q: "Synthetic",
+    from: "2026-12-01",
+    to: "2026-12-13",
+    timezone: "UTC",
+    offset: 20,
+    limit: 20,
+  };
+  let change = "";
+  const client = async (path) => {
+    const q = new URL(path, "https://offline.invalid").searchParams;
+    for (const key of [
+      "project",
+      "domain",
+      "member",
+      "mode",
+      "kind",
+      "q",
+      "coverage",
+      "from",
+      "to",
+      "timezone",
+    ])
+      assert.equal(q.get(key), { ...scope, ...query }[key]);
+    let offset = Number(q.get("offset"));
+    seen.push([offset, Number(q.get("limit"))]);
+    if (change === "overlap" && offset === 100) offset = 0;
+    return {
+      items: items.slice(offset, offset + Number(q.get("limit"))),
+      total: items.length,
+      skipped: 0,
+      snapshot: change === "mutated" && offset === 100 ? "B" : "A",
+    };
+  };
+  const page = await previewExtraction(client, scope, query);
+  const ctrl = new AbortController();
+  const collect = () =>
+    allExtractionRows(client, scope, query, page, ctrl.signal);
+  const all = await collect();
+  assert.deepEqual(seen, [
+    [20, 20],
+    [0, 100],
+    [100, 100],
+  ]);
+  assert.equal(all.size, 137);
+  assert.equal(all.get("report:136").revision, "7");
+  for (change of ["overlap", "mutated"])
+    await assert.rejects(collect, /来源已变化/);
+  ctrl.abort();
+  const count = seen.length;
+  await assert.rejects(collect, { name: "AbortError" });
+  assert.equal(seen.length, count);
+});
+
+test("local pre-admission throttling waits once with the original ID and can be stopped", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const stop of [false, true]) {
+    const calls = [];
+    const s = new AIOperationStore(
+      async (_, options) => {
+        calls.push(JSON.parse(options.body).request_id);
+        if (calls.length === 1)
+          throw Object.assign(new Error("模型请求过于频繁，请一分钟后再试"), {
+            status: 429,
+          });
+        return response("ok");
+      },
+      () => {},
+      () => {},
+    );
+    const id = s.start({ ...input, contextIDs: ["one"] });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(s.records[0].rateLimited, true);
+    if (stop) s.stop(id);
+    t.mock.timers.tick(59_999);
+    assert.equal(calls.length, 1);
+    t.mock.timers.tick(1);
+    await settle(s, id);
+    assert.equal(s.records[0].status, stop ? "stopped" : "completed");
+    assert.equal(calls.length, stop ? 1 : 2);
+    assert.equal(new Set(calls).size, 1);
+  }
+});
+
+test("background extraction submits once and resumes unfinished server work after reload", async () => {
+  let task,
+    posts = 0;
+  const client = async (path, opts) => {
+    if (path === "/assistant/runs" && opts.method === "POST") {
+      posts++;
+      const { id, sources } = JSON.parse(opts.body);
+      assert.deepEqual(
+        sources.map((s) => s.source_id),
+        ["one", "two"],
+      );
+      task = {
+        id,
+        kind: "context",
+        status: "queued",
+        started_at: "2026-01-01",
+        updated_at: "2026-01-01",
+        organize: true,
+        steps: sources.map((s) => ({
+          source_kind: s.source_kind,
+          source_id: s.source_id,
+          state: "pending",
+          error: "",
+          results: [],
+          review: 0,
+        })),
+      };
+      return task;
+    }
+    if (path === "/assistant/runs") return { items: [task] };
+    if (path.endsWith("/resume"))
+      return { ...task, updated_at: "2026-01-03", status: "running" };
+    assert.fail(path);
+  };
+  const create = () =>
+    new AIOperationStore(
+      client,
+      () => {},
+      () => {},
+      false,
+      true,
+    );
+  const first = create(),
+    id = first.start(input);
+  await settle(first, id);
+  assert(first.watching);
+  const snapshot = first.snapshot();
+  first.dispose();
+  task = {
+    ...task,
+    updated_at: "2026-01-02",
+    status: "stopped",
+    tokens: 71,
+    steps: [
+      { ...task.steps[0], state: "completed", results: ["one"] },
+      task.steps[1],
+    ],
+  };
+  const next = create();
+  next.restore(snapshot);
+  await next.syncTasks();
+  assert.equal(next.records[0].saved, 1);
+  assert(next.canRetry(id));
+  next.retry(id);
+  await settle(next, id);
+  assert.equal(next.records[0].status, "running");
+  await next.syncTasks();
+  assert.equal(next.records[0].status, "running");
+  assert.equal(posts, 1);
+  next.dispose();
 });

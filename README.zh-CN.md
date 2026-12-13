@@ -6,7 +6,7 @@
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 <p align="center"><a href="https://vic020.github.io/CoFlow/">Timeline 演示 ↗</a> · <a href="https://vic020.github.io/CoFlow/todo/">Todo 演示 ↗</a> · <a href="https://vic020.github.io/CoFlow/docs/">Docs 演示 ↗</a> · 纯静态、虚拟数据，无需登录</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.7.5-087354" alt="Version 0.7.5" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.7.6-087354" alt="Version 0.7.6" /></a>
   <img src="https://img.shields.io/badge/status-early_self_hosted-e5a53e" alt="Early self-hosted release" />
 </p>
 <p align="center">
@@ -54,7 +54,7 @@ AI 配置在表单内先验证再保存；仅改名称或默认项可沿用验�
 
 **自 0.5.3 起：** 首轮回复前即可查看新会话，未完成输入保留供手动重试；模板项目／领域／成员参数匹配现有选项，使用模板后直接发起新会话，见 [AI 助手说明](docs/ASSISTANT_V0.4.md)。
 
-> **当前版本：0.7.5。**
+> **当前版本：0.7.6。**
 
 进入 **Activity → AI 总结**，选择已验证的模型，即可查看上次登录以来的变化。自动总结默认关闭。在 Timeline 打开简报，可对照关联任务阅读正文和讨论。
 
@@ -169,7 +169,7 @@ coflow help --json
 curl --disable -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Vic020/CoFlow/main/scripts/install-cli.sh | bash
 ```
 
-[0.7.5 发布说明](docs/releases/v0.7.5.md)
+[0.7.6 发布说明](docs/releases/v0.7.6.md)
 
 ## Agent 接入
 
@@ -226,7 +226,7 @@ CoFlow/
 ├── scripts/          # 资源同步与版本一致性检查
 ├── docs/             # 产品定义、开发指南、协议与预览图
 ├── CHANGELOG.md      # 更新日志
-├── VERSION           # 当前版本：0.7.5
+├── VERSION           # 当前版本：0.7.6
 └── compose.yaml      # PostgreSQL 开发环境
 ```
 
