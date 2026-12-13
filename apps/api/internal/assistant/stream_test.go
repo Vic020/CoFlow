@@ -49,3 +49,21 @@ func TestStreamLengthLimitRejectsPartialTool(t *testing.T) {
 		t.Fatalf("partial streamed call escaped: %s, %v", body, err)
 	}
 }
+
+func TestCompatibleStreamAcceptsOnlyCompletedTextAtEOF(t *testing.T) {
+	for _, c := range []struct {
+		part, reason string
+		ok           bool
+	}{
+		{`{"content":"Done"}`, "stop", true},
+		{`{"content":"partial"}`, "", false},
+		{`{"content":"partial"}`, "length", false},
+		{`{"content":"partial","tool_calls":[{"index":0,"id":"call-1","function":{"name":"propose_todo","arguments":"{}"}}]}`, "stop", false},
+	} {
+		raw := fmt.Sprintf("data: {\"choices\":[{\"delta\":%s,\"finish_reason\":%q}]}\n\n", c.part, c.reason)
+		result, err := readProviderStream(strings.NewReader(raw), "chat-completions", "synthetic", func(string) {})
+		if (err == nil) != c.ok || (c.ok && !strings.Contains(string(result), "Done")) {
+			t.Fatalf("reason=%s ok=%v err=%v", c.reason, c.ok, err)
+		}
+	}
+}

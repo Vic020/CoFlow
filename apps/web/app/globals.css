@@ -6628,3 +6628,40 @@ input[type="checkbox"] {
   .activity-page-heading .activity-header-actions .loading-status { position: absolute; bottom: -5px; right: 0; }
   .activity-viewbar .view-tabs { gap: 14px; }
 }
+
+/* Context extraction preview and cross-page task progress. */
+.extraction-picker { margin-top:16px; min-width:0; font-size:13px; }
+.extraction-modes { display:flex; gap:2px; padding:3px; border-radius:9px; background:var(--color-muted); }
+.extraction-modes button { flex:1; border:1px solid transparent; border-radius:7px; padding:6px; font-size:12px; cursor:pointer; }
+.extraction-modes button[aria-pressed=true] { background:var(--background); border-color:#d4e8df; color:var(--primary); font-weight:600; box-shadow:0 1px 2px #06291809; }
+.extraction-modes button:hover,.extraction-summary button { color:var(--primary); }
+.extraction-summary,.extraction-dates,.extraction-pages { display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:12px; margin:12px 0 8px; }
+.extraction-summary span,.extraction-pages,.extraction-picker small { color:#64746f; font-size:11px; }
+.extraction-summary button { margin-left:auto; cursor:pointer; }
+.extraction-dates label { min-width:0; flex:1 1 118px; }
+.extraction-dates input { display:block; width:100%; min-width:0; margin-top:4px; padding:5px 6px; border-radius:6px; border:1px solid var(--color-border); }
+.extraction-list { max-height:min(34dvh,290px); overflow-y:auto; border-block:1px solid var(--color-border); overscroll-behavior:contain; }
+.extraction-list label { display:grid; align-items:center; grid-template-columns:16px minmax(0,1fr) auto; gap:8px; padding:10px 5px; cursor:pointer; }
+.extraction-list label + label { border-top:1px solid var(--color-border); }
+.extraction-list label:hover { background:var(--color-muted); }
+.extraction-list input[type=checkbox] { appearance:auto; width:15px; height:15px; margin:0; accent-color:var(--primary); }
+.extraction-list label span,.ai-task-float small { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.extraction-pages { justify-content:center; gap:6px; }
+.extraction-pages button { padding:6px; border:1px solid var(--color-border); border-radius:6px; }
+.extraction-pages button:disabled { opacity:.4; }
+.extraction-empty { padding:22px 0; color:var(--color-muted-foreground); }
+.ai-task-float { position:fixed; top:12px; right:22px; z-index:35; display:flex; align-items:center; gap:8px; border:1px solid #bcded1; border-radius:10px; color:var(--primary); background:var(--background); box-shadow:0 3px 16px #0b433821; font-size:12px; text-align:left; font-variant-numeric:tabular-nums; padding:8px 12px; max-width:min(265px,62vw); overflow:hidden; cursor:pointer; }
+.ai-task-float:hover { border-color:var(--primary); }
+.ai-task-float span { min-width:0; }
+.ai-task-float small { display:block; font-size:11px; color:#52645e; }
+.ai-task-float i { position:absolute; left:0; bottom:0; height:2px; background:var(--primary); transition:width .2s; }
+.ai-task-float svg { flex:none; }
+@media(max-width:640px) {
+  .ai-task-float { top:auto; right:12px; bottom:calc(72px + env(safe-area-inset-bottom)); }
+  .extraction-list label { grid-template-columns:16px minmax(0,1fr); gap:2px 8px; }
+  .extraction-list label small { grid-column:2; }
+  .extraction-modes button { padding-inline:3px; }
+}
+[role=dialog] > .ai-task-float { position:absolute; top:12px; right:60px; bottom:auto; padding:6px 9px; }
+[role=dialog] > .ai-task-float small { display:none; }
+@media(prefers-reduced-motion:reduce) { .ai-task-float i { transition:none; } .ai-task-float svg { animation:none; } }

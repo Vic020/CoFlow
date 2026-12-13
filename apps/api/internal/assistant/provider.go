@@ -64,6 +64,8 @@ type transientProviderError struct {
 	delay time.Duration
 }
 
+type retryProgressKey struct{}
+
 func (e *transientProviderError) Unwrap() error { return e.error }
 
 func (s *Service) callWithRetry(ctx context.Context, c Config, key string, messages []map[string]any, tools []tool, remaining, retried *int) (string, []toolCall, []map[string]any, error) {
@@ -82,6 +84,9 @@ func (s *Service) callWithRetry(ctx context.Context, c Config, key string, messa
 		}
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay+time.Second {
 			return text, calls, continuation, transient.error
+		}
+		if notify, ok := ctx.Value(retryProgressKey{}).(func(string, int)); ok {
+			notify("retry", *retried+1)
 		}
 		timer := time.NewTimer(delay)
 		select {
@@ -151,10 +156,17 @@ func (s *Service) call(ctx context.Context, c Config, key string, messages []map
 			return "", nil, nil, invalid("模型域名解析失败，请检查服务器 DNS 设置")
 		}
 		var networkError net.Error
+		failure := invalid("模型连接失败，请检查服务地址或稍后重试")
 		if errors.As(e, &networkError) && networkError.Timeout() {
-			return "", nil, nil, invalid("模型连接超时，请检查服务器网络或稍后重试")
+			failure = invalid("模型连接超时，请检查服务器网络或稍后重试")
 		}
-		return "", nil, nil, invalid("模型连接失败，请检查服务地址或稍后重试")
+		// A failed dial precedes sending the request. Never replay a write,
+		// header timeout, or interrupted response with an uncertain outcome.
+		var op *net.OpError
+		if errors.As(e, &op) && op.Op == "dial" {
+			failure = &transientProviderError{error: failure}
+		}
+		return "", nil, nil, failure
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -186,6 +198,13 @@ func (s *Service) call(ctx context.Context, c Config, key string, messages []map
 		raw, e = readBody(resp.Body)
 	}
 	if e != nil {
+		if ctx.Err() != nil {
+			return "", nil, nil, ctx.Err()
+		}
+		var networkError net.Error
+		if errors.As(e, &networkError) && networkError.Timeout() {
+			return "", nil, nil, invalid("等待模型回复超时，请重试同一请求")
+		}
 		return "", nil, nil, e
 	}
 	var v map[string]any

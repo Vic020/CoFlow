@@ -498,7 +498,13 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
             )}
             <p role="status" className="ai-thinking">
               <Loader2 className="animate-spin" size={15} />
-              {tr("正在查询并整理…")}
+              {ai.progress ? tr({
+                model: "等待模型回复 · 第 {count} 轮",
+                tools: "正在处理 {count} 个工具请求…",
+                retry: "模型暂时不可用，正在第 {count} 次重试…",
+                summary: "正在汇总已查到的信息…",
+                recover: "连接中断，正在核对已保存的回复…",
+              }[ai.progress.phase], {count:ai.progress.count}) : tr("正在查询并整理…")}
             </p>
           </div>
         )}

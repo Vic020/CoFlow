@@ -197,3 +197,30 @@ func TestModelRetrySkipsPermanentErrorsAndDisabledBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestModelDialRetryDoesNotRepeatUncertainRequest(t *testing.T) {
+	for _, op := range []string{"dial", "write", "read"} {
+		count, budget, retries, progress := 0, 1, 0, 0
+		client := &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+			count++
+			if count == 1 {
+				return nil, &net.OpError{Op: op, Net: "tcp", Err: io.EOF}
+			}
+			return response(`{"choices":[{"message":{"content":"ready"}}]}`), nil
+		})}
+		ctx := context.WithValue(context.Background(), retryProgressKey{}, func(phase string, n int) {
+			if phase == "retry" {
+				progress = n
+			}
+		})
+		s := &Service{Client: client}
+		text, _, _, err := s.callWithRetry(ctx, Config{BaseURL: "https://models.example.test"}, "synthetic-key", nil, nil, &budget, &retries)
+		if op == "dial" {
+			if err != nil || text != "ready" || count != 2 || progress != 1 || retries != 1 || budget != 0 {
+				t.Fatalf("dial retry: count=%d progress=%d: %v", count, progress, err)
+			}
+		} else if err == nil || count != 1 || retries != 0 || progress != 0 {
+			t.Fatalf("unsafe replay for %s", op)
+		}
+	}
+}

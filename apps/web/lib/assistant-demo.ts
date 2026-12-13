@@ -1,3 +1,4 @@
+import { statisticsCalendarEvents } from "./calendar-demo.ts";
 import { blankContext } from "./context.ts";
 import type {
   AIAction,
@@ -9,6 +10,7 @@ import type {
   AIMCP,
 } from "./assistant";
 import type { Meta, Report } from "./types";
+import { extractionPageSize } from "./ai-operations.ts";
 import type { Todo, TodoBoardData } from "./todo";
 import { validCivilDay, wallTimeCandidates, civilDay } from "./calendar.ts";
 const autoRuns = new Map<string, unknown>();
@@ -233,14 +235,91 @@ export async function assistantDemo(
     method,
     body: JSON.stringify(body),
   });
+  if (path === "/assistant/context-plan" && method === "GET") {
+    const q = url.searchParams,
+      history = q.get("mode") === "history";
+    const offset = Number(q.get("offset") || 0);
+    const docs = (await call("/context?limit=100")) as {
+      items: import("./context").ContextEntry[];
+    };
+    const seen = new Set(
+      docs.items
+        .filter((x) => ["active", "pending"].includes(x.state))
+        .flatMap((x) =>
+          x.sources.map((r) => JSON.stringify([r.kind, r.id, r.revision])),
+        ),
+    );
+    let skipped = 0;
+    const scope = (x: Report | Todo | import("./calendar").CalendarEvent) => {
+      if ("archived" in x && x.archived) return false;
+      const owner = "author_id" in x ? x.author_id : x.assignee_id;
+      if (
+        (q.get("member") && q.get("member") !== owner) ||
+        (q.get("project") && q.get("project") !== x.project_id) ||
+        (q.get("domain") &&
+          !x.domains.includes(q.get("domain")!) &&
+          !("domain" in x && x.domain === q.get("domain")))
+      )
+        return false;
+      if (!history) return true;
+      const day = civilDay(x.updated_at, q.get("timezone") || "UTC");
+      return day >= q.get("from")! && day <= q.get("to")!;
+    };
+    const rows = (
+      kind: string,
+      values: (Report | Todo | import("./calendar").CalendarEvent)[],
+    ) =>
+      values
+        .filter(scope)
+        .map((x) => ({
+          kind,
+          id: x.id,
+          title: x.title,
+          updated_at: x.updated_at,
+          revision: String("revision" in x ? x.revision : x.updated_at),
+        }));
+    const items = [
+      ...rows("report", reports),
+      ...rows("todo", todos),
+      ...rows("calendar", statisticsCalendarEvents()),
+    ]
+      .filter((x) => {
+        if (!history && seen.has(JSON.stringify([x.kind, x.id, x.revision]))) {
+          skipped++;
+          return false;
+        }
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          Date.parse(b.updated_at) - Date.parse(a.updated_at) ||
+          a.id.localeCompare(b.id),
+      );
+    return {
+      items: items.slice(offset, offset + extractionPageSize),
+      total: items.length,
+      skipped,
+    };
+  }
   if (path === "/assistant/context-auto" && method === "POST") {
     const key = "auto:" + String(input.request_id || "");
     const prior = autoRuns.get(key);
     if (prior) return structuredClone(prior);
+    const stale = (revision: unknown) =>
+      input.source_revision && input.source_revision !== String(revision);
+    const replan = {
+      items: [],
+      errors: ["来源已更新，请刷新原页面并重新选择"],
+      reply: "",
+      replan: true,
+    };
     const sourceKind = String(input.source_kind || ""),
       sourceID = String(input.source_id || "");
     if (sourceKind === "context") {
-      const item = await call("/context/" + encodeURIComponent(sourceID));
+      const item = (await call(
+        "/context/" + encodeURIComponent(sourceID),
+      )) as import("./context").ContextEntry;
+      if (stale(item.revision)) return replan;
       const result = {
         items: [item],
         errors: [],
@@ -270,6 +349,7 @@ export async function assistantDemo(
       revision?: number;
       updated_at?: string;
     };
+    if (stale(source.revision ?? source.updated_at)) return replan;
     const existing = (
       (await call("/context")) as { items: import("./context").ContextEntry[] }
     ).items.find((x) => x.source_id === `demo-auto:${sourceKind}:${sourceID}`);

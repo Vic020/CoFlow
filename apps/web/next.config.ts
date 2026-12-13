@@ -20,6 +20,8 @@ const config: NextConfig = {
         images: { unoptimized: true },
       }
     : {
+        // Let the API finish a 55s model turn and return its own timeout.
+        experimental: { proxyTimeout: 65_000 },
         async headers() {
           return [
             {

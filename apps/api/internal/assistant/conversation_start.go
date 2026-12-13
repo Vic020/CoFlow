@@ -42,6 +42,19 @@ func (s *Service) BeginConversation(ctx context.Context, p identity.Principal, i
 	}
 	id := "ac_" + identity.Hash(p.TeamID + ":" + p.UserID + ":" + in.RequestID)[:32]
 	title := []rune(message)
+	if scope := in.ContextAuto; scope != nil && scope.title != "" {
+		label := "Extract"
+		if scope.input.Mode == "organize" {
+			label = "Organize"
+		}
+		if in.Locale == "zh-CN" {
+			label = "AI 提取"
+			if scope.input.Mode == "organize" {
+				label = "AI 整理"
+			}
+		}
+		title = []rune(label + " · " + scope.title)
+	}
 	if len(title) > 45 {
 		title = title[:45]
 	}

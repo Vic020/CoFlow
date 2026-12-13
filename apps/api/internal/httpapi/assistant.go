@@ -10,11 +10,30 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gin-gonic/gin"
+	"log"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+// Only model turns get a longer write deadline. The regular server limit
+// is 30s; leave five seconds to deliver the result or a timeout response.
+const assistantTurnTimeout = 55 * time.Second
+
+func assistantTurnContext(c *gin.Context) (context.Context, context.CancelFunc) {
+	now := time.Now()
+	_ = http.NewResponseController(c.Writer).SetWriteDeadline(now.Add(assistantTurnTimeout + 5*time.Second))
+	return context.WithDeadline(c.Request.Context(), now.Add(assistantTurnTimeout))
+}
+
+func assistantTurnError(ctx context.Context, err error) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return &identity.Error{Status: 504, Message: "本轮处理超时，请缩小范围或重试同一请求"}
+	}
+	return err
+}
 
 func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, repo store.Repository) {
 	aiLimit := assistantLimiter()
@@ -77,16 +96,31 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 		}
 		c.JSON(200, v)
 	})
+	g.GET("/context-plan", func(c *gin.Context) {
+		offset, err := strconv.Atoi(c.DefaultQuery("offset", "0"))
+		if err != nil {
+			fail(c, identity.Invalid("AI 操作范围无效"))
+			return
+		}
+		f := workspace.ContextFilter{Project: c.Query("project"), Domain: c.Query("domain"), Member: c.Query("member"), Offset: offset}
+		plan, err := ws.ContextExtractionPlan(c.Request.Context(), principal(c), f, c.Query("mode"), c.Query("from"), c.Query("to"), c.Query("timezone"))
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		c.JSON(200, plan)
+	})
 	g.POST("/context-auto", aiLimit, func(c *gin.Context) {
 		var in assistant.ContextAutoInput
 		if !decode(c, &in) {
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 55*time.Second)
+		ctx, cancel := assistantTurnContext(c)
 		defer cancel()
 		result, e := s.AutoContext(ctx, principal(c), in)
 		if e != nil {
-			fail(c, e)
+			fail(c, assistantTurnError(ctx, e))
 			return
 		}
 		c.JSON(200, result)
@@ -416,12 +450,16 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 		if !decode(c, &in) {
 			return
 		}
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 24*time.Second)
+		ctx, cancel := assistantTurnContext(c)
 		defer cancel()
+		started := time.Now()
 		streaming := strings.Contains(c.GetHeader("Accept"), "text/event-stream")
 		emit := func(kind string, value any) {
 			raw, _ := json.Marshal(value)
-			fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", kind, raw)
+			if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", kind, raw); err != nil {
+				cancel()
+				return
+			}
 			c.Writer.Flush()
 		}
 		if streaming {
@@ -431,7 +469,33 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			emit("start", gin.H{})
 			in.OnDelta = func(delta string) { emit("delta", gin.H{"text": delta}) }
 		}
+		phase, round, retries := "start", 0, 0
+		in.OnProgress = func(stage string, count int) {
+			phase = stage
+			switch stage {
+			case "model", "summary":
+				round = count
+			case "retry":
+				retries = count
+			}
+			if streaming {
+				emit("progress", gin.H{"phase": stage, "count": count})
+			}
+		}
 		v, e := s.Chat(ctx, principal(c), in)
+		if e != nil {
+			e = assistantTurnError(ctx, e)
+			status := 500
+			var ie *identity.Error
+			if errors.As(e, &ie) {
+				status = ie.Status
+			}
+			if errors.Is(ctx.Err(), context.Canceled) {
+				status = 499
+			}
+			// Fixed phase names and counts only. Never log user input or upstream errors.
+			log.Printf("assistant chat failed stage=%s round=%d retries=%d status=%d elapsed_ms=%d", phase, round, retries, status, time.Since(started).Milliseconds())
+		}
 		if streaming {
 			if e != nil {
 				message := "模型流已中断，请重试同一请求"
@@ -446,11 +510,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		if e != nil {
-			if ctx.Err() != nil {
-				fail(c, &identity.Error{Status: 504, Message: "请求已取消或超时，未执行业务变更"})
-			} else {
-				fail(c, e)
-			}
+			fail(c, e)
 			return
 		}
 		c.JSON(200, v)

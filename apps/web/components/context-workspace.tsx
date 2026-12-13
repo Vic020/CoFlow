@@ -759,7 +759,8 @@ export function RememberContext({
       label="AI 提取"
       variant="ghost"
       size="sm"
-      scope={{ project, source_kind: kind, source_id: id, mode: "extract" }}
+      scope={{ project, source_kind: kind, source_id: id, source_revision: revision, mode: "extract" }}
+      contextTitles={{ [id]: title }}
     />
   );
 }

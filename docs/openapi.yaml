@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.7.4
+  version: 0.7.5
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -342,6 +342,70 @@ paths:
                 $ref: '#/components/schemas/KnowledgeGraph'
         '403':
           $ref: '#/components/responses/Error'
+  /assistant/context-plan:
+    get:
+      operationId: previewContextExtraction
+      security:
+      - sessionCookie: []
+      description: >-
+        Preview visible Todo, report and calendar sources without calling a model.
+        Incremental mode skips revisions already cited in active or pending knowledge.
+        History requires from, to and timezone and includes both local dates.
+      parameters:
+      - in: query
+        name: mode
+        required: true
+        schema: {type: string, enum: [incremental, history]}
+      - in: query
+        name: offset
+        schema: {type: integer, minimum: 0, default: 0}
+      - in: query
+        name: project
+        schema: {type: string, maxLength: 160}
+      - in: query
+        name: domain
+        schema: {type: string, maxLength: 160}
+      - in: query
+        name: member
+        schema: {type: string, maxLength: 160}
+      - in: query
+        name: from
+        schema: {type: string, format: date}
+      - in: query
+        name: to
+        schema: {type: string, format: date}
+      - in: query
+        name: timezone
+        schema: {type: string, example: Asia/Shanghai}
+      responses:
+        '200':
+          description: Current page, total matching sources and count skipped as already covered
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total, skipped]
+                properties:
+                  total: {type: integer}
+                  skipped: {type: integer}
+                  items:
+                    type: array
+                    maxItems: 10
+                    items:
+                      type: object
+                      required: [kind, id, revision, title, updated_at]
+                      properties:
+                        kind: {type: string, enum: [todo, report, calendar]}
+                        id: {type: string}
+                        revision: {type: string}
+                        title: {type: string}
+                        updated_at: {type: string, format: date-time}
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
   /assistant/context-auto:
     post:
       operationId: automaticallyOrganizeContext
@@ -382,6 +446,9 @@ paths:
                   - context
                 source_id:
                   type: string
+                source_revision:
+                  type: string
+                  description: Revision from context-plan. Refresh the preview if it no longer matches.
                 locale:
                   type: string
                 mode:
@@ -397,6 +464,9 @@ paths:
               schema:
                 type: object
                 properties:
+                  replan:
+                    type: boolean
+                    description: Refresh the source preview before retrying.
                   conversation_id:
                     type: string
                   reply:

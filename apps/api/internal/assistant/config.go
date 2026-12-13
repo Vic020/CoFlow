@@ -134,9 +134,13 @@ func endpoint(raw string) (string, error) {
 var errAIEndpointNotPublic = errors.New("private AI endpoint refused")
 var errAIDNSLookup = errors.New("AI DNS lookup failed")
 
-// Resolve and pin a public IP at dial time. No redirects, env proxies or DNS rebinding into internal services.
 func secureClient() *http.Client {
-	return &http.Client{Timeout: 22 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }, Transport: &http.Transport{TLSHandshakeTimeout: 8 * time.Second, ResponseHeaderTimeout: 20 * time.Second, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return boundedClient(22*time.Second, 20*time.Second)
+}
+
+// Resolve and pin a public IP at dial time. No redirects, env proxies or DNS rebinding into internal services.
+func boundedClient(total, headers time.Duration) *http.Client {
+	return &http.Client{Timeout: total, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }, Transport: &http.Transport{TLSHandshakeTimeout: 8 * time.Second, ResponseHeaderTimeout: headers, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, e := net.SplitHostPort(addr)
 		if e != nil {
 			return nil, e

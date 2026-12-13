@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"net"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -37,7 +38,9 @@ func redactedStream(key string, emit func(string)) (func(string), func()) {
 	return func(s string) { buffer += s; send(false) }, func() { send(true) }
 }
 func readProviderStream(r io.Reader, protocol, key string, emit func(string)) ([]byte, error) {
-	scanner := bufio.NewScanner(io.LimitReader(r, 2<<20))
+	const maxBytes = 2 << 20
+	limited := &io.LimitedReader{R: r, N: maxBytes + 1}
+	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	data := ""
 	text := ""
@@ -132,7 +135,18 @@ func readProviderStream(r io.Reader, protocol, key string, emit func(string)) ([
 			return nil, e
 		}
 	}
-	if scanner.Err() != nil || !done {
+	if err := scanner.Err(); err != nil {
+		if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+			return nil, invalid("等待模型回复超时，请重试同一请求")
+		}
+		return nil, invalid("模型流已中断，请重试同一请求")
+	}
+	// Some compatible providers close after a terminal stop frame without
+	// the optional sentinel. Only accept clean EOF for finished plain text.
+	if limited.N == 0 {
+		return nil, invalid("模型回复过长")
+	}
+	if !done && !(protocol != "responses" && finish == "stop" && len(calls) == 0 && text != "") {
 		return nil, invalid("模型流已中断，请重试同一请求")
 	}
 	flush()

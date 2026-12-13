@@ -11,8 +11,14 @@ import {
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { useAuth } from "./auth-gate";
 import { useI18n } from "./i18n-provider";
-import { request, setReadCacheScope } from "@/lib/types";
-import { consumeAssistantStream } from "@/lib/assistant-stream";
+import { ApiError, request, setReadCacheScope } from "@/lib/types";
+import {
+  consumeAssistantStream,
+  receiveAssistantTurn,
+  InterruptedReply,
+  type ChatProgress,
+  type ChatResult,
+} from "@/lib/assistant-stream";
 import { publicDemo } from "@/lib/runtime";
 import {
   defaultAIConfig,
@@ -31,9 +37,10 @@ import { PersonalAISettings } from "./personal-ai-settings";
 import { PersonalProfile } from "./personal-profile";
 import { AssistantManager } from "./assistant-manager";
 
-import { useAIOperations } from "./assistant-operations";
+import { OperationProgress, useAIOperations } from "./assistant-operations";
 
 type State = ReturnType<typeof useAIOperations> & {
+  progress: ChatProgress | null;
   streamed: string;
   streaming: boolean;
   webEnabled: boolean;
@@ -123,6 +130,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
     [panel, setPanel] = useState(false),
     [conversations, setConversations] = useState<AIConversation[]>([]);
   const [input, setInput] = useState("");
+  const [progress, setProgress] = useState<ChatProgress | null>(null);
   const [streamed, setStreamed] = useState(""),
     [streaming, setStreaming] = useState(true);
   const [webEnabled, setWebEnabled] = useState(false);
@@ -305,10 +313,12 @@ function AssistantScope({ children }: { children: ReactNode }) {
     }
     sending.current = true;
     setBusy(true);
+    setProgress(null);
     setStreamed("");
     setPending(message);
     setError("");
     controller.current = new AbortController();
+    const { signal } = controller.current;
     const prior = retry.current;
     const current =
       prior &&
@@ -355,7 +365,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
           "/assistant/conversations",
           {
             method: "POST",
-            signal: controller.current.signal,
+            signal,
             body: JSON.stringify(current),
           },
         );
@@ -368,51 +378,90 @@ function AssistantScope({ children }: { children: ReactNode }) {
           ...xs.filter((c) => c.id !== conversation.id),
         ]);
       }
-      let v: { conversation_id: string; turn: AITurn };
-      if (streaming && !publicDemo) {
-        const response = await fetch("/api/v1/assistant/chat", {
-          method: "POST",
-          signal: controller.current.signal,
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "text/event-stream",
-          },
-          body: JSON.stringify(current),
-        });
-        if (!response.ok) {
-          if (response.status === 401) {
-            setReadCacheScope(null);
-            window.dispatchEvent(new Event("coflow:unauthorized"));
-          }
-          const e = await response
-            .json()
-            .catch(() => ({ error: "连接失败，请稍后重试" }));
-          throw Error(e.error);
-        }
-        if (!response.body) throw Error("模型流已中断，请重试同一请求");
-        v = await consumeAssistantStream(response.body, (text) => {
-          if (alive.current) setStreamed((s) => s + text);
-        });
-      } else {
-        v = await request<{ conversation_id: string; turn: AITurn }>(
-          "/assistant/chat",
-          {
-            method: "POST",
-            signal: controller.current.signal,
-            body: JSON.stringify(current),
-          },
+      const readConversation = () =>
+        request<AIConversation>(
+          `/assistant/conversations/${encodeURIComponent(current.conversation_id)}`,
+          { cache: "no-store", signal },
         );
-      }
+      let recovered: AIConversation | undefined;
+      const v = await receiveAssistantTurn(
+        current,
+        signal,
+        async () => {
+          if (streaming && !publicDemo) {
+            const response = await fetch("/api/v1/assistant/chat", {
+              method: "POST",
+              signal,
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "text/event-stream",
+              },
+              body: JSON.stringify(current),
+            });
+            if (!response.ok) {
+              if (
+                response.status === 401 ||
+                (response.status === 409 &&
+                  response.headers.get("X-CoFlow-Session-Changed") === "1")
+              ) {
+                setReadCacheScope(null);
+                window.dispatchEvent(
+                  new Event(
+                    response.status === 401
+                      ? "coflow:unauthorized"
+                      : "coflow:session-changed",
+                  ),
+                );
+              }
+              const e = await response
+                .json()
+                .catch(() => ({ error: "连接失败，请稍后重试" }));
+              throw new ApiError(
+                e.error || "连接失败，请稍后重试",
+                response.status,
+              );
+            }
+            if (!response.body) throw new InterruptedReply();
+            return consumeAssistantStream(
+              response.body,
+              (text) => {
+                if (alive.current) setStreamed((s) => s + text);
+              },
+              (phase) => {
+                if (!alive.current) return;
+                if (phase.phase === "model" || phase.phase === "summary")
+                  setStreamed("");
+                setProgress(phase);
+              },
+            );
+          } else {
+            return request<ChatResult>("/assistant/chat", {
+              method: "POST",
+              signal,
+              body: JSON.stringify(current),
+            });
+          }
+        },
+        async () => {
+          if (alive.current) setProgress({ phase: "recover", count: 1 });
+          recovered = await readConversation();
+          return recovered;
+        },
+      );
       if (!alive.current) return;
       const turn = { ...v.turn, actions: v.turn.actions ?? [] };
       id.current = v.conversation_id;
-      void request<AIConversation>(
-        `/assistant/conversations/${encodeURIComponent(v.conversation_id)}`,
-      )
-        .then((c) => {
-          if (alive.current && id.current === c.id) setCurrent(c);
-        })
-        .catch(() => {});
+      if (recovered) {
+        setCurrent(recovered);
+      } else {
+        void request<AIConversation>(
+          `/assistant/conversations/${encodeURIComponent(v.conversation_id)}`,
+        )
+          .then((c) => {
+            if (alive.current && id.current === c.id) setCurrent(c);
+          })
+          .catch(() => {});
+      }
       setTurns((xs) =>
         xs.some((t) => t.request_id === turn.request_id)
           ? xs.map((t) => t.request_id === turn.request_id ? turn : t)
@@ -434,6 +483,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
       sending.current = false;
       if (alive.current) {
         setBusy(false);
+        setProgress(null);
         if (success) setPending("");
       }
     }
@@ -499,6 +549,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
   }
   const value: State = {
     ...operations,
+    progress,
     streamed,
     streaming,
     setStreaming,
@@ -559,6 +610,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
         />
       )}
 
+      {!manager && <OperationProgress />}
       {manager && (
         <AssistantManager page={manager} onClose={() => setManager(null)} />
       )}

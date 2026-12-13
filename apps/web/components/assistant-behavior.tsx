@@ -107,7 +107,7 @@ export function AssistantBehavior() {
       </label>
       <p className="muted">
         {t(
-          "默认 2 次。仅在模型服务返回限流或暂时不可用时重试，额外请求可能计费。",
+          "默认 2 次。连接未建立、限流或服务暂时不可用时可重试，额外请求可能计费。",
         )}
       </p>
       <label>

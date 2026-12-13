@@ -589,3 +589,144 @@ func TestContextOneClickCommitsProposalWithoutExtraNarrationRound(t *testing.T) 
 		}
 	}
 }
+
+func TestContextExtractionPlanScopeAndCoverage(t *testing.T) {
+	owner, guest, _ := assistantFixture(t, "read_workspace", nil)
+	project := owner.call("POST", "/api/v1/catalog/project", map[string]any{"name": "Synthetic graph project", "state": "active"}, 201)
+	owner.call("POST", "/api/v1/catalog/domain", map[string]any{"name": "Plan delivery", "state": "active"}, 201)
+	pid := project["id"]
+	task := owner.call("POST", "/api/v1/todos", map[string]any{"title": "Plan source task", "body": "DO NOT RETURN ORIGINAL TASK BODY", "project_id": pid, "domains": []string{"Plan delivery"}, "column_id": "backlog", "source_id": store.ID(), "operation_id": store.ID()}, 200)
+	report := owner.call("POST", "/api/v1/reports", map[string]any{"title": "Plan progress evidence", "body": "DO NOT RETURN ORIGINAL REPORT BODY", "status": "progress", "project_id": pid, "domains": []string{"Plan delivery"}, "source_id": store.ID()}, 200)
+	owner.call("POST", "/api/v1/calendar/events", map[string]any{"title": "Plan Calendar phase", "kind": "phase", "project_id": pid, "domains": []string{"Plan delivery"}, "schedule": map[string]any{"kind": "date-range", "start_date": "2030-01-01", "end_date": "2030-01-05"}, "todo_ids": []any{task["id"]}, "report_ids": []any{report["id"]}, "source_id": store.ID(), "operation_id": store.ID()}, 200)
+
+	query := "/api/v1/assistant/context-plan?project=" + pid.(string)
+	plan := owner.call("GET", query+"&mode=incremental", nil, 200)
+	if plan["total"] != float64(3) {
+		t.Fatalf("expected three original records, got %v", plan)
+	}
+	for _, item := range plan["items"].([]any) {
+		row := item.(map[string]any)
+		if row["body"] != nil || row["revision"] == "" {
+			t.Fatal("plan must not expose source bodies or omit versions")
+		}
+	}
+	personal := knowledgeInput("Private coverage")
+	personal["project_id"] = pid
+	personal["visibility"] = "personal"
+	personal["sources"] = []any{map[string]any{"kind": "todo", "id": task["id"]}}
+	owner.call("POST", "/api/v1/context", personal, 200)
+	plan = owner.call("GET", query+"&mode=incremental", nil, 200)
+	if plan["total"] != float64(2) || plan["skipped"] != float64(1) {
+		t.Fatal("current citation not skipped", plan)
+	}
+	if guest.call("GET", query+"&mode=incremental", nil, 200)["total"] != float64(3) {
+		t.Fatal("private knowledge leaked via preview")
+	}
+	if owner.call("GET", query+"&mode=incremental&member=unknown", nil, 200)["total"] != float64(0) {
+		t.Fatal("member filter ignored")
+	}
+	if owner.call("GET", query+"&mode=history&from=2000-01-01&to=2000-01-02&timezone=UTC", nil, 200)["total"] != float64(0) {
+		t.Fatal("date range ignored")
+	}
+	day := time.Now().UTC().Format("2006-01-02")
+	if owner.call("GET", query+"&mode=history&from="+day+"&to="+day+"&timezone=UTC", nil, 200)["total"] != float64(3) {
+		t.Fatal("history must include previously cited items")
+	}
+	owner.call("GET", query+"&mode=history&from=2026-05-10&to=2026-05-01&timezone=UTC", nil, 400)
+	owner.call("GET", query+"&mode=invalid", nil, 400)
+	owner.call("GET", query+"&mode=incremental&offset=-1", nil, 400)
+	token := &authClient{t: t, h: guest.h, token: guest.call("POST", "/api/v1/tokens", map[string]any{"name": "No assistant plan access", "scopes": []string{"context:read", "todos:read"}}, 201)["credential"].(string)}
+	token.call("GET", query+"&mode=incremental", nil, 403)
+	for i := 0; i < 8; i++ {
+		owner.call("POST", "/api/v1/todos", map[string]any{"title": "Synthetic pagination", "project_id": pid, "column_id": "backlog", "operation_id": store.ID(), "source_id": store.ID()}, 200)
+	}
+	first := guest.call("GET", query+"&mode=incremental", nil, 200)["items"].([]any)
+	second := guest.call("GET", query+"&mode=incremental&offset=10", nil, 200)["items"].([]any)
+	if len(first) != 10 || len(second) != 1 {
+		t.Fatal("unexpected page sizes", len(first), len(second))
+	}
+	for _, row := range first {
+		if row.(map[string]any)["id"] == second[0].(map[string]any)["id"] {
+			t.Fatal("overlapping pages")
+		}
+	}
+}
+func TestContextExtractionCitationsAndPreviewRevision(t *testing.T) {
+	args := map[string]any{}
+	owner, _, _ := assistantFixture(t, "propose_context", args)
+	task := owner.call("POST", "/api/v1/todos", map[string]any{"title": "Synthetic duplicate source", "column_id": "backlog", "source_id": store.ID(), "operation_id": store.ID()}, 200)
+	config := configureAI(owner, "personal")
+	source := func(quote, rev string) map[string]any {
+		return map[string]any{"kind": "todo", "id": task["id"], "revision": rev, "quote": quote}
+	}
+	in := map[string]any{"config_id": config, "request_id": store.ID(), "mode": "extract", "source_kind": "todo", "source_id": task["id"], "source_revision": "2", "locale": "zh-CN"}
+	url := "/api/v1/assistant/context-auto"
+	result := owner.call("POST", url, in, 200)
+	if len(result["errors"].([]any)) == 0 || result["conversation_id"] != "" || result["replan"] != true {
+		t.Fatal("stale plan reached model")
+	}
+	in["source_revision"] = "1"
+	for i, second := range []any{source("sk-"+strings.Repeat("x", 24), "1"), source("other", "2"), source("second excerpt", "1")} {
+		args["knowledge"] = map[string]any{"title": "Synthetic guide", "kind": "document", "visibility": "team", "body": "Synthetic facts", "sources": []any{source("first excerpt", ""), second}}
+		in["request_id"] = store.ID()
+		result = owner.call("POST", url, in, 200)
+		if i < 2 {
+			if len(result["items"].([]any)) != 0 || len(result["errors"].([]any)) == 0 {
+				t.Fatal("inconsistent or sensitive duplicate accepted")
+			}
+			continue
+		}
+		if len(result["items"].([]any)) != 1 || len(result["errors"].([]any)) > 0 {
+			t.Fatal("valid duplicate not merged", result["errors"])
+		}
+		refs := result["items"].([]any)[0].(map[string]any)["sources"].([]any)
+		if len(refs) != 1 || refs[0].(map[string]any)["revision"] != "1" {
+			t.Fatal("source not pinned", refs)
+		}
+		conv := owner.call("GET", "/api/v1/assistant/conversations/"+result["conversation_id"].(string), nil, 200)
+		if !strings.Contains(conv["title"].(string), "Synthetic duplicate source") {
+			t.Fatal("missing task title")
+		}
+	}
+}
+
+func TestContextExtractionRecoveredAndPartialOutcomes(t *testing.T) {
+	owner, _, repo := assistantFixture(t, "read_workspace", nil)
+	config := configureAI(owner, "personal")
+	task := owner.call("POST", "/api/v1/todos", map[string]any{"title": "Synthetic original", "column_id": "backlog", "source_id": store.ID(), "operation_id": store.ID()}, 200)
+	for _, mode := range []string{"recovered", "partial", "empty"} {
+		round := 0
+		client := &http.Client{Transport: modelTransport(func(r *http.Request) (*http.Response, error) {
+			round++
+			call := func(revision string) any {
+				knowledge := map[string]any{"title": "Synthetic " + mode, "body": "A source-backed update.", "kind": "document", "visibility": "team", "sources": []any{map[string]any{"kind": "todo", "id": task["id"], "revision": revision}}}
+				args, _ := json.Marshal(map[string]any{"knowledge": knowledge})
+				return map[string]any{"id": "call-" + revision, "type": "function", "function": map[string]any{"name": "propose_context", "arguments": string(args)}}
+			}
+			msg := map[string]any{"role": "assistant"}
+			switch {
+			case mode == "empty":
+				msg["content"] = "Nothing was read."
+			case mode == "partial":
+				msg["tool_calls"] = []any{call("999"), call("1")}
+			case round == 1:
+				msg["tool_calls"] = []any{call("999")}
+			default:
+				msg["tool_calls"] = []any{call("1")}
+			}
+			body, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": msg}}})
+			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+		})}
+		owner.h = NewWithConfig(repo, Config{Identity: identity.New(repo.Pool()), BootstrapToken: testBootstrapToken, AIEncryptionKey: base64.StdEncoding.EncodeToString(make([]byte, 32)), AIClient: client})
+		in := map[string]any{"request_id": store.ID(), "config_id": config, "source_kind": "todo", "source_id": task["id"], "mode": "extract"}
+		for i := 0; i < 2; i++ {
+			out := owner.call("POST", "/api/v1/assistant/context-auto", in, 200)
+			if (len(out["items"].([]any)) == 1) != (mode != "empty") || (len(out["errors"].([]any)) == 1) != (mode != "recovered") {
+				t.Fatalf("unexpected %s result on attempt %d: %v", mode, i, out["errors"])
+			}
+		}
+		if mode == "recovered" && round != 2 || mode != "recovered" && round != 1 {
+			t.Fatal("unexpected model replay")
+		}
+	}
+}

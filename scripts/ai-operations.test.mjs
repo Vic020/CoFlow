@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   AIOperationStore,
   planContextSources,
+  previewExtraction,
 } from "../apps/web/lib/ai-operations.ts";
 const input = {
   scope: { mode: "organize" },
@@ -194,7 +195,7 @@ test("scope disposal stops follow-up writes; refresh restores unknown state with
   assert.equal(fresh.records.length, 0);
 });
 
-test("item details retain partial saves, isolate failures and resume remaining items", async () => {
+test("explicit item errors retain partial saves, continue the batch and retry only failed sources", async () => {
   const gate = deferred();
   let calls = 0;
   const s = new AIOperationStore(
@@ -203,7 +204,10 @@ test("item details retain partial saves, isolate failures and resume remaining i
       calls++;
       if (calls === 1) return gate.promise;
       if (calls === 2)
-        return response("two", { errors: ["synthetic private failure"] });
+        return response("two", {
+          errors: ["synthetic private failure", "synthetic private failure"],
+        });
+      if (calls === 4) assert.equal(body.source_id, "two");
       return response(body.source_id);
     },
     () => {},
@@ -219,10 +223,10 @@ test("item details retain partial saves, isolate failures and resume remaining i
   let v = s.records[0];
   assert.deepEqual(
     v.steps.map((x) => x.state),
-    ["completed", "failed", "pending"],
+    ["completed", "failed", "completed"],
   );
-  assert.equal(v.completed, 1);
-  assert.equal(v.saved, 2);
+  assert.equal(v.completed, 2);
+  assert.equal(v.saved, 3);
   assert.deepEqual(v.steps[1].results, ["two"]);
   assert.equal(v.steps[1].error, "synthetic private failure");
   assert(!JSON.stringify(s.snapshot()).includes("synthetic private failure"));
@@ -309,4 +313,96 @@ test("planning is read-only and confirmed execution keeps its original source li
     ["one"],
   );
   assert.equal(s.records[0].steps[0].title, "First");
+});
+test("preview scopes history, keeps empty selections empty and never writes", async () => {
+  const seen = [];
+  const client = async (path, options) => {
+    assert.equal(options, undefined);
+    const u = new URL(path, "http://offline.local");
+    seen.push(u);
+    return { items: [], skipped: 3, total: 0 };
+  };
+  for (const mode of ["incremental", "history", "existing"]) {
+    const page = await previewExtraction(
+      client,
+      { project: "p", domain: "d", member: "m" },
+      {
+        mode,
+        from: "2026-12-01",
+        to: "2026-12-13",
+        timezone: "Asia/Shanghai",
+        offset: 20,
+      },
+    );
+    assert.deepEqual(page.items, []);
+  }
+  assert.equal(seen[0].pathname, "/assistant/context-plan");
+  assert.equal(seen[0].searchParams.has("from"), false);
+  assert.equal(seen[1].searchParams.get("from"), "2026-12-01");
+  assert.equal(seen[1].searchParams.get("timezone"), "Asia/Shanghai");
+  assert.equal(seen[1].searchParams.get("offset"), "20");
+  assert.equal(seen[2].pathname, "/context-tree");
+  for (const u of seen) assert.equal(u.searchParams.get("member"), "m");
+});
+test("single-owner requests run serially, queued cancellation and retry keep pinned revisions", async () => {
+  const gate = deferred(),
+    calls = [];
+  const s = new AIOperationStore(
+    async (_, o) => {
+      const body = JSON.parse(o.body);
+      calls.push(body);
+      if (calls.length === 1) return gate.promise;
+      return response(body.source_id);
+    },
+    () => {},
+    () => {},
+  );
+  const add = (source_id) =>
+    s.start({
+      ...input,
+      contextIDs: undefined,
+      scope: { source_id, source_kind: "todo", source_revision: "8" },
+    });
+  const one = add("a"),
+    two = add("b"),
+    three = add("c");
+  assert.equal(calls.length, 1);
+  s.stop(two);
+  assert.equal(s.records.find((v) => v.id === two).status, "stopped");
+  gate.resolve(response("a"));
+  await settle(s, one);
+  await settle(s, three);
+  s.retry(two);
+  await settle(s, two);
+  assert.deepEqual(
+    calls.map((x) => x.source_id),
+    ["a", "c", "b"],
+  );
+  assert.ok(calls.every((x) => x.source_revision === "8"));
+});
+
+test("stale previews require a fresh selection, recoverable failures still retry alone", async () => {
+  const calls = [];
+  const store = new AIOperationStore(
+    async (_, options) => {
+      const { source_id: id } = JSON.parse(options.body);
+      calls.push(id);
+      if (id === "one")
+        return response(id, { replan: true, items: [], errors: ["changed"] });
+      if (calls.length === 2)
+        return response(id, { items: [], errors: ["update failed"] });
+      return response(id);
+    },
+    () => {},
+    () => {},
+  );
+  const id = store.start(input);
+  await settle(store, id);
+  store.retry(id);
+  await settle(store, id);
+  assert.deepEqual(calls, ["one", "two", "two"]);
+  assert.equal(store.records[0].saved, 1);
+  assert.equal(store.records[0].steps[0].replan, true);
+  assert(!store.runtimes.has(id));
+  assert(!JSON.stringify(store.snapshot()).includes("Synthetic result"));
 });

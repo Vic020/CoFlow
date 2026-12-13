@@ -7,6 +7,7 @@ import {
   CircleAlert,
   LoaderCircle,
 } from "lucide-react";
+import { ContextExtractionPlan } from "./context-extraction-plan";
 import { useAssistant } from "./assistant-provider";
 import { useI18n } from "./i18n-provider";
 import { ActionFeedback } from "./ui/action-feedback";
@@ -23,6 +24,7 @@ import {
 import { defaultAIConfig } from "@/lib/assistant";
 import {
   contextOperationKey,
+  failureCount,
   planContextSources,
   operationActive,
   type ContextAIScope,
@@ -97,6 +99,8 @@ export function ContextAIAction({
     planGeneration.current++;
     setPlan(null);
   }
+  const pickSources =
+    scope.mode === "extract" && !scope.source_id && !contextIDs;
   async function prepare() {
     if (!config) {
       ai.openSettings("personal");
@@ -119,7 +123,9 @@ export function ContextAIAction({
       ["failed", "stopped"].includes(job.status) &&
       ai.canRetryOperation(job.id);
     if (retry) {
-      const steps = job.steps.filter((s) => s.state !== "completed");
+      const steps = job.steps.filter(
+        (s) => s.state !== "completed" && !s.replan,
+      );
       setPlan({
         ...base,
         retryID: job.id,
@@ -133,11 +139,14 @@ export function ContextAIAction({
               source_id: s.source_id || undefined,
             }))
           : [scope],
-        titles: Object.fromEntries(steps.map((s) => [s.source_id, s.title])),
+        titles: Object.fromEntries(
+          steps.map((s) => [s.source_kind + ":" + s.source_id, s.title]),
+        ),
       });
       return;
     }
     setPlan(base);
+    if (pickSources) return;
     try {
       const prepared = await planContextSources(request, {
         scope,
@@ -155,8 +164,8 @@ export function ContextAIAction({
         setPlan({ ...base, error: (e as Error).message });
     }
   }
-  function run() {
-    if (!plan || !plan.sources?.length || plan.error || busy || !config) return;
+  function run(sources = plan?.sources, titles = plan?.titles) {
+    if (!plan || !sources?.length || plan.error || busy || !config) return;
     if (
       currentFingerprint.current !== plan.fingerprint ||
       config.id !== plan.configID ||
@@ -175,8 +184,8 @@ export function ContextAIAction({
       ai.startOperation({
         scope,
         contextIDs,
-        plannedSources: plan.sources,
-        contextTitles: plan.titles,
+        plannedSources: sources,
+        contextTitles: titles,
         configID: plan.configID,
         locale,
         origin,
@@ -225,12 +234,15 @@ export function ContextAIAction({
   }
   const message = job
     ? failed
-      ? tr(job.error || "AI 操作失败")
+      ? (job.error || "AI 操作失败")
+          .split(" · ")
+          .map((e) => tr(e))
+          .join(" · ")
       : job.status === "stopping"
         ? tr("停止后不再处理后续文档；当前请求可能继续保存。")
         : busy
           ? tr("已处理 {done}/{total}", {
-              done: job.completed,
+              done: job.completed + failureCount(job),
               total: job.total,
             })
           : job.status === "stopped"
@@ -339,108 +351,151 @@ export function ContextAIAction({
             <DialogTitle>
               {tr(scope.mode === "organize" ? "AI 整理计划" : "AI 提取计划")}
             </DialogTitle>
-            <DialogDescription>{explanation}</DialogDescription>
-            {!plan.sources && !plan.error ? (
-              <ContentSkeleton rows={2} />
+            <DialogDescription>
+              {pickSources
+                ? tr("按当前项目、领域和成员筛选。确认后才会调用模型。")
+                : explanation}
+            </DialogDescription>
+            {pickSources && !plan.retryID && !plan.error ? (
+              <ContextExtractionPlan
+                scope={scope}
+                model={
+                  plan.configName.includes(plan.model)
+                    ? plan.configName
+                    : plan.configName + " · " + plan.model
+                }
+                disabled={!ai.ready || busy}
+                onClose={closePlan}
+                onRun={run}
+              />
             ) : (
               <>
-                <dl>
-                  <div>
-                    <dt>{tr("处理范围")}</dt>
-                    <dd>{tr(scope.source_id ? "当前记录" : "当前筛选范围")}</dd>
-                  </div>
-                  <div>
-                    <dt>{tr("工作量")}</dt>
-                    <dd>
-                      {plan.unknown
-                        ? tr("先读取范围，再逐项处理")
-                        : tr("{count} 项来源，逐项处理", {
-                            count: plan.sources?.length || 0,
-                          })}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{tr("使用配置")}</dt>
-                    <dd>
-                      {plan.configName}
-                      {!plan.configName.includes(plan.model) &&
-                        ` · ${plan.model}`}
-                    </dd>
-                  </div>
-                </dl>
-                {plan.retryID && (
-                  <p className="muted">
-                    {tr("仅继续未完成部分，已处理项会跳过。")}
+                {!plan.sources && !plan.error ? (
+                  <ContentSkeleton rows={2} />
+                ) : (
+                  <>
+                    <dl>
+                      <div>
+                        <dt>{tr("处理范围")}</dt>
+                        <dd>
+                          {tr(scope.source_id ? "当前记录" : "当前筛选范围")}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>{tr("工作量")}</dt>
+                        <dd>
+                          {plan.unknown
+                            ? tr("先读取范围，再逐项处理")
+                            : tr("{count} 项来源，逐项处理", {
+                                count: plan.sources?.length || 0,
+                              })}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>{tr("使用配置")}</dt>
+                        <dd>
+                          {plan.configName}
+                          {!plan.configName.includes(plan.model) &&
+                            ` · ${plan.model}`}
+                        </dd>
+                      </div>
+                    </dl>
+                    {plan.retryID && (
+                      <p className="muted">
+                        {tr("仅继续未完成部分，已处理项会跳过。")}
+                      </p>
+                    )}
+                    {!!plan.sources?.length && !plan.unknown && (
+                      <ul>
+                        {plan.sources.slice(0, 4).map((source, index) => (
+                          <li key={index}>
+                            {plan.titles[
+                              source.source_kind + ":" + source.source_id
+                            ] ||
+                              plan.titles[source.source_id || ""] ||
+                              (source.source_kind
+                                ? tr("{type} · 第 {index} 项", {
+                                    type:
+                                      (
+                                        {
+                                          context: "Context",
+                                          todo: "Todo",
+                                          report: "Timeline",
+                                          calendar: "Calendar",
+                                        } as Record<string, string>
+                                      )[source.source_kind] || "Context",
+                                    index: index + 1,
+                                  })
+                                : tr("范围内的任务、进度和知识"))}
+                          </li>
+                        ))}
+                        {plan.sources.length > 4 && (
+                          <li>
+                            {tr("另有 {count} 项", {
+                              count: plan.sources.length - 4,
+                            })}
+                          </li>
+                        )}
+                      </ul>
+                    )}
+                  </>
+                )}
+                <p className="muted">
+                  {tr("只更新 Context，原任务、进度和排期保持不变。")}
+                </p>
+                <p className="muted">
+                  {tr(
+                    publicDemo
+                      ? "离线演示：未调用真实 AI。"
+                      : "每项可能多次调用模型，费用由所选配置承担。可停止后续处理，已发出的请求可能继续保存。",
+                  )}
+                </p>
+                {plan.sources?.length === 0 && (
+                  <p>{tr("当前范围没有可处理的文档。")}</p>
+                )}
+                {plan.error && (
+                  <p role="alert" className="error-text">
+                    {tr(plan.error)}
                   </p>
                 )}
-                {!!plan.sources?.length && !plan.unknown && (
-                  <ul>
-                    {plan.sources.slice(0, 4).map((source, index) => (
-                      <li key={index}>
-                        {plan.titles[source.source_id || ""] ||
-                          (source.source_kind
-                            ? tr("{type} · 第 {index} 项", {
-                                type:
-                                  (
-                                    {
-                                      context: "Context",
-                                      todo: "Todo",
-                                      report: "Timeline",
-                                      calendar: "Calendar",
-                                    } as Record<string, string>
-                                  )[source.source_kind] || "Context",
-                                index: index + 1,
-                              })
-                            : tr("范围内的任务、进度和知识"))}
-                      </li>
-                    ))}
-                    {plan.sources.length > 4 && (
-                      <li>
-                        {tr("另有 {count} 项", {
-                          count: plan.sources.length - 4,
-                        })}
-                      </li>
+                <div className="ai-form-actions">
+                  {pickSources && plan.retryID && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() =>
+                        setPlan({
+                          ...plan,
+                          retryID: undefined,
+                          sources: null,
+                          error: "",
+                        })
+                      }
+                    >
+                      {tr("重新选取来源")}
+                    </Button>
+                  )}
+                  <Button type="button" variant="outline" onClick={closePlan}>
+                    {tr("取消")}
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={
+                      !plan.sources?.length || !!plan.error || !ai.ready
+                    }
+                    onClick={() => run()}
+                  >
+                    {tr(
+                      plan.retryID
+                        ? "继续未完成部分"
+                        : scope.mode === "organize"
+                          ? "开始整理"
+                          : "开始提取",
                     )}
-                  </ul>
-                )}
+                  </Button>
+                </div>
               </>
             )}
-            <p className="muted">
-              {tr("只更新 Context，原任务、进度和排期保持不变。")}
-            </p>
-            <p className="muted">
-              {tr(
-                publicDemo
-                  ? "离线演示：未调用真实 AI。"
-                  : "每项可能多次调用模型，费用由所选配置承担。可停止后续处理，已发出的请求可能继续保存。",
-              )}
-            </p>
-            {plan.sources?.length === 0 && (
-              <p>{tr("当前范围没有可处理的文档。")}</p>
-            )}
-            {plan.error && (
-              <p role="alert" className="error-text">
-                {tr(plan.error)}
-              </p>
-            )}
-            <div className="ai-form-actions">
-              <Button type="button" variant="outline" onClick={closePlan}>
-                {tr("取消")}
-              </Button>
-              <Button
-                type="button"
-                disabled={!plan.sources?.length || !!plan.error || !ai.ready}
-                onClick={run}
-              >
-                {tr(
-                  plan.retryID
-                    ? "继续未完成部分"
-                    : scope.mode === "organize"
-                      ? "开始整理"
-                      : "开始提取",
-                )}
-              </Button>
-            </div>
           </DialogContent>
         </Dialog>
       )}

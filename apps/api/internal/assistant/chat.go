@@ -25,6 +25,7 @@ type PageContext struct {
 	Timezone  string `json:"timezone"`
 }
 type ChatInput struct {
+	OnProgress      func(string, int) `json:"-"`
 	ContextAuto     *contextAutoScope `json:"-"`
 	WebConfigID     string            `json:"web_config_id"`
 	WebEnabled      bool              `json:"web_enabled"`
@@ -53,6 +54,7 @@ type Turn struct {
 	WebSources        []Link   `json:"web_sources,omitempty"`
 	Usage             *Usage   `json:"usage,omitempty"`
 	Trace             []Trace  `json:"trace,omitempty"`
+	ContextError      string   `json:"context_error,omitempty"`
 	RequestID         string   `json:"request_id"`
 	User              string   `json:"user"`
 	Reply             string   `json:"reply"`
@@ -204,13 +206,19 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 		return out, e
 	}
 	defer tx.Rollback(ctx)
-	// Serializes retries per owner/request and concurrent turns; no business write runs in this transaction.
+	// Keep one interactive and one extraction lane per owner. An unrelated
+	// extraction must not reject an interactive turn. The row lock below also
+	// serializes access to a single conversation across lanes.
+	lockKey := "ai-chat:" + p.TeamID + ":" + p.UserID
+	if in.ContextAuto != nil {
+		lockKey = "ai-extract:" + p.TeamID + ":" + p.UserID
+	}
 	var locked bool
-	if e = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, "ai-chat:"+p.TeamID+":"+p.UserID).Scan(&locked); e != nil {
+	if e = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, lockKey).Scan(&locked); e != nil {
 		return out, e
 	}
 	if !locked {
-		return out, conflict()
+		return out, &identity.Error{Status: 409, Message: "已有同类 AI 请求在运行，请等它完成后重试"}
 	}
 	id := in.ConversationID
 	if id == "" {
@@ -399,8 +407,32 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 	if in.ContextAuto != nil {
 		roundLimit = 8
 	}
-	for step := 0; step < roundLimit; step++ {
-		text, calls, cont, e := s.callWithRetry(ctx, config, key, messages, selectedTools, &behavior.ModelRetries, &turn.ModelRetries)
+	// Reuse a connection only within this turn. Verification, web and MCP
+	// retain their shorter limits and never use this model client.
+	model := *s
+	if model.Client == nil && !in.JobMode {
+		model.Client = boundedClient(40*time.Second, 35*time.Second)
+		defer model.Client.CloseIdleConnections()
+	}
+	progress := func(phase string, n int) {
+		if in.OnProgress != nil {
+			in.OnProgress(phase, n)
+		}
+	}
+	ctx = context.WithValue(ctx, retryProgressKey{}, progress)
+	interactive := in.ContextAuto == nil && !in.JobMode
+	for step := 0; step < roundLimit || (interactive && step == roundLimit); step++ {
+		final := interactive && (step == roundLimit || callsUsed == 12)
+		if final {
+			// Never discard the last batch of reads solely because it used
+			// up the tool budget. No further tools or writes are allowed.
+			selectedTools = nil
+			messages = append(messages, map[string]any{"role": "user", "content": "Finish using only the results already obtained. Do not call tools. State any missing evidence, failed lookups or work still awaiting approval. Do not claim unverified changes."})
+			progress("summary", step+1)
+		} else {
+			progress("model", step+1)
+		}
+		text, calls, cont, e := model.callWithRetry(ctx, config, key, messages, selectedTools, &behavior.ModelRetries, &turn.ModelRetries)
 		if e != nil {
 			return out, e
 		}
@@ -409,11 +441,15 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 			turn.Reply = text
 			break
 		}
+		if final || callsUsed+len(calls) > 12 {
+			return out, invalid("工具步骤已达上限，请缩小请求范围")
+		}
+		progress("tools", len(calls))
+		// A corrected proposal supersedes an earlier tool error. Keep errors
+		// from the same batch even if another proposal in it succeeds.
+		turn.ContextError = ""
 		for _, call := range calls {
 			callsUsed++
-			if callsUsed > 12 {
-				return out, invalid("操作范围过大，请拆分请求")
-			}
 			var args ToolArgs
 			var result any
 			var action *Action
@@ -477,6 +513,9 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 				}
 				var ie *identity.Error
 				if errors.As(e, &ie) {
+					if in.ContextAuto != nil {
+						turn.ContextError = ie.Message
+					}
 					result = map[string]any{"error": ie.Message, "not_executed": true}
 				} else {
 					return out, e

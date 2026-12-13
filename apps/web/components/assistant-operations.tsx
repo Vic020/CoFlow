@@ -1,13 +1,15 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, LoaderCircle } from "lucide-react";
 import { request } from "@/lib/types";
 import { publicDemo } from "@/lib/runtime";
 import {
   AIOperationStore,
   operationActive,
   type ContextOperationInput,
+  failureCount,
 } from "@/lib/ai-operations";
 import { useAssistant } from "./assistant-provider";
 import { useI18n } from "./i18n-provider";
@@ -47,6 +49,72 @@ export function useAIOperations(identity: string) {
     retryOperation: (id: string) => current.retry(id),
     canRetryOperation: (id: string) => current.runtimes.has(id),
   };
+}
+export function OperationProgress() {
+  const ai = useAssistant(),
+    { t } = useI18n();
+  const active = ai.operations.filter(operationActive);
+  const job =
+    active.find((v) => v.steps.some((x) => x.state === "running")) ||
+    active.at(-1);
+  const [dialog, setDialog] = useState<HTMLElement | null>(null);
+  const running = !!job;
+  useEffect(() => {
+    if (!running) return;
+    // Radix makes everything outside the active dialog inert. Keep the
+    // shortcut inside an open source dialog, then return it to the page.
+    function sync() {
+      const dialogs = document.querySelectorAll<HTMLElement>(
+        '[role="dialog"][data-state="open"]',
+      );
+      const top = dialogs[dialogs.length - 1];
+      setDialog(
+        top?.matches(".detail-dialog,.todo-detail-dialog,.calendar-dialog")
+          ? top
+          : null,
+      );
+    }
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, { childList: true });
+    return () => observer.disconnect();
+  }, [running]);
+  if (!job) return null;
+  const step = job.steps.find((s) => s.state === "running");
+  const processed = job.completed + failureCount(job);
+  const label = t(
+    job.status === "stopping"
+      ? "正在停止"
+      : job.kind === "organize"
+        ? "AI 整理"
+        : "AI 提取",
+  );
+  const count =
+    job.total > 0
+      ? processed + "/" + job.total
+      : t(job.queued ? "正在排队" : "正在读取范围");
+  const control = (
+    <button
+      type="button"
+      className="ai-task-float"
+      aria-label={[t("查看运行任务"), label, count].join(" ")}
+      onClick={() => ai.setManager("operations")}
+    >
+      <LoaderCircle size={15} className="animate-spin" aria-hidden />
+      <span aria-live="polite">
+        <strong>{label}</strong>
+        {" " + count}
+        {active.length > 1 &&
+          " · " + t("{count} 项运行中", { count: active.length })}
+        {step?.title && <small>{step.title}</small>}
+      </span>
+      <ChevronRight size={14} aria-hidden />
+      {job.total > 0 && (
+        <i style={{ width: (100 * processed) / job.total + "%" }} />
+      )}
+    </button>
+  );
+  return dialog?.isConnected ? createPortal(control, dialog) : control;
 }
 const statuses = {
   running: "运行中",
@@ -91,11 +159,8 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
                         : "Timeline",
                 })}
               </small>
-              <span
-                className="ai-operation-state"
-                role="status"
-              >
-                {tr(statuses[v.status])}
+              <span className="ai-operation-state" role="status">
+                {tr(v.queued ? "正在排队" : statuses[v.status])}
               </span>
               <time dateTime={v.started_at}>
                 {date(v.started_at, { hour: "2-digit", minute: "2-digit" })}
@@ -105,12 +170,20 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
               <span>
                 {v.total
                   ? tr("已处理 {done}/{total}", {
-                      done: v.completed,
+                      done: v.completed + failureCount(v),
                       total: v.total,
                     })
-                  : tr(v.status === "running" ? "正在读取范围" : "未处理文档")}
+                  : tr(
+                      v.queued
+                        ? "未开始"
+                        : v.status === "running"
+                          ? "正在读取范围"
+                          : "未处理文档",
+                    )}
               </span>
               <span>
+                {failureCount(v) > 0 &&
+                  tr("{count} 项失败", { count: failureCount(v) }) + " · "}
                 {tr("已保存 {count} 条", { count: v.saved })}
                 {v.review > 0 &&
                   ` · ${tr("待复核 {count} 条", { count: v.review })}`}
@@ -120,7 +193,7 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
               {operationActive(v) && !!v.total && (
                 <progress
                   aria-label={tr("任务进度")}
-                  value={v.completed}
+                  value={v.completed + failureCount(v)}
                   max={v.total}
                 />
               )}
@@ -140,13 +213,15 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
             {v.status === "stopping" && (
               <p>{tr("停止后不再处理后续文档；当前请求可能继续保存。")}</p>
             )}
-            {v.error && <p role="alert">{tr(v.error)}</p>}
+            {v.error && !v.steps.some((step) => step.error === v.error) && (
+              <p role="alert">{tr(v.error)}</p>
+            )}
             {v.demo && (
               <p className="muted">{tr("离线演示：未调用真实 AI。")}</p>
             )}
             {v.status === "failed" && v.saved > 0 && (
               <p>
-                {tr("任务已中断，已保存的 {count} 条内容仍保留。", {
+                {tr("已保留 {count} 条保存结果，可单独重试失败项。", {
                   count: v.saved,
                 })}
               </p>
@@ -183,7 +258,9 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
                     const status = {
                       pending: "未开始",
                       running: "处理中，等待模型返回",
-                      completed: "已处理",
+                      completed: step.results.length
+                        ? "已处理"
+                        : "未生成保存操作",
                       failed: "失败",
                       unconfirmed: "状态待确认",
                     }[step.state];
@@ -203,12 +280,25 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
                           <span>{tr(status)}</span>
                         </div>
                         {step.error && (
-                          <p className="error-text">{tr(step.error)}</p>
-                        )}
-                        {step.state === "failed" && !step.results.length && (
-                          <p className="muted">
-                            {tr("未收到保存结果，可到原页面核对。")}
+                          <p className="error-text">
+                            {step.error
+                              .split(" · ")
+                              .map((e) => tr(e))
+                              .join(" · ")}
                           </p>
+                        )}
+                        {step.state === "failed" &&
+                          !step.error &&
+                          !step.results.length && (
+                            <p className="muted">
+                              {tr("未收到保存结果，可到原页面核对。")}
+                            </p>
+                          )}
+                        {v.total > 1 && step.reply && (
+                          <details>
+                            <summary>{tr("处理说明")}</summary>
+                            <p className="ai-operation-reply">{step.reply}</p>
+                          </details>
                         )}
                         {!!step.results.length && (
                           <div className="ai-operation-results">
@@ -236,7 +326,7 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
                 </ol>
               )}
             </div>
-            {v.reply && (
+            {v.total <= 1 && v.reply && (
               <details>
                 <summary>{tr("处理说明")}</summary>
                 <p className="ai-operation-reply">{v.reply}</p>

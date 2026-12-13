@@ -756,12 +756,12 @@ export function Workspace({ children }: { children: React.ReactNode }) {
           href={shared.href("/assistant")}
           className={assistantPage ? "nav-active" : ""}
           aria-current={assistantPage ? "page" : undefined}
-          title={tr("AI 助手")}
-          aria-label={tr("AI 助手")}
+          title={tr("AI")}
+          aria-label={tr("AI")}
           onClick={() => setNav(false)}
         >
           <MessageCircle size={18} />
-          <span className="nav-label">{tr("AI 助手")}</span>
+          <span className="nav-label">{tr("AI")}</span>
         </Link>
       </nav>
       <div className="nav-bottom">

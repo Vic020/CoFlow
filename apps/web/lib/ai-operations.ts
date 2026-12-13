@@ -5,14 +5,22 @@ export type ContextAIScope = {
   member?: string;
   source_kind?: string;
   source_id?: string;
+  source_revision?: string;
   mode?: "extract" | "organize";
 };
 export type OperationStatus =
-  "running" | "stopping" | "completed" | "failed" | "stopped" | "unconfirmed";
+  | "running"
+  | "stopping"
+  | "completed"
+  | "failed"
+  | "stopped"
+  | "unconfirmed";
 export type AIOperationStep = {
   source_kind: string;
   source_id: string;
   title: string;
+  reply?: string;
+  replan?: boolean;
   state: "pending" | "running" | "completed" | "failed" | "unconfirmed";
   results: string[];
   error: string;
@@ -22,6 +30,7 @@ export type AIOperation = {
   fingerprint: string;
   kind: "extract" | "organize";
   status: OperationStatus;
+  queued?: boolean;
   origin: string;
   started_at: string;
   updated_at: string;
@@ -83,15 +92,78 @@ export async function planContextSources(
   }
   return { sources: sources.map((s) => ({ ...s })), titles };
 }
+export const sourceKey = (s: ContextAIScope) =>
+  s.source_kind + ":" + s.source_id;
+export const extractionPageSize = 10;
+export type ExtractionMode = "incremental" | "history" | "existing";
+export type PlanOptions = {
+  mode: ExtractionMode;
+  from: string;
+  to: string;
+  timezone: string;
+  offset: number;
+};
+export async function previewExtraction(
+  client: Client,
+  scope: ContextAIScope,
+  opt: PlanOptions,
+) {
+  const params = new URLSearchParams({
+    project: scope.project || "",
+    domain: scope.domain || "",
+    member: scope.member || "",
+  });
+  if (opt.mode === "existing") {
+    const tree = await client<{ items: ContextNode[] }>(
+      "/context-tree?" + params,
+    );
+    const items = tree.items.filter((n) => n.state !== "archived");
+    return {
+      total: items.length,
+      skipped: 0,
+      items: items
+        .slice(opt.offset, opt.offset + extractionPageSize)
+        .map((n) => ({
+          kind: "context",
+          id: n.id,
+          title: n.title,
+          revision: String(n.revision),
+          updated_at: n.updated_at,
+        })),
+    };
+  }
+  params.set("mode", opt.mode);
+  params.set("offset", String(opt.offset));
+  if (opt.mode === "history") {
+    params.set("from", opt.from);
+    params.set("to", opt.to);
+    params.set("timezone", opt.timezone);
+  }
+  return client<{
+    items: {
+      kind: string;
+      id: string;
+      title: string;
+      revision: string;
+      updated_at: string;
+    }[];
+    total: number;
+    skipped: number;
+  }>("/assistant/context-plan?" + params);
+}
 type Runtime = {
   input: ContextOperationInput;
   queue: ContextAIScope[] | null;
   index: number;
   items: Map<string, ContextEntry>;
   attempts: Record<number, number>;
+  queued: boolean;
   stop: boolean;
   executing: boolean;
 };
+export function failureCount(v: AIOperation) {
+  return v.steps.filter((s) => s.state === "failed").length;
+}
 export const operationActive = (v: AIOperation) =>
   v.status === "running" || v.status === "stopping";
 export function contextOperationKey(
@@ -203,7 +275,10 @@ export class AIOperationStore {
       {
         id,
         fingerprint,
-        kind: input.scope.mode === "organize" ? "organize" : "extract",
+        kind:
+          (input.plannedSources?.[0]?.mode ?? input.scope.mode) === "organize"
+            ? "organize"
+            : "extract",
         status: "running",
         origin: safeOperationOrigin(input.origin),
         started_at: now,
@@ -231,16 +306,20 @@ export class AIOperationStore {
       index: 0,
       items: new Map(),
       attempts: {},
+      queued: false,
       stop: false,
       executing: false,
     });
     this.changed();
-    void this.execute(id);
+    this.schedule(id);
     return id;
   }
   stop(id: string) {
     const r = this.runtimes.get(id);
-    if (r?.executing) {
+    if (r?.queued) {
+      r.queued = false;
+      this.publish(id, { status: "stopped", queued: false });
+    } else if (r?.executing) {
       r.stop = true;
       this.publish(id, { status: "stopping" });
     }
@@ -256,19 +335,32 @@ export class AIOperationStore {
       !["failed", "stopped"].includes(v.status)
     )
       return;
+    r.index = 0;
     r.stop = false;
     this.publish(id, { status: "running", error: "" });
-    void this.execute(id);
+    this.schedule(id);
   }
   dispose() {
     this.alive = false;
     for (const r of this.runtimes.values()) r.stop = true;
     this.runtimes.clear();
   }
+  // Chat serializes model requests per user. Keep this browser's batches in
+  // submission order instead of racing the server's conversation lock.
+  private schedule(id: string) {
+    if ([...this.runtimes.values()].some((r) => r.executing)) {
+      this.runtimes.get(id)!.queued = true;
+      this.publish(id, { queued: true });
+      return;
+    }
+    void this.execute(id);
+  }
   private async execute(id: string) {
     const r = this.runtimes.get(id);
     if (!r || r.executing || !this.alive) return;
+    r.queued = false;
     r.executing = true;
+    this.publish(id, { queued: false });
     const { scope, contextIDs, configID, locale } = r.input;
     try {
       if (!r.queue) {
@@ -297,7 +389,7 @@ export class AIOperationStore {
           steps: queue.map((v) => ({
             source_kind: v.source_kind || "scope",
             source_id: v.source_id || "",
-            title: titles[v.source_id || ""] || "",
+            title: titles[sourceKey(v)] || titles[v.source_id || ""] || "",
             state: "pending",
             results: [],
             error: "",
@@ -305,12 +397,21 @@ export class AIOperationStore {
         });
       }
       while (this.alive && !r.stop && r.index < r.queue.length) {
-        this.step(id, r.index, { state: "running", error: "" });
+        const current = this.records.find((x) => x.id === id)!;
+        if (
+          current.steps[r.index].state === "completed" ||
+          current.steps[r.index].replan
+        ) {
+          r.index++;
+          continue;
+        }
+        this.step(id, r.index, { state: "running", error: "", reply: "" });
         const result = await this.client<{
           items: ContextEntry[];
           errors: string[];
           reply: string;
           conversation_id?: string;
+          replan?: boolean;
         }>("/assistant/context-auto", {
           method: "POST",
           body: JSON.stringify({
@@ -338,6 +439,7 @@ export class AIOperationStore {
           reply: result.reply.slice(0, 2000),
         });
         this.step(id, r.index, {
+          reply: result.reply.slice(0, 2000),
           results: [
             ...new Set([
               ...(v.steps[r.index]?.results || []),
@@ -348,13 +450,25 @@ export class AIOperationStore {
         this.notify();
         if (result.errors.length) {
           r.attempts[r.index] = (r.attempts[r.index] || 0) + 1;
-          throw Error(result.errors.join(" · "));
+          this.step(id, r.index, {
+            state: "failed",
+            replan: result.replan,
+            error: [...new Set(result.errors)].join(" · "),
+          });
+        } else {
+          this.step(id, r.index, { state: "completed" });
+          this.publish(id, { completed: v.completed + 1 });
         }
-        this.step(id, r.index, { state: "completed" });
         r.index++;
-        this.publish(id, { completed: r.index });
       }
-      this.publish(id, { status: r.stop ? "stopped" : "completed" });
+      if (!this.alive) return;
+      const failures = this.records
+        .find((x) => x.id === id)!
+        .steps.filter((step) => step.state === "failed");
+      this.publish(id, {
+        status: r.stop ? "stopped" : failures.length ? "failed" : "completed",
+        error: failures[0]?.error || "",
+      });
     } catch (e) {
       this.step(id, r.index, {
         state: "failed",
@@ -366,15 +480,22 @@ export class AIOperationStore {
       });
     } finally {
       r.executing = false;
-      if (this.records.find((v) => v.id === id)?.status === "completed")
+      const done = this.records.find((v) => v.id === id);
+      if (
+        done?.status === "completed" ||
+        (done?.steps.length &&
+          done.steps.every((s) => s.state === "completed" || s.replan))
+      )
         this.runtimes.delete(id);
+      const next = [...this.runtimes].find(([, runtime]) => runtime.queued);
+      if (this.alive && next) void this.execute(next[0]);
     }
   }
   // Persist only scoped identifiers/counts; never bodies, replies, errors, keys or executable callbacks.
   snapshot() {
-    return this.records.map(({ error, reply, steps, ...v }) => ({
+    return this.records.map(({ error, reply, queued, steps, ...v }) => ({
       ...v,
-      steps: steps.map(({ title, error, ...step }) => step),
+      steps: steps.map(({ title, error, reply, ...step }) => step),
     }));
   }
   restore(value: unknown) {
