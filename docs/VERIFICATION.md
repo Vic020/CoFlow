@@ -2,6 +2,15 @@
 
 以下按验收时间倒序记录结果。各节的版本、发布状态和限制均以当次验收为准。
 
+## 0.7.4 Activity AI 总结与 Timeline 阅读（2026-12-13）
+
+- [Release v0.7.4](https://github.com/Vic020/CoFlow/releases/tag/v0.7.4) 对应提交 `3e69b5233594349f0452a564ef5af4d3d5c6f1ea`。[源码 CI](https://github.com/Vic020/CoFlow/actions/runs/49112874858) 的 Web、两平台 Rust CLI、三组 Go race 与 PostgreSQL 检查全部通过。
+- 在隔离 PostgreSQL 上从 0.7.3 的表结构和合成会话升级，验证登录时间回填、重复启动、旧客户端写入和默认关闭自动总结。统一 Context 与登录时间来源后，动态排序和登录区间回归通过。使用合成身份和模拟模型检查双语界面、跨空间隔离、分段重试、审阅与评论，覆盖桌面、窄屏和延迟响应。
+- 从 Release 重新下载 [CLI 工作流](https://github.com/Vic020/CoFlow/actions/runs/49113539772) 生成的 Linux x64 与 macOS arm64 归档，两份 SHA-256 校验通过。Apple Silicon 临时安装后，`coflow --version` 返回 `0.7.4`。
+- [API 和 Web 镜像](https://github.com/Vic020/CoFlow/actions/runs/49113581204) 可匿名读取，已核对镜像索引、Linux amd64 清单、配置摘要、版本和源码。团队实例按摘要升级，备份完整解码通过。26 项迁移校验和与源码一致，登录时间回填、业务记录数量、配置保留和备份定时器均通过检查。
+- [Pages 部署](https://github.com/Vic020/CoFlow/actions/runs/49113943741) 后，在[离线演示](https://vic020.github.io/CoFlow/)打开并关闭 Timeline 详情、查看 Activity AI 总结的离线提示，未观察到业务 API 请求。团队实例用匿名浏览器核对登录边界，用 CLI 只读核对简报、任务、交接变化与排期。两站的 Skill 入口、全部参考文件、OpenAPI 和安装脚本逐一比对通过。匿名访问动态与总结接口时，团队实例返回 401，Pages 返回 404。
+- 本轮未在正式站触发付费模型或执行审批。真实模型与联网、跨工具协作及异地网络与容量仍需专项验收。公开 Projects 看板仍含已发布版本的旧待办草稿，本次未同步看板和 Wiki。升级与回退步骤见[版本说明](releases/v0.7.4.md)。
+
 ## 0.7.3 Activity 与收件箱（2026-12-05）
 
 - [Release v0.7.3](https://github.com/Vic020/CoFlow/releases/tag/v0.7.3) 固定源码 `14aff74a26c8eba7bdf912467fd5672575392d8f`。[发布提交的 CI](https://github.com/Vic020/CoFlow/actions/runs/47482433344) 六项检查全部通过，覆盖 Web、两种平台的 Rust CLI 和三组 Go race 与 PostgreSQL 测试。
