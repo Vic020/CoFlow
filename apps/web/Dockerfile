@@ -3,6 +3,7 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 COPY apps/web/package.json ./apps/web/package.json
 COPY apps/cli/commands.json ./apps/cli/commands.json
+COPY apps/api/internal/httpapi/cli_browser.json ./apps/api/internal/httpapi/cli_browser.json
 RUN npm ci
 COPY apps/web/ ./apps/web/
 COPY scripts/ ./scripts/

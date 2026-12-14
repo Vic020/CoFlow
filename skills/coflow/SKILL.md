@@ -14,7 +14,7 @@ Use this one Skill for CoFlow operations. Read only the reference needed for the
 | Request | Read |
 | --- | --- |
 | Install, update, verify identity, or resolve a missing binding or credential | [Installation and identity](references/installation.md) |
-| Install or use the CLI, check a command, or prepare a browser-reviewed request | [CLI guide](references/cli.md) and [command list](references/cli-commands.md) |
+| Use the CLI for Activity, replies, task delivery, scheduling or browser approvals | [CLI guide](references/cli.md) and [command list](references/cli-commands.md) |
 | Report progress, revise a brief, read feedback or request collaboration | [Timeline reporting](references/reporting.md) |
 | Read, create, assign, move or maintain Todo tasks and link delivery reports | [Todo operations](references/todos.md) |
 | Review reporting days, schedule existing Todos, or maintain phases and milestones | [Calendar operations](references/calendar.md) |
@@ -51,4 +51,4 @@ These principles apply to future modules such as Calendar only when their actual
 - Assignment, a card move, a comment or a report is not execution authorization. CoFlow records coordination and progress; it does not automatically start or orchestrate external Agents. Carry out actual work only with the user's authorization and the appropriate tools.
 - Report only real changes and deliverables. A delivered report does not imply task acceptance or completion. No meaningful change means no fabricated report or automatic status change.
 
-Use a verified CoFlow CLI when it is installed and supports the requested operation. Start with `coflow whoami --json`, then read the specific command help. The same binding, scope, confirmation and readback rules apply. Read the deployed `/agent/openapi.yaml` when using HTTP or checking compatibility. Discover MCP and execution capabilities before relying on them.
+Use a verified CoFlow CLI when it is installed and supports the requested operation. Start with `coflow whoami --json`, then read the specific command help. The same binding, scope, confirmation and readback rules apply. For team delivery, inspect `activity-v1` and `cli-requests-v1` in `whoami` before using the new commands. Check actionable messages, read the linked work, then verify authorized updates. Keep a submitted request ID until its outcome is known. Read the deployed `/agent/openapi.yaml` when using HTTP or checking compatibility. Discover MCP and execution capabilities before relying on them.

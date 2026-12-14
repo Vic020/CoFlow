@@ -138,6 +138,9 @@ impl<'a> Client<'a> {
                 "Check the server, space and record ID. Run coflow help {}.",
                 self.name
             ),
+            409 if self.name.starts_with("todo ") => {
+                "Read coflow todo show --id TODO_ID and coflow todo board. Check the latest changes before retrying.".into()
+            }
             409 => self.command.recovery.clone().unwrap_or_else(|| {
                 "Read the latest report with coflow list before trying a new write.".into()
             }),

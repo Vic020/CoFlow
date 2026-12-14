@@ -33,6 +33,7 @@ const permissionModules = [
   { label: "Calendar 日历", detail: "新建、更新、归档日历节点", read: "calendar:read", write: "calendar:write", writeNeedsRead: true },
   { label: "Context 知识", detail: "新建、更新、归档知识", read: "context:read", write: "context:write", writeNeedsRead: true },
   { label: "评论与协作", detail: "发表评论、处理协作请求", read: null, write: "comments:write" },
+  { label: "Activity 动态", detail: "查看动态和收件箱，管理关注和已读状态", read: "activity:read", write: "activity:write", writeNeedsRead: true },
 ] as const;
 type PermissionModule = (typeof permissionModules)[number];
 const permissionActions = [["read", "读取"], ["write", "写入"]] as const;
@@ -51,7 +52,7 @@ export function TokenManager() {
   const [name, setName] = useState("Codex");
   const [days, setDays] = useState("90");
   const [scopes, setScopes] = useState(["reports:read", "reports:write"]);
-  const hasReadScope = permissionModules.some(({ read }) => read && scopes.includes(read));
+  const hasReadScope = permissionModules.some(({ read }) => read && read !== "activity:read" && scopes.includes(read));
   const [issuedTaskAccess, setIssuedTaskAccess] = useState(false);
   const [issuedScopes, setIssuedScopes] = useState<string[] | undefined>();
   const [replaceExisting, setReplaceExisting] = useState(false);
@@ -289,7 +290,7 @@ export function TokenManager() {
             </tbody>
           </table>
           <p id="credential-scope-help" className="credential-scope-help">
-            {tr("至少选择一项读取权限。Todo、Calendar 和 Context 的写入需要同模块的读取权限。删除操作只能通过网页执行。")}
+            {tr("请至少选择简报、任务、日历或 Context 中的一项读取权限。动态只显示已授权的来源。删除操作只能通过网页执行。")}
           </p>
         </fieldset>
         <Button type="submit" disabled={busy || !name.trim() || !hasReadScope}>

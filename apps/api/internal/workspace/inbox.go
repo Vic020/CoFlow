@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"coflow/api/internal/identity"
 	"coflow/api/internal/store"
@@ -55,24 +56,36 @@ type InboxPage struct {
 	Response   int            `json:"response_count"`
 }
 
+func decodeFeedCursor(cursor string) (*time.Time, string, error) {
+	if cursor == "" {
+		return nil, "", nil
+	}
+	invalid := identity.Invalid("无效的分页游标")
+	if len(cursor) > 512 {
+		return nil, "", invalid
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	stamp, key, ok := strings.Cut(string(raw), "|")
+	at, parseErr := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil || !ok || key == "" || parseErr != nil || !utf8.ValidString(key) || strings.ContainsRune(key, 0) {
+		return nil, "", invalid
+	}
+	return &at, key, nil
+}
+func feedCursor(at time.Time, id string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(at.UTC().Format(time.RFC3339Nano) + "|" + id))
+}
+
 func (s *Service) Inbox(ctx context.Context, p identity.Principal, view, cursor string, limit int) (InboxPage, error) {
 	page := InboxPage{Items: []Notification{}}
 	if !stringIn([]string{"all", "unread", "response", "activity"}, view) || limit < 1 || limit > 200 {
 		return page, identity.Invalid("无效的收件箱筛选或分页")
 	}
-	var before *time.Time
-	var id string
-	if cursor != "" {
-		raw, err := base64.RawURLEncoding.DecodeString(cursor)
-		stamp, key, ok := strings.Cut(string(raw), "|")
-		at, parseErr := time.Parse(time.RFC3339Nano, stamp)
-		if len(cursor) > 512 || err != nil || parseErr != nil || !ok || key == "" {
-			return page, identity.Invalid("无效的分页游标")
-		}
-		before = &at
-		id = key
+	before, id, err := decodeFeedCursor(cursor)
+	if err != nil {
+		return page, err
 	}
-	err := s.Pool.QueryRow(ctx, `
+	err = s.Pool.QueryRow(ctx, `
     WITH tasks AS (
         SELECT task->>'id' AS id,task FROM todo_boards b
         CROSS JOIN LATERAL jsonb_array_elements(NULLIF(b.document->'tasks','null')) task WHERE b.team_id=$1
@@ -89,6 +102,7 @@ func (s *Service) Inbox(ctx context.Context, p identity.Principal, view, cursor 
         FROM notifications n LEFT JOIN tasks t ON t.id=n.todo_id
         LEFT JOIN collaboration_requests cr ON cr.team_id=n.team_id AND cr.id=n.request_id
         WHERE n.team_id=$1 AND n.user_id=$2 AND (left(n.kind,4)='own-')=($3='activity')
+          AND (COALESCE(n.report_id,'')='' OR $7) AND (n.todo_id='' OR $8) AND (n.calendar_event_id='' OR $9)
           AND (t.id IS NOT NULL OR EXISTS(SELECT 1 FROM calendar_events e WHERE e.team_id=$1 AND e.id=n.calendar_event_id)
                OR EXISTS(SELECT 1 FROM reports r WHERE r.team_id=$1 AND r.id=n.report_id AND r.deleted_at IS NULL))
           AND (n.comment_id='' OR EXISTS(SELECT 1 FROM comments c WHERE c.report_id=n.report_id AND c.id=n.comment_id AND c.deleted_at IS NULL)
@@ -105,14 +119,14 @@ func (s *Service) Inbox(ctx context.Context, p identity.Principal, view, cursor 
     SELECT (SELECT count(*) FROM ranked WHERE read_at IS NULL),
            (SELECT count(*) FROM ranked WHERE needs_response),
            COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY created_at DESC,id DESC) FROM selected s),'[]')
-    `, p.TeamID, p.UserID, view, before, id, limit+1).Scan(&page.Unread, &page.Response, &page.Items)
+    `, p.TeamID, p.UserID, view, before, id, limit+1, p.Can("reports:read"), p.Can("todos:read"), p.Can("calendar:read")).Scan(&page.Unread, &page.Response, &page.Items)
 	if err != nil {
 		return page, err
 	}
 	if len(page.Items) > limit {
 		page.Items = page.Items[:limit]
 		last := page.Items[limit-1]
-		page.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(last.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + last.ID))
+		page.NextCursor = feedCursor(last.CreatedAt, last.ID)
 	}
 	return page, nil
 }

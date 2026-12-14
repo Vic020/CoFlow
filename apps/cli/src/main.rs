@@ -1,3 +1,4 @@
+mod actions;
 mod auth;
 mod client;
 mod settings;
@@ -13,7 +14,14 @@ use url::Url;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CONNECTION: [&str; 2] = ["--space", "--server"];
-const GLOBAL: [&str; 5] = ["--json", "--non-interactive", "--prepare", "--help", "-h"];
+const GLOBAL: [&str; 6] = [
+    "--submit",
+    "--json",
+    "--non-interactive",
+    "--prepare",
+    "--help",
+    "-h",
+];
 type Args = BTreeMap<String, String>;
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -75,6 +83,8 @@ struct Command {
     recovery: Option<String>,
     #[serde(default)]
     browser: bool,
+    #[serde(default)]
+    direct: bool,
     #[serde(default)]
     requires: Vec<String>,
 }
@@ -163,13 +173,16 @@ fn help(topic: &str, commands: &Commands, machine: bool) -> Result<()> {
                     "flag":flag,"required":command.required().iter().any(|req| req == flag),"type":"string"
                 })).collect::<Vec<_>>(),
                 "examples":[command.usage.replace(" [--json]", "")]});
-            if command.browser { value["confirmation"] = json!("browser"); }
+            if command.browser {
+                value["confirmation"] = json!(if command.direct { "optional_browser" } else { "browser" });
+                value["review_flags"]=json!(["--prepare","--submit"]);
+            }
             if let Some(recovery) = &command.recovery { value["recovery"] = json!(recovery); }
             value
         }).collect();
         print(
             &json!({"version":VERSION,"global_flags":GLOBAL,"commands":entries,
-            "recommended_workflow":["coflow whoami","coflow workspace show","coflow handoff read --todo TODO_ID",
+            "recommended_workflow":["coflow whoami","coflow workspace show","coflow activity list","coflow inbox list --view response","coflow handoff read --todo TODO_ID",
             "coflow todo show --id TODO_ID","coflow report upsert --file report.json",
             "coflow data detail --metric reports_created --from 2026-11-01 --to 2026-11-08"]}),
         );
@@ -198,6 +211,9 @@ fn help(topic: &str, commands: &Commands, machine: bool) -> Result<()> {
             }
             if !command.scopes.is_empty() {
                 println!("  Team permissions: {}", command.scopes.join(", "));
+            }
+            if command.browser {
+                println!("  --submit registers a tracked browser request. --prepare only prints a local draft.");
             }
             if command.effect == "write" {
                 println!("  This command changes saved CoFlow data.");
@@ -350,6 +366,18 @@ fn run(words: &[String], globals: &[String], commands: &Commands, machine: bool)
         .get(&name)
         .ok_or_else(|| unknown(&name, commands))?;
     let args = parse_flags(&name, command, &words[index..])?;
+    if has("--submit") && has("--prepare") {
+        return Err(Failure::new(
+            "INVALID_FLAG",
+            "Choose --prepare for a local draft or --submit for a tracked review.",
+        ));
+    }
+    if (has("--submit") || has("--prepare")) && !command.browser {
+        return Err(Failure::new(
+            "INVALID_FLAG",
+            "Only browser-reviewed commands support --prepare or --submit.",
+        ));
+    }
     if name == "update check" {
         return client::update(machine);
     }
@@ -358,6 +386,7 @@ fn run(words: &[String], globals: &[String], commands: &Commands, machine: bool)
         command,
         &args,
         has("--prepare"),
+        has("--submit"),
         has("--non-interactive"),
     )
 }
@@ -421,6 +450,7 @@ fn business(
     command: &Command,
     args: &Args,
     prepare: bool,
+    submit: bool,
     non_interactive: bool,
 ) -> Result<()> {
     if name == "workspace unbind" {
@@ -428,19 +458,14 @@ fn business(
         print(&json!({"bound":false}));
         return Ok(());
     }
-    if prepare && !command.browser {
-        return Err(Failure::new(
-            "INVALID_FLAG",
-            "--prepare is only used for browser-confirmed commands.",
-        ));
-    }
-    if command.browser && !prepare {
+    let review = prepare || submit;
+    if command.browser && !command.direct && !review {
         return Err(Failure::new(
             "BROWSER_CONFIRMATION_REQUIRED",
             "This action needs your browser login.",
         )
         .hint(format!(
-            "Run {} --prepare, then review the request on the Agent credentials page.",
+            "Run {} --submit, then review on the Agent credentials page. Use --prepare for a local draft.",
             command.usage
         )));
     }
@@ -450,6 +475,16 @@ fn business(
                 .hint("Try coflow handoff read --todo TODO_ID."),
         );
     }
+    let capability = match name {
+        "handoff read" => Some("context-v1"),
+        "handoff changes" => Some("changes-v1"),
+        "request status" => Some("cli-requests-v1"),
+        _ if submit => Some("cli-requests-v1"),
+        _ if !prepare && (name.starts_with("activity ") || name.starts_with("inbox ")) => {
+            Some("activity-v1")
+        }
+        _ => None,
+    };
     let explicit = arg(args, "--server")
         .map(str::to_owned)
         .or_else(|| env_value("COFLOW_URL"));
@@ -536,12 +571,16 @@ fn business(
     let mut meta = Value::Null;
     if name == "whoami"
         || name == "workspace bind"
-        || command.browser
+        || review
         || expect_team.is_some()
         || expect_user.is_some()
-        || name.starts_with("handoff ")
+        || capability.is_some()
     {
-        if (command.browser || name == "workspace bind") && token.is_none() {
+        if (review
+            || name == "workspace bind"
+            || matches!(capability, Some("activity-v1" | "cli-requests-v1")))
+            && token.is_none()
+        {
             return Err(Failure::new(
                 "UNAUTHENTICATED",
                 "Sign in to identify the space for this action.",
@@ -562,6 +601,9 @@ fn business(
                 let mut result = json!({"server":server,"version":health["version"],"mode":meta["mode"],
                     "user_id":meta["current_user"],"team":meta["team"],"role":meta["role"],
                     "capabilities":meta["agent_capabilities"].as_array().cloned().unwrap_or_default()});
+                if let Some(scopes) = meta["scopes"].as_array() {
+                    result["scopes"] = json!(scopes);
+                }
                 if let Some(saved) = &saved {
                     for key in ["scope", "expires_at", "grant_id", "project_id", "todo_id"] {
                         if let Some(value) = saved.data.get(key) {
@@ -592,11 +634,12 @@ fn business(
             _ => {}
         }
     }
-    let capability = match name {
-        "handoff read" => Some("context-v1"),
-        "handoff changes" => Some("changes-v1"),
-        _ => None,
-    };
+    if capability.is_some() && limited(&meta) {
+        return Err(Failure::new(
+            "FORBIDDEN",
+            "This command is outside a task-scoped login.",
+        ));
+    }
     if capability.is_some_and(|capability| {
         !meta["agent_capabilities"]
             .as_array()
@@ -604,14 +647,19 @@ fn business(
     }) {
         return Err(Failure::new(
             "CAPABILITY_UNAVAILABLE",
-            "This server does not offer this handoff command.",
+            format!("This server does not offer {}.",capability.unwrap_or_default()),
         )
-        .hint("Read the task directly with coflow todo show --id TODO_ID."));
+        .hint(match capability {
+            Some("activity-v1")=>"Use Activity in the browser or upgrade the server. Older inbox commands support --prepare.",
+            Some("cli-requests-v1")=>"Use --prepare for a local draft. Tracked requests require a server with cli-requests-v1.",
+            _=>"Read the task directly with coflow todo show --id TODO_ID.",
+        }));
     }
     let (mut path, route_params) = route(command.path.as_deref().expect("command path"), args)?;
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     for (flag, value) in args {
-        if !route_params.contains(flag)
+        if command.method.as_deref().unwrap_or("GET") == "GET"
+            && !route_params.contains(flag)
             && ![
                 "--file",
                 "--body",
@@ -668,13 +716,9 @@ fn business(
         path.push('?');
         path.push_str(&query);
     }
-    let body = if let Some(file) = arg(args, "--file") {
-        Some(payload(file, command, name)?)
-    } else {
-        arg(args, "--body").map(|text| json!({"body":text}))
-    };
+    let body = actions::body(name, command, args, review)?;
     let method = command.method.as_deref().unwrap_or("GET");
-    if command.browser {
+    if review {
         if limited(&meta) {
             return Err(Failure::new(
                 "FORBIDDEN",
@@ -694,6 +738,30 @@ fn business(
             "user_id":meta["current_user"],"path":path,"method":method});
         if let Some(body) = body {
             draft["body"] = body;
+        }
+        if submit {
+            let receipt = api.request("POST", "/cli/requests", token, Some(&draft))?;
+            if receipt["status"] != "pending"
+                || receipt["command"] != name
+                || !receipt["request_id"].as_str().is_some_and(|id| {
+                    id.len() == 32
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                })
+                || !receipt["expires_at"]
+                    .as_str()
+                    .is_some_and(|s| chrono::DateTime::parse_from_rfc3339(s).is_ok())
+            {
+                return Err(Failure::new(
+                    "INVALID_RESPONSE",
+                    "Could not verify the submitted review request.",
+                ));
+            }
+            for key in ["request_id", "status", "expires_at"] {
+                draft[key] = receipt[key].clone();
+            }
+            draft["review_url"] = json!(format!("{server}/credentials?tab=review"));
         }
         print(&draft);
     } else {

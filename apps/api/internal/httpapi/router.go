@@ -55,6 +55,7 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 	if !cfg.Demo {
 		ws = &workspace.Service{Pool: cfg.Identity.Pool}
 		registerWorkspace(protected, ws)
+		registerCLIRequests(protected, cfg.Identity)
 		registerTodos(protected, ws)
 		registerAgent(protected, ws, repo)
 		registerAssistant(protected, cfg, ws, repo)
@@ -113,7 +114,7 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 			v["scopes"] = p.Scopes
 			v["grant_id"] = p.GrantID
 		}
-		v["agent_capabilities"] = []string{"changes-v1", "context-v1", "todo-review-v1", "todo-blockers-v1", "delegations-v1", "knowledge-v1", "context-wiki-v1", "context-graph-v1", "context-explore-v1", "context-auto-v1"}
+		v["agent_capabilities"] = []string{"activity-v1", "cli-requests-v1", "changes-v1", "context-v1", "todo-review-v1", "todo-blockers-v1", "delegations-v1", "knowledge-v1", "context-wiki-v1", "context-graph-v1", "context-explore-v1", "context-auto-v1"}
 		c.JSON(200, v)
 	})
 	protected.GET("/api/v1/reports", requireScope("reports:read"), func(c *gin.Context) {

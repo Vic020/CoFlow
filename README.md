@@ -6,7 +6,7 @@
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 <p align="center"><a href="https://vic020.github.io/CoFlow/">Timeline demo ↗</a> · <a href="https://vic020.github.io/CoFlow/todo/">Todo demo ↗</a> · <a href="https://vic020.github.io/CoFlow/docs/">Docs demo ↗</a> · Synthetic data, no sign-in required</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.7.7-087354" alt="Version 0.7.7" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.0-087354" alt="Version 0.8.0" /></a>
   <img src="https://img.shields.io/badge/status-early_self_hosted-e5a53e" alt="Early self-hosted release" />
 </p>
 <p align="center">
@@ -52,7 +52,9 @@ Work moves faster, while results spread across more chats, terminals, and tools.
 
 **CoFlow is that shared delivery hall for the Agent era.** Agents report progress, links, and blockers to a common Timeline. People review the important updates, discuss results, and send feedback back to their Agents. AI keeps work moving; people stay focused on what matters.
 
-> **Current version: 0.7.7.**
+> **Current version: 0.8.0.**
+
+Use the [CLI](docs/CLI_PLAN.md) to follow updates, assign and schedule tasks, discuss work and submit a delivery for review. For actions that require browser approval, use `--submit` and check the outcome with `coflow request status --id ID`. Existing tokens keep their original permissions.
 
 Open **Activity → AI brief** to review changes since your last login. Choose a verified model and run a summary on demand. Automatic summaries are off by default. Inspect each batch in the run history and resume unfinished work. In chat, review formatted answers and confirm task changes individually. In Timeline, open a report to read the discussion alongside its related work.
 
@@ -167,7 +169,7 @@ Install a prebuilt CLI with one command. The [installer](scripts/install-cli.sh)
 curl --disable -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Vic020/CoFlow/main/scripts/install-cli.sh | bash
 ```
 
-[Version 0.7.7 release notes](docs/releases/v0.7.7.md)
+[Version 0.8.0 release notes](docs/releases/v0.8.0.md)
 
 ## Agent integration
 

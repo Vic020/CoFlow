@@ -2,9 +2,9 @@
 
 <!-- Generated from apps/cli/commands.json. Run node scripts/sync-cli-reference.mjs. -->
 
-This table lists all 110 registered commands. See the [CLI guide](cli.md) for workflows and `coflow help COMMAND --json` for flags and examples in your installed version.
+This table lists all 126 registered commands. See the [CLI guide](cli.md) for workflows and `coflow help COMMAND --json` for flags and examples in your installed version.
 
-Commands marked Browser use `--prepare` followed by **Agent credentials → Review CLI request**. Device login and grant instead use a browser pairing code. Scope cells show the scopes declared for the command. Identity, workspace and object permissions still apply.
+Commands marked Browser accept `--submit` for a tracked request or `--prepare` for a local draft. Review either in **Agent credentials → Review CLI request**. Device login and grant instead use a browser pairing code. Scope cells show the scopes declared for the command. Identity, workspace and object permissions still apply.
 
 | Usage | Purpose | Effect | Declared scopes |
 | --- | --- | --- | --- |
@@ -12,6 +12,10 @@ Commands marked Browser use `--prepare` followed by **Agent credentials → Revi
 | `coflow account show` | Read your account and workspace memberships. | read · Browser | — |
 | `coflow account update-preferences --file input.json` | Change your language or display preferences. | write · Browser | — |
 | `coflow account update-profile --file input.json` | Edit your user profile. | write · Browser | — |
+| `coflow activity follow --kind KIND --id ID` | Follow one project, member, report or task. | write | `activity:read`, `activity:write` |
+| `coflow activity follows` | List the projects, members, reports and tasks you follow. | read | `activity:read` |
+| `coflow activity list` | Read visible workspace activity, starred events or your own actions. | read | `activity:read` |
+| `coflow activity unfollow --kind KIND --id ID` | Unfollow one project, member, report or task. | write | `activity:read`, `activity:write` |
 | `coflow ai action-confirm --id ID --file input.json` | Confirm a reviewed assistant proposal. | write · Browser | — |
 | `coflow ai action-edit --id ID --file input.json` | Edit a pending assistant proposal. | write · Browser | — |
 | `coflow ai chat --file input.json` | Send a message to the assistant. | write · Browser | — |
@@ -66,7 +70,7 @@ Commands marked Browser use `--prepare` followed by **Agent credentials → Revi
 | `coflow collaboration create --file input.json` | Ask a teammate for help. | write | `comments:write` |
 | `coflow collaboration list` | Read active collaboration requests. | read | `reports:read` |
 | `coflow comment --id REPORT_ID --body "Thanks for the update"` | Reply to an existing report. | write | `comments:write` |
-| `coflow context change --id CONTEXT_ID --file change.json` | Update knowledge using the latest record. | write | `context:read`, `context:write` |
+| `coflow context change --id CONTEXT_ID --file change.json` | Update knowledge using the latest record. | write · Optional browser | `context:read`, `context:write` |
 | `coflow context create --file context.json` | Save knowledge for review. | write | `context:read`, `context:write` |
 | `coflow context graph` | Read the links between knowledge and its sources. | read | `context:read` |
 | `coflow context search --project PROJECT_ID` | Find knowledge by project or keyword. | read | `context:read` |
@@ -79,8 +83,8 @@ Commands marked Browser use `--prepare` followed by **Agent credentials → Revi
 | `coflow delegation list` | Read ongoing work delegations. | read | `todos:read` |
 | `coflow handoff changes --project PROJECT_ID` | Check for updates after your last read. | read | — |
 | `coflow handoff read --todo TODO_ID` | Read the facts needed to pick up existing work. | read | — |
-| `coflow inbox list` | Read your workspace notifications. | read · Browser | — |
-| `coflow inbox read --file input.json` | Mark a notification as read. | write · Browser | — |
+| `coflow inbox list` | List your notifications, unread messages or requests needing a response. | read · Optional browser | `activity:read` |
+| `coflow inbox read --id NOTIFICATION_ID` | Mark one message as read. | write · Optional browser | `activity:read`, `activity:write` |
 | `coflow invite create --file input.json` | Invite a person to the selected space. | write · Browser | — |
 | `coflow invite list` | Read pending invitations. | read · Browser | — |
 | `coflow invite revoke --id ID` | Revoke a pending invitation. | write · Browser | — |
@@ -102,17 +106,29 @@ Commands marked Browser use `--prepare` followed by **Agent credentials → Revi
 | `coflow report status --id ID --file input.json` | Change a report status. | write | `reports:write` |
 | `coflow report trash` | Find deleted reports. | read · Browser | — |
 | `coflow report upsert --file report.json` | Send or correct a progress report. | write | `reports:write` |
+| `coflow request status --id ID` | Check a submitted browser request without executing it. | read | — |
 | `coflow space create --file input.json` | Create a workspace. | write · Browser | — |
 | `coflow space list` | List spaces with a saved CLI login on this server. | read | — |
 | `coflow space use --space TEAM_ID` | Select which saved space the CLI should use by default. | local | — |
+| `coflow todo approve-review --id ID --revision REVISION --operation-id OPERATION_ID --board-revision BOARD_REVISION` | Accept the submitted evidence and complete the task. | write | `todos:read`, `todos:write` |
+| `coflow todo assign --id ID --revision REVISION --operation-id OPERATION_ID --member MEMBER` | Assign an existing task to a member. | write | `todos:read`, `todos:write` |
 | `coflow todo board` | Find column IDs and the latest board revision. | read | `todos:read` |
 | `coflow todo change --id TODO_ID --file change.json` | Edit, move, submit or reopen a task using its current revision. | write | `todos:read`, `todos:write` |
 | `coflow todo column-change --id ID --file input.json` | Edit, move or archive a board column. | write | `todos:read`, `todos:write` |
 | `coflow todo column-create --file input.json` | Add a board column. | write | `todos:read`, `todos:write` |
+| `coflow todo comment --id ID --revision REVISION --operation-id OPERATION_ID --body BODY` | Discuss a task and optionally mention teammates. | write | `todos:read`, `comments:write` |
+| `coflow todo complete --id ID --revision REVISION --operation-id OPERATION_ID --board-revision BOARD_REVISION` | Complete a task that meets its acceptance conditions. | write | `todos:read`, `todos:write` |
 | `coflow todo completions` | Read recorded task completions. | read | `todos:read` |
 | `coflow todo create --file todo.json` | Create a task using a stable work ID. | write | `todos:read`, `todos:write` |
 | `coflow todo list --project PROJECT_ID` | Find tasks in a project. | read | `todos:read` |
+| `coflow todo move --id ID --revision REVISION --operation-id OPERATION_ID --board-revision BOARD_REVISION --column COLUMN` | Move a task to another board column. | write | `todos:read`, `todos:write` |
+| `coflow todo reopen --id ID --revision REVISION --operation-id OPERATION_ID --board-revision BOARD_REVISION` | Reopen a completed task. | write | `todos:read`, `todos:write` |
+| `coflow todo request-changes --id ID --revision REVISION --operation-id OPERATION_ID --body BODY` | Return a submission with an explanation. | write | `todos:read`, `todos:write` |
+| `coflow todo schedule --id ID --revision REVISION --operation-id OPERATION_ID --start START --end END` | Plan an inclusive date range on Calendar and Gantt. | write | `todos:read`, `todos:write` |
 | `coflow todo show --id TODO_ID` | Read a task, its current revision and related records. | read | `todos:read` |
+| `coflow todo submit-review --id ID --revision REVISION --operation-id OPERATION_ID --body BODY` | Submit evidence to the designated reviewer. | write | `todos:read`, `todos:write` |
+| `coflow todo unschedule --id ID --revision REVISION --operation-id OPERATION_ID` | Clear the task schedule. | write | `todos:read`, `todos:write` |
+| `coflow todo withdraw-review --id ID --revision REVISION --operation-id OPERATION_ID` | Withdraw a pending submission. | write | `todos:read`, `todos:write` |
 | `coflow update check [--json]` | Find out if a newer stable CoFlow release is available. | read | — |
 | `coflow whoami` | Check which user and space your credential belongs to. | read | — |
 | `coflow workspace bind --server URL --space TEAM_ID` | Remember this server and space for commands run from this directory. | local | — |

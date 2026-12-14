@@ -32,7 +32,7 @@ func conflict(message string) error { return &Error{409, message} }
 func notFound(message string) error { return &Error{404, message} }
 
 type Principal struct {
-	GrantID, GrantProject, GrantTodo string `json:"-"`
+	TokenID, GrantID, GrantProject, GrantTodo string `json:"-"`
 	// SourceAgent is set only by trusted in-process execution, never from a request body.
 	SourceAgent string   `json:"-"`
 	UserID      string   `json:"user_id"`
@@ -210,7 +210,7 @@ func (s *Service) Authenticate(ctx context.Context, raw string, agent bool) (Pri
 		if err = s.Q.TouchAgentToken(ctx, v.ID); err != nil {
 			return Principal{}, err
 		}
-		p := Principal{UserID: v.UserID, TeamID: v.TeamID, Role: v.Role, Kind: "token", Scopes: v.Scopes}
+		p := Principal{TokenID: v.ID, UserID: v.UserID, TeamID: v.TeamID, Role: v.Role, Kind: "token", Scopes: v.Scopes}
 		if strings.HasPrefix(raw, "cf_cli_") {
 			p.GrantID = v.ID
 			if err = s.Pool.QueryRow(ctx, "SELECT cli_project_id,cli_todo_id FROM agent_tokens WHERE id=$1", v.ID).Scan(&p.GrantProject, &p.GrantTodo); err != nil {
@@ -489,7 +489,10 @@ func validateTokenScopes(scopes []string) ([]string, error) {
 	seen := map[string]bool{}
 	clean := []string{}
 	for _, scope := range scopes {
-		if scope != "reports:read" && scope != "reports:write" && scope != "comments:write" && scope != "todos:read" && scope != "todos:write" && scope != "calendar:read" && scope != "calendar:write" && scope != "context:read" && scope != "context:write" {
+		switch scope {
+		case "reports:read", "reports:write", "comments:write", "todos:read", "todos:write",
+			"calendar:read", "calendar:write", "context:read", "context:write", "activity:read", "activity:write":
+		default:
 			return nil, Invalid("无效的凭证权限")
 		}
 		if !seen[scope] {
@@ -498,7 +501,10 @@ func validateTokenScopes(scopes []string) ([]string, error) {
 		}
 	}
 	if !seen["reports:read"] && !seen["todos:read"] && !seen["calendar:read"] && !seen["context:read"] {
-		return nil, Invalid("凭证需要读取简报、任务或日历的权限")
+		return nil, Invalid("凭证需要读取简报、任务、日历或 Context 的权限")
+	}
+	if seen["activity:write"] && !seen["activity:read"] {
+		return nil, Invalid("动态写入需要动态读取权限")
 	}
 	if seen["todos:write"] && !seen["todos:read"] {
 		return nil, Invalid("任务写入需要任务读取权限")

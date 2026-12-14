@@ -288,6 +288,19 @@ func (s *Service) Reads(ctx context.Context, p identity.Principal) (map[string]t
 	return out, rows.Err()
 }
 func (s *Service) ReadNotification(ctx context.Context, p identity.Principal, id string) error {
+	if p.Kind == "token" {
+		if id == "" {
+			return identity.Invalid("请指定需要标为已读的消息")
+		}
+		// An Agent can only acknowledge an individual notification in a readable module.
+		tag, err := s.Pool.Exec(ctx, `UPDATE notifications SET read_at=coalesce(read_at,now())
+            WHERE team_id=$1 AND user_id=$2 AND id=$3 AND left(kind,4)<>'own-'
+            AND (COALESCE(report_id,'')='' OR $4) AND (todo_id='' OR $5) AND (calendar_event_id='' OR $6)`, p.TeamID, p.UserID, id, p.Can("reports:read"), p.Can("todos:read"), p.Can("calendar:read"))
+		if err == nil && tag.RowsAffected() == 0 {
+			return store.ErrNotFound
+		}
+		return err
+	}
 	_, err := s.Pool.Exec(ctx, `UPDATE notifications SET read_at=now() WHERE team_id=$1 AND user_id=$2 AND read_at IS NULL AND ($3='' OR id=$3)`, p.TeamID, p.UserID, id)
 	return err
 }

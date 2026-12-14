@@ -140,7 +140,7 @@ fn command_registry_help_and_typo_contract() {
     let data = value(command(&home).args(["help", "--json"]).output().unwrap());
     assert_eq!(data["version"], env!("CARGO_PKG_VERSION"));
     let entries = data["commands"].as_array().unwrap();
-    assert_eq!(entries.len(), 110);
+    assert_eq!(entries.len(), 126);
     let item = entries
         .iter()
         .find(|entry| entry["name"] == "catalog merge")
@@ -397,4 +397,189 @@ fn directory_pin_and_checkpoint_stay_in_scope() {
     assert_eq!(run(&save)["saved"], true);
     assert_eq!(run(&args)["cursor"], "page-one");
     thread.join().unwrap();
+}
+
+#[test]
+fn activity_and_receipts_use_advertised_capabilities() {
+    let home = TempDir::new().unwrap();
+    let (server, worker) = serve(15, |req| {
+        if req.path == "/api/v1/health" {
+            return (200, json!({"mode":"team"}));
+        }
+        auth(&req);
+        match req.path.as_str() {
+            "/api/v1/meta" => {
+                let mut m = meta();
+                m["agent_capabilities"] = json!(["activity-v1", "cli-requests-v1"]);
+                (200, m)
+            }
+            "/api/v1/activity?limit=2&project=p&view=starred" => {
+                (200, json!({"items":[],"next_cursor":"next"}))
+            }
+            "/api/v1/activity/follows/todo/item" => {
+                assert_eq!(req.method, "PUT");
+                assert_eq!(req.body, r#"{"following":true}"#);
+                (200, json!({"following":true}))
+            }
+            "/api/v1/notifications/read" => {
+                assert_eq!(req.body, r#"{"id":"one"}"#);
+                (200, json!({"ok":true}))
+            }
+            "/api/v1/cli/requests" => {
+                assert_eq!(req.method, "POST");
+                let draft: Value = serde_json::from_str(&req.body).unwrap();
+                assert_eq!(draft["path"], "/catalog/project");
+                assert_eq!(draft["body"]["name"], "Sample");
+                (
+                    201,
+                    json!({"command":"catalog create","request_id":"00000000000000000000000000000001","status":"pending","expires_at":"2026-12-15T00:30:00Z"}),
+                )
+            }
+            "/api/v1/cli/requests/00000000000000000000000000000001" => {
+                assert_eq!(req.method, "GET");
+                (200, json!({"status":"succeeded","result":{"ok":true}}))
+            }
+            _ => panic!("unexpected {}", req.path),
+        }
+    });
+    let call = |args: &[&str], input: &str| value(invoke(&home, &server, args, true, input));
+    assert_eq!(
+        call(
+            &[
+                "activity",
+                "list",
+                "--view",
+                "starred",
+                "--limit",
+                "2",
+                "--project",
+                "p"
+            ],
+            ""
+        )["next_cursor"],
+        "next"
+    );
+    assert_eq!(
+        call(
+            &["activity", "follow", "--kind", "todo", "--id", "item"],
+            ""
+        )["following"],
+        true
+    );
+    assert_eq!(call(&["inbox", "read", "--id", "one"], "")["ok"], true);
+    let draft = call(
+        &[
+            "catalog", "create", "--kind", "project", "--file", "-", "--submit",
+        ],
+        r#"{"name":"Sample"}"#,
+    );
+    assert_eq!(
+        draft["review_url"],
+        format!("{server}/credentials?tab=review")
+    );
+    assert_eq!(
+        call(
+            &[
+                "request",
+                "status",
+                "--id",
+                draft["request_id"].as_str().unwrap()
+            ],
+            ""
+        )["result"]["ok"],
+        true
+    );
+    worker.join().unwrap();
+    let (old, worker) = serve(2, |req| {
+        if req.path.ends_with("/health") {
+            (200, json!({"mode":"team"}))
+        } else {
+            (200, meta())
+        }
+    });
+    error(
+        invoke(&home, &old, &["activity", "list"], true, ""),
+        1,
+        "CAPABILITY_UNAVAILABLE",
+    );
+    worker.join().unwrap();
+}
+
+#[test]
+fn todo_actions_preserve_concurrency_and_assignment_fields() {
+    let home = TempDir::new().unwrap();
+    let (server, worker) = serve(11, |req| {
+        auth(&req);
+        assert_eq!(req.method, "PATCH");
+        assert_eq!(req.path, "/api/v1/todos/task");
+        let body: Value = serde_json::from_str(&req.body).unwrap();
+        assert_eq!(body["expected_revision"], 2);
+        assert_eq!(body["operation_id"], "op");
+        (200, body)
+    });
+    let run = |action: &str, extra: &[&str]| {
+        let mut args = vec![
+            "todo",
+            action,
+            "--id",
+            "task",
+            "--revision",
+            "2",
+            "--operation-id",
+            "op",
+        ];
+        args.extend_from_slice(extra);
+        invoke(&home, &server, &args, true, "")
+    };
+    error(
+        run(
+            "schedule",
+            &["--start", "2026-12-20", "--end", "2026-12-17"],
+        ),
+        2,
+        "INVALID_FLAG",
+    );
+    let schedule = value(run(
+        "schedule",
+        &["--start", "2026-12-15", "--end", "2026-12-20"],
+    ));
+    assert_eq!(schedule["action"], "edit");
+    assert_eq!(
+        schedule["schedule"],
+        json!({"kind":"date-range","start_date":"2026-12-15","end_date":"2026-12-20"})
+    );
+    assert_eq!(
+        value(run("assign", &["--member", "user"]))["assignee_id"],
+        "user"
+    );
+    assert_eq!(
+        value(run("comment", &["--body", "Ready", "--mentions", "x,y"]))["mentions"],
+        json!(["x", "y"])
+    );
+    assert_eq!(
+        value(run("submit-review", &["--body", "Evidence"]))["action"],
+        "submit-review"
+    );
+    assert_eq!(
+        value(run("move", &["--board-revision", "7", "--column", "doing"]))["column_id"],
+        "doing"
+    );
+    assert_eq!(
+        value(run("withdraw-review", &[]))["action"],
+        "withdraw-review"
+    );
+    assert_eq!(
+        value(run("request-changes", &["--body", "Fix"]))["body"],
+        "Fix"
+    );
+    assert_eq!(
+        value(run("unschedule", &[])).get("schedule"),
+        Some(&Value::Null)
+    );
+    for name in ["complete", "reopen", "approve-review"] {
+        let body = value(run(name, &["--board-revision", "7"]));
+        assert_eq!(body["action"], name);
+        assert_eq!(body["board_revision"], 7);
+    }
+    worker.join().unwrap();
 }

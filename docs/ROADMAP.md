@@ -1,6 +1,6 @@
 # CoFlow 版本工作计划
 
-当前版本为 **0.7.7**，见 [0.7.7 发布说明](releases/v0.7.7.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
+当前版本为 **0.8.0**，见 [0.8.0 发布说明](releases/v0.8.0.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
 
 [GitHub Projects 产品路线图](https://github.com/users/Vic020/projects/1)
 
@@ -19,16 +19,16 @@
 | 0.5 | Context 知识库 | 从简报、看板与日历沉淀重点、决策和约束，为团队与 AI 提供可追溯的长期上下文 |
 | 0.6 | 数据统计 | 按团队、项目、领域、成员与 Agent 来源查看进展、任务流转及交付趋势，回溯原始记录 |
 | 0.7 | CLI 与 Activity | 通过 Rust CLI 接入团队，关注项目、成员、简报和任务，分享只读助手会话 |
+| 0.8 | CLI 协作与审批回查 | 查询动态、管理关注、指派与排期、讨论与交付验收、回查网页审批结果 |
 
-0.7.4 增加 Activity 个人 AI 总结和 Timeline 分栏阅读。0.7.5 增加 Context 提取预览、跨页任务进度和 AI 对话中断恢复。0.7.6 支持 AI 后台任务与断点继续，改进排期确认、Context 阅读和跨页提取。个人任务用量设置与团队用量预算分开管理。0.7.7 支持分批生成和恢复 AI 总结，统一助手回答排版，修复同一回复多任务确认冲突。CLI 查询动态、管理关注和回查网页审批仍属于 0.8 的验收范围。
+0.7.4 增加 Activity 个人 AI 总结和 Timeline 分栏阅读。0.7.5 增加 Context 提取预览、跨页任务进度和 AI 对话中断恢复。0.7.6 支持 AI 后台任务与断点继续，改进排期确认、Context 阅读和跨页提取。个人任务用量设置与团队用量预算分开管理。0.7.7 支持分批生成和恢复 AI 总结，统一助手回答排版，修复同一回复多任务确认冲突。0.8.0 支持 CLI 查询动态、管理关注和回查网页审批，并补充了任务指派、排期、交流和验收命令。发布状态见 [更新日志](../CHANGELOG.md)。
 
 ## 后续双周计划
 
-2026-12-14 复核。每个功能版本两周，每周安排一项尚未交付的功能。日期按上海时间计算，含首尾两天。两项均通过验收后再决定是否发布。
+2026-12-15 复核。每个功能版本两周，每周安排一项尚未交付的功能。日期按上海时间计算，含首尾两天。两项均通过验收后再决定是否发布。
 
 | 里程碑 | 第一周 | 第二周 | 计划验收日 |
 | --- | --- | --- | --- |
-| [0.8 · CLI 动态与审批回查](https://github.com/Vic020/CoFlow/milestone/5) | 12/14–12/20 [查询 Activity 与管理关注](https://github.com/Vic020/CoFlow/issues/8) | 12/21–12/27 [查询网页审批状态与结果](https://github.com/Vic020/CoFlow/issues/9) | 2026-12-27 |
 | [0.9 · MCP 授权与团队 AI 预算](https://github.com/Vic020/CoFlow/milestone/6) | 12/28–01/03 [远程 MCP OAuth 连接与撤销](https://github.com/Vic020/CoFlow/issues/10) | 01/04–01/10 [团队 AI 共用配置用量预算](https://github.com/Vic020/CoFlow/issues/11) | 2027-01-10 |
 | [0.10 · Data 知识指标与导出](https://github.com/Vic020/CoFlow/milestone/7) | 01/11–01/17 [Context 复核和有效性指标](https://github.com/Vic020/CoFlow/issues/12) | 01/18–01/24 [按当前筛选导出 CSV](https://github.com/Vic020/CoFlow/issues/13) | 2027-01-24 |
 
@@ -245,7 +245,7 @@ AI 使用与网页相同的业务接口，支持增删改查（CRUD），实际�
 | P0 | 助手任务推进 | 0.4.1 起提供：移动、完成、重开、转派、评论确认卡；复用原 Todo 修订／幂等／权限，新增接续与推进模板，不改旧模板版本 |
 | P0 | Agent 增量反馈 | 0.4.1 起提供：能力发现、模块权限过滤的变化游标；事务提交与读取串行、分页可恢复，不消耗网页未读状态 |
 | P0 | 跨会话接续 | 0.4.1 起提供：指定项目／任务的有限事实与近期反馈；明确摘录、截断、权限缺失及原对象来源，外部 Skill 与内置助手共用 |
-| P0 | 真实工具验收 | 已完成一次 DeepSeek 只读统计查询和同一成员两个 Codex 会话的接续验证。其余[服务商与联网场景](https://github.com/Vic020/CoFlow/issues/1)、[跨工具与跨成员协作](https://github.com/Vic020/CoFlow/issues/2)继续单独验收 |
+| P0 | 真实工具验收 | 已验证 DeepSeek 只读统计、日历查询、流式暂停与恢复、多轮追问、排期、简报和知识草稿，以及同一成员两个 Codex 会话的接续。详见[验证记录](VERIFICATION.md)。其余[服务商与联网场景](https://github.com/Vic020/CoFlow/issues/1)、[跨工具与跨成员协作](https://github.com/Vic020/CoFlow/issues/2)继续单独验收 |
 | P1 | 验收与交接 | 0.4.1 起提供：可选验收标准／单验收人，提交、撤回、通过／退回及证据历史；通过后完成，阻止其他完成路径绕过，详见 [任务验收](TODO_ACCEPTANCE.md) |
 | P1 | 轻量阻塞依赖 | 0.5.0：前置任务、等待成员、解除条件、循环检测及完成保护，不自动排程，见 [Context 与协作](CONTEXT.md) |
 | P1 | 持续委托记录 | 0.5.0：任务／项目、成员、编辑／推进／评论／排期、有效期和撤销；逐次复核原权限，不含提醒／分配／外部 Agent 执行，见 [Context 与协作](CONTEXT.md) |
@@ -362,4 +362,8 @@ Context 是团队主动维护的长期知识库，也是 AI 助手可检索、�
 
 [0.7](https://github.com/Vic020/CoFlow/milestone/4) 已交付 Rust CLI、设备登录、多空间切换、网页审批、Activity 和可撤销的只读会话分享。Go 统一检查身份和权限。详见 [CLI 实施计划](CLI_PLAN.md)。
 
-[0.7.1](releases/v0.7.1.md) 至 [0.7.3](releases/v0.7.3.md) 完善了安装、凭证和网页动态，包括关注任务、来源可见性、跨项目历史及待回应筛选。终端查询动态、管理关注和回查审批结果保留在 0.8。
+[0.7.1](releases/v0.7.1.md) 至 [0.7.3](releases/v0.7.3.md) 完善了安装、凭证和网页动态，包括关注任务、来源可见性、跨项目历史及待回应筛选。终端支持见 [0.8.0 发布说明](releases/v0.8.0.md)。
+
+## 0.8 · CLI 协作与审批回查
+
+[0.8 里程碑](https://github.com/Vic020/CoFlow/milestone/5)的[动态与关注](https://github.com/Vic020/CoFlow/issues/8)和[网页审批回查](https://github.com/Vic020/CoFlow/issues/9)已通过隔离验收，纳入 0.8.0。剩余版本保留原排期。详见 [CLI 交付流程](CLI_PLAN.md)与[验证记录](VERIFICATION.md)。

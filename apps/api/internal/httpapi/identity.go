@@ -76,6 +76,10 @@ func requirePrincipal(cfg Config) gin.HandlerFunc {
 			}
 		}
 		c.Set("principal", p)
+		if id := c.GetHeader("X-CoFlow-CLI-Request"); id != "" {
+			executeCLIRequest(c, cfg.Identity, id)
+			return
+		}
 		c.Next()
 	}
 }

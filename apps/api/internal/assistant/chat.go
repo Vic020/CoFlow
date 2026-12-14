@@ -110,66 +110,81 @@ func (s *Service) Conversation(ctx context.Context, p identity.Principal, id str
 	c.Parameters = d.Parameters
 	c.Unanswered = d.InitialRequest
 	c.LastFailure = d.LastFailure
-	// Pending cards reflect durable confirmation/cancellation results after a refresh.
-	rows, e := s.Pool.Query(ctx, `SELECT id,kind,title,payload,state,result,decided_at FROM assistant_actions WHERE conversation_id=$1 AND team_id=$2 AND owner_id=$3`, id, p.TeamID, p.UserID)
+	return c, s.refreshActions(ctx, p, id, c.Turns)
+}
+
+// The conversation document holds the original proposals. Both history and
+// request replays must use the separately persisted edits and decisions.
+func (s *Service) refreshActions(ctx context.Context, p identity.Principal, id string, turns []Turn) error {
+	var ids []string
+	for _, turn := range turns {
+		for _, a := range turn.Actions {
+			ids = append(ids, a.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, e := s.Pool.Query(ctx, `SELECT id,kind,title,payload,state,result,decided_at FROM assistant_actions
+		WHERE conversation_id=$1 AND team_id=$2 AND owner_id=$3 AND id=ANY($4::text[])`, id, p.TeamID, p.UserID, ids)
 	if e != nil {
-		return c, e
+		return e
 	}
 	defer rows.Close()
-	var actions []Action
+	actions := make(map[string]Action, len(ids))
 	for rows.Next() {
 		var a Action
 		var result json.RawMessage
 		if e = rows.Scan(&a.ID, &a.Kind, &a.Title, &a.Payload, &a.State, &result, &a.DecidedAt); e != nil {
-			return c, e
+			return e
 		}
 		if len(result) > 0 {
 			a.Result = result
 		}
-		actions = append(actions, a)
+		actions[a.ID] = a
 	}
 	if e = rows.Err(); e != nil {
-		return c, e
+		return e
 	}
 	rows.Close()
-	for _, a := range actions {
-		if a.State == "done" {
-			var v struct {
-				ID string `json:"id"`
+	for _, turn := range turns {
+		for i, original := range turn.Actions {
+			a, ok := actions[original.ID]
+			if !ok {
+				return conflict()
 			}
-			_ = json.Unmarshal(mustJSON(a.Result), &v)
-			available := false
-			if v.ID != "" {
-				if a.Kind == "propose_context" {
-					_, err := s.Workspace.GetContext(ctx, p, v.ID)
-					available = err == nil
-				} else if a.Kind == "propose_report" {
-					_, err := s.Repo.Get(ctx, p.TeamID, v.ID)
-					available = err == nil
-				} else {
-					_, err := s.Workspace.GetTodo(ctx, p, v.ID)
-					available = err == nil
+			if a.State == "done" {
+				var v struct {
+					ID string `json:"id"`
 				}
-			}
-			a.Available = &available
-		}
-		for i := range c.Turns {
-			for j := range c.Turns[i].Actions {
-				if c.Turns[i].Actions[j].ID != a.ID {
-					continue
-				}
-				if raw, ok := a.Result.(json.RawMessage); ok && legacyMoveConflict(a, raw) {
-					a.Retryable, e = s.canRetryMove(ctx, p, a, c.Turns[i].Actions)
-					if e != nil {
-						return c, e
+				_ = json.Unmarshal(mustJSON(a.Result), &v)
+				available := false
+				if v.ID != "" {
+					if a.Kind == "propose_context" {
+						_, err := s.Workspace.GetContext(ctx, p, v.ID)
+						available = err == nil
+					} else if a.Kind == "propose_report" {
+						_, err := s.Repo.Get(ctx, p.TeamID, v.ID)
+						available = err == nil
+					} else {
+						_, err := s.Workspace.GetTodo(ctx, p, v.ID)
+						available = err == nil
 					}
 				}
-				c.Turns[i].Actions[j] = a
+				a.Available = &available
 			}
+			if raw, ok := a.Result.(json.RawMessage); ok && legacyMoveConflict(a, raw) {
+				a.Retryable, e = s.canRetryMove(ctx, p, a, turn.Actions)
+				if e != nil {
+					return e
+				}
+			}
+			turn.Actions[i] = a
 		}
 	}
-	return c, nil
+	return nil
 }
+
 func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) (response ChatResult, failure error) {
 	var out ChatResult
 	if in.OnDelta != nil {
@@ -268,6 +283,9 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 				return out, conflict()
 			}
 			if e = tx.Rollback(ctx); e != nil {
+				return out, e
+			}
+			if e = s.refreshActions(ctx, p, id, []Turn{turn}); e != nil {
 				return out, e
 			}
 			return ChatResult{id, s.applyApprovedActions(ctx, p, turn)}, nil

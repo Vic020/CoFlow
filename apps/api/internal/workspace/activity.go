@@ -54,13 +54,13 @@ func (s *Service) ActivityFollows(ctx context.Context, p identity.Principal) ([]
 		WHERE f.team_id=$1 AND f.user_id=$2
 		AND ((kind='project' AND EXISTS(SELECT 1 FROM classifications WHERE team_id=$1 AND kind='project' AND id=f.target_id AND state<>'merged'))
 		  OR (kind='member' AND EXISTS(SELECT 1 FROM memberships WHERE team_id=$1 AND user_id=f.target_id))
-		  OR r.id IS NOT NULL)
+		  OR ($3 AND r.id IS NOT NULL))
 		UNION ALL
         SELECT 'todo',f.todo_id,task->>'title' FROM todo_follows f
         JOIN todo_boards b ON b.team_id=f.team_id
         CROSS JOIN LATERAL jsonb_array_elements(NULLIF(b.document->'tasks','null')) task
-        WHERE f.team_id=$1 AND f.user_id=$2 AND task->>'id'=f.todo_id
-        ORDER BY 1,2`, p.TeamID, p.UserID)
+        WHERE f.team_id=$1 AND f.user_id=$2 AND $4 AND task->>'id'=f.todo_id
+        ORDER BY 1,2`, p.TeamID, p.UserID, p.Can("reports:read"), p.Can("todos:read"))
 	if err != nil {
 		return nil, err
 	}
@@ -77,6 +77,9 @@ func (s *Service) ActivityFollows(ctx context.Context, p identity.Principal) ([]
 }
 
 func (s *Service) SetActivityFollow(ctx context.Context, p identity.Principal, kind, id string, following bool) error {
+	if kind == "todo" && !p.Can("todos:read") || kind == "report" && !p.Can("reports:read") {
+		return identity.Denied("关注需要对应模块的读取权限")
+	}
 	if kind == "todo" {
 		return s.SetTodoFollow(ctx, p, id, following)
 	}
@@ -99,22 +102,63 @@ func (s *Service) SetActivityFollow(ctx context.Context, p identity.Principal, k
 }
 
 func (s *Service) RecentActivity(ctx context.Context, p identity.Principal, view string) ([]ActivityItem, error) {
+	page, err := s.ActivityPage(ctx, p, view, "", "", 200)
+	return page.Items, err
+}
+
+type ActivityPage struct {
+	Items      []ActivityItem `json:"items"`
+	NextCursor string         `json:"next_cursor,omitempty"`
+}
+type activityFilter struct {
+	project string
+	before  *time.Time
+	id      string
+}
+
+func (s *Service) ActivityPage(ctx context.Context, p identity.Principal, view, project, cursor string, limit int) (ActivityPage, error) {
+	var page ActivityPage
+	if limit < 1 || limit > 200 {
+		return page, identity.Invalid("无效的动态分页")
+	}
+	before, id, err := decodeFeedCursor(cursor)
+	if err != nil {
+		return page, err
+	}
 	now := time.Now()
-	limit := 200
-	return s.activityBetween(ctx, p, view, now.Add(-30*24*time.Hour), now, &limit)
+	n := limit + 1
+	items, err := s.activityBetween(ctx, p, view, now.Add(-30*24*time.Hour), now, &n, activityFilter{project, before, id})
+	if err != nil {
+		return page, err
+	}
+	if len(items) > limit {
+		last := items[limit-1]
+		page.NextCursor = feedCursor(last.CreatedAt, last.ID)
+		items = items[:limit]
+	}
+	page.Items = items
+	return page, nil
 }
 
 // Digest generation uses the same visibility checks as the feed without its
 // presentation limits. A boundary event belongs to just one login interval.
 func (s *Service) ActivityBetween(ctx context.Context, p identity.Principal, from, to time.Time) ([]ActivityItem, error) {
-	return s.activityBetween(ctx, p, "recent", from, to, nil)
+	return s.activityBetween(ctx, p, "recent", from, to, nil, activityFilter{})
 }
-func (s *Service) activityBetween(ctx context.Context, p identity.Principal, view string, from, to time.Time, limit *int) ([]ActivityItem, error) {
+func (s *Service) activityBetween(ctx context.Context, p identity.Principal, view string, from, to time.Time, limit *int, filter activityFilter) ([]ActivityItem, error) {
 	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	// PostgreSQL timestamps have microsecond precision. Context revisions
+	// in the board can have nanoseconds. Include the earlier microsecond.
+	before, beforeID := filter.before, filter.id
+	if before != nil && before.Nanosecond()%1000 != 0 {
+		next := before.Truncate(time.Microsecond).Add(time.Microsecond)
+		before = &next
+		beforeID = ""
+	}
 	rows, err := tx.Query(ctx, `
 		WITH board AS (SELECT document FROM todo_boards WHERE team_id=$1),
 		tasks AS (
@@ -141,7 +185,9 @@ func (s *Service) activityBetween(ctx context.Context, p identity.Principal, vie
 			LEFT JOIN calendar_events e ON e.team_id=n.team_id AND e.id=n.calendar_event_id
 			LEFT JOIN collaboration_requests cr ON cr.team_id=n.team_id AND cr.id=n.request_id
             LEFT JOIN comments c ON c.id=n.comment_id AND c.report_id=r.id AND c.deleted_at IS NULL
-			WHERE n.team_id=$1 AND left(n.kind,4)='own-' AND n.created_at > $4 AND ($6::integer IS NOT NULL OR n.created_at <= $5)
+			WHERE n.team_id=$1 AND left(n.kind,4)='own-'
+                AND (COALESCE(n.report_id,'')='' OR $7) AND (n.todo_id='' OR $8) AND (n.calendar_event_id='' OR $9)
+                AND n.created_at > $4 AND ($6::integer IS NOT NULL OR n.created_at <= $5)
 				AND (t.id IS NOT NULL OR r.id IS NOT NULL OR e.id IS NOT NULL) AND (n.comment_id='' OR c.id IS NOT NULL OR EXISTS (
                         SELECT 1 FROM jsonb_array_elements(NULLIF(t.comments,'null')) tc
                         WHERE tc->>'id'=n.comment_id AND tc->>'deleted'='false'))
@@ -155,12 +201,14 @@ func (s *Service) activityBetween(ctx context.Context, p identity.Principal, vie
 			UNION ALL
 			SELECT 'starred-report:'||r.id,'starred-report',r.title,r.author_id,r.project_id,r.id,'','','',f.followed_at,'','','','',true
 			FROM activity_follows f JOIN reports r ON r.team_id=f.team_id AND r.id=f.target_id AND r.deleted_at IS NULL
-			WHERE $3='starred' AND f.team_id=$1 AND f.user_id=$2 AND f.kind='report'
+			WHERE $7 AND $3='starred' AND f.team_id=$1 AND f.user_id=$2 AND f.kind='report'
 				AND NOT EXISTS (SELECT 1 FROM events WHERE report_id=r.id)
 		)
 		SELECT id,kind,title,actor_id,project_id,report_id,todo_id,comment_id,calendar_event_id,event_action,request_id,previous_project_id,starred,created_at,excerpt
-		FROM scoped WHERE $3='recent' OR ($3='starred' AND starred) OR ($3='mine' AND actor_id=$2)
-		ORDER BY created_at DESC,id DESC LIMIT $6`, p.TeamID, p.UserID, view, from, to, limit)
+		FROM scoped WHERE ($3='recent' OR ($3='starred' AND starred) OR ($3='mine' AND actor_id=$2))
+            AND ($10='' OR $10 IN (project_id,previous_project_id))
+            AND ($11::timestamptz IS NULL OR (created_at,id COLLATE "C")<($11,$12))
+		ORDER BY created_at DESC,id COLLATE "C" DESC LIMIT $6`, p.TeamID, p.UserID, view, from, to, limit, p.Can("reports:read"), p.Can("todos:read"), p.Can("calendar:read"), filter.project, before, beforeID)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +229,15 @@ func (s *Service) activityBetween(ctx context.Context, p identity.Principal, vie
 	if err != nil {
 		return nil, err
 	}
-	out = append(out, contextEvents...)
+	for _, item := range contextEvents {
+		if filter.project != "" && item.ProjectID != filter.project && item.PreviousProjectID != filter.project {
+			continue
+		}
+		if filter.before != nil && (item.CreatedAt.After(*filter.before) || item.CreatedAt.Equal(*filter.before) && item.ID >= filter.id) {
+			continue
+		}
+		out = append(out, item)
+	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
 			return out[i].ID > out[j].ID
@@ -197,6 +253,9 @@ func (s *Service) activityBetween(ctx context.Context, p identity.Principal, vie
 // Use the same current-entry and historical-source checks as the Context reader.
 // Read the board, follows and event rows from one consistent snapshot.
 func (s *Service) contextActivity(ctx context.Context, tx pgx.Tx, p identity.Principal, view string, cutoff, until time.Time, includeBody bool) ([]ActivityItem, error) {
+	if !p.Can("context:read") {
+		return nil, nil
+	}
 	var board TodoBoard
 
 	var projects, members []string

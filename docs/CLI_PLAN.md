@@ -6,7 +6,7 @@
 
 当前 `apps/cli` 提供 Rust 1.83+ 源码和独立的 `coflow` 可执行文件，支持 OAuth 2.0 设备授权和团队绑定的 Agent Token。已接通身份核验、工作区、Todo、Timeline、Calendar、Context、Data 和交接查询。项目与领域管理、账号管理、助手和回收站可从 CLI 生成请求，再由登录用户在网页执行。
 
-[0.8](https://github.com/Vic020/CoFlow/milestone/5) 计划在现有收件箱命令之外支持[查询 Activity 和管理关注](https://github.com/Vic020/CoFlow/issues/8)，并允许原提交人从终端[查询网页审批状态和结果](https://github.com/Vic020/CoFlow/issues/9)。两项均待开发，排期见[版本工作计划](ROADMAP.md)。
+[0.8](https://github.com/Vic020/CoFlow/milestone/5) 支持[查询 Activity 和管理关注](https://github.com/Vic020/CoFlow/issues/8)，并允许原提交人从终端[查询网页审批状态和结果](https://github.com/Vic020/CoFlow/issues/9)。升级及权限要求见 [0.8.0 发布说明](releases/v0.8.0.md)。
 
 ## 身份与授权
 
@@ -44,9 +44,19 @@ Go 对每次操作取用户现有权限、授权范围和对象规则的交集�
 
 以 CLI 命令与现有网页/API 的覆盖清单跟踪每项能力。需要新接口的命令先更新 OpenAPI，并在 Go 中明确支持的身份、权限和审计。已有网页登录限制的路由逐项审查，业务层共用原逻辑。平台预览、图谱和看板的图形交互在终端以可查询的数据和对应业务动作呈现。
 
+## Agent 接手与交付
+
+用 `coflow whoami --json` 校验账号、空间、权限和能力。`activity-v1` 支持 `activity list --view recent|starred|mine`、`activity follows`、`activity follow|unfollow --kind project|member|report|todo --id ID`。收件箱可按 `all`、`unread`、`response`、`activity` 查询。用同一筛选条件和 `--cursor` 逐页读取。`inbox read --id ID` 只更新单条消息的已读状态，协作完成后再更新业务状态。
+
+新凭证需显式申请 `activity:read`，并具备对应模块和来源的读取权限。修改关注或已读状态还需要 `activity:write`。已有授权不会扩大。项目或单任务授权只能访问限定的 Todo。旧服务仍可在网页操作或通过 `inbox list --prepare` 生成本地请求。
+
+用 `todo show` 和 `todo board` 核对修订号，再按授权指派、排期、推进和评论。将交付简报关联原任务，有验收标准时用 `todo submit-review` 提交依据。指定验收人可以退回或通过。详见 [CLI 交付流程](../skills/coflow/references/cli.md#coordinate-a-delivery)。
+
 ## 网页确认
 
-在命令末尾加 `--prepare` 生成请求。例如 `coflow catalog merge --kind project --id OLD --file merge.json --prepare`。把输出粘贴到 **Agent 凭证 → 审查 CLI 请求**。核对空间、账号、目标和参数后点击执行，结果在网页显示。终端只生成草案。浏览器使用现有会话执行，Go 在处理请求时再次核对身份。含凭证的配置草案应留在本地，直接在网页查看执行结果。
+在命令末尾加 `--prepare` 生成请求。例如 `coflow catalog merge --kind project --id OLD --file merge.json --prepare`。把输出粘贴到 **Agent 凭证 → 审查 CLI 请求**。核对空间、账号、目标和参数后点击执行，结果在网页显示。本地草案没有跟踪编号。浏览器使用现有会话执行，Go 在处理请求时再次核对身份。含凭证的配置草案应留在本地，直接在网页查看执行结果。
+
+服务端声明 `cli-requests-v1` 时，可改用 `--submit` 登记请求。将完整 JSON 粘贴到网页，原账号可在原空间执行或拒绝。`coflow request status --id ID` 要求原凭证。等待确认有效期为 30 分钟，回执可查询 30 天。查询只返回状态、时间和 HTTP 结果。执行超过 15 分钟未收到确认时显示 `unknown`，先回读业务对象，避免重复执行。Context 可先保存为待确认，再用 `context change --submit` 携带完整编辑字段和当前修订号交给本人确认。
 
 批量改期用 `coflow calendar reschedule --file changes.json --prepare`。一次最多 25 张任务，文件包含唯一 `operation_id` 与 `changes` 数组。每项带上任务 ID、当前修订号和新排期，用 `null` 清除排期。任何一项失败都会回滚整批，原请求可用同一操作 ID 重试。
 

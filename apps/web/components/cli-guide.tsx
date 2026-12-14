@@ -137,6 +137,16 @@ export function CLIGuide() {
               <div className="cli-guide-commands">
                 <div>
                   <Terminal size={16} />
+                  <code>coflow activity list --view starred</code>
+                  <span>{t("查看关注对象的动态")}</span>
+                </div>
+                <div>
+                  <Terminal size={16} />
+                  <code>coflow inbox list --view response</code>
+                  <span>{t("查看仍需回应的消息")}</span>
+                </div>
+                <div>
+                  <Terminal size={16} />
                   <code>coflow todo list</code>
                   <span>{t("查看任务列表")}</span>
                 </div>
@@ -147,13 +157,19 @@ export function CLIGuide() {
                 </div>
                 <div>
                   <Terminal size={16} />
+                  <code>coflow request status --id REQUEST_ID</code>
+                  <span>{t("查询网页审批结果")}</span>
+                </div>
+                <div>
+                  <Terminal size={16} />
                   <code>coflow help --json</code>
                   <span>{t("让 Agent 读取命令、参数和权限")}</span>
                 </div>
               </div>
+              <p>{t("查看动态和收件箱需要 activity:read 和对应模块的读取权限。管理关注和标为已读还需要 activity:write。")}</p>
               <p>
                 {t(
-                  "需要本人确认的操作可用 --prepare 生成草案，再到 Agent 凭证页审查并执行。",
+                  "用 --submit 登记请求，或用 --prepare 生成本地草案。将 JSON 粘贴到 Agent 凭证页审查。只有登记的请求能在终端查询结果。",
                 )}
               </p>
               <p>

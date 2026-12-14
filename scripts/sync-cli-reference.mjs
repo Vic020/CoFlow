@@ -11,6 +11,19 @@ const code = (value) => `\`${cell(value)}\``;
 export async function syncCLIReference(root, { check = false } = {}) {
   const registry = JSON.parse(await readFile(path.join(root, registryPath), "utf8"));
   const commands = Object.keys(registry).sort();
+  // The Go receipt validator and the browser must allow the same routes.
+  const routes = commands.filter(name => registry[name].browser).map(name => {
+    const {method, path, flags} = registry[name];
+    return "  " + JSON.stringify(name) + ": " + JSON.stringify({method, path, flags});
+  });
+  const routePath = path.join(root, "apps/api/internal/httpapi/cli_browser.json");
+  const manifest = "{\n" + routes.join(",\n") + "\n}\n";
+  if (check) {
+    if (manifest !== await readFile(routePath, "utf8"))
+      throw new Error("Stale browser routes. Run node scripts/sync-cli-reference.mjs.");
+  } else {
+    await writeFile(routePath, manifest);
+  }
   const lines = [
     "# CoFlow CLI command list",
     "",
@@ -18,13 +31,13 @@ export async function syncCLIReference(root, { check = false } = {}) {
     "",
     `This table lists all ${commands.length} registered commands. See the [CLI guide](cli.md) for workflows and \`coflow help COMMAND --json\` for flags and examples in your installed version.`,
     "",
-    "Commands marked Browser use `--prepare` followed by **Agent credentials → Review CLI request**. Device login and grant instead use a browser pairing code. Scope cells show the scopes declared for the command. Identity, workspace and object permissions still apply.",
+    "Commands marked Browser accept `--submit` for a tracked request or `--prepare` for a local draft. Review either in **Agent credentials → Review CLI request**. Device login and grant instead use a browser pairing code. Scope cells show the scopes declared for the command. Identity, workspace and object permissions still apply.",
     "",
     "| Usage | Purpose | Effect | Declared scopes |",
     "| --- | --- | --- | --- |",
     ...commands.map((name) => {
       const command = registry[name];
-      const effect = command.browser ? `${command.effect} · Browser` : command.effect;
+      const effect = command.direct ? command.effect+" · Optional browser" : command.browser ? `${command.effect} · Browser` : command.effect;
       return `| ${code(command.usage)} | ${cell(command.description)} | ${effect} | ${command.scopes.map(code).join(", ") || "—"} |`;
     }),
     "",

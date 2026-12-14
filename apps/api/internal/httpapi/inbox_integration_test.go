@@ -176,7 +176,14 @@ func TestActivityProjectHistoryAndFollowedTask(t *testing.T) {
 	task := owner.call("POST", "/api/v1/todos", map[string]any{"title": "Tracked task", "project_id": a, "column_id": "backlog", "source_id": "tracked", "operation_id": store.ID()}, 200)
 	id := task["id"].(string)
 	taskPath := "/api/v1/todos/" + id
-	reader.call("PUT", taskPath+"/follow", map[string]any{"following": true}, 200)
+	agent := agentWithScopes(reader, "todos:read", "activity:read", "activity:write")
+	followPath := "/api/v1/activity/follows/todo/" + id
+	agentWithScopes(reader, "todos:read", "activity:read").call("PUT", followPath, map[string]any{"following": true}, 403)
+	agentWithScopes(reader, "reports:read", "activity:read", "activity:write").call("PUT", followPath, map[string]any{"following": true}, 403)
+	agent.call("PUT", followPath, map[string]any{"following": true}, 200)
+	if items := reader.call("GET", "/api/v1/activity/follows", nil, 200)["items"].([]any); len(items) != 1 || items[0].(map[string]any)["target_id"] != id {
+		t.Fatal(items)
+	}
 	edit := owner.call("PATCH", taskPath, map[string]any{"action": "comment", "body": "Follow up", "expected_revision": task["revision"], "operation_id": store.ID()}, 200)
 	comment := edit["comments"].([]any)[0].(map[string]any)["id"]
 	feed := func() []any { return reader.call("GET", "/api/v1/activity?view=starred", nil, 200)["items"].([]any) }
@@ -196,6 +203,12 @@ func TestActivityProjectHistoryAndFollowedTask(t *testing.T) {
 	got := feed()
 	if len(got) != 3 {
 		t.Fatal("move lost historical events", got)
+	}
+	for project, want := range map[string]int{a: 3, b: 1} {
+		page := agent.call("GET", "/api/v1/activity?project="+project, nil, 200)
+		if items := page["items"].([]any); len(items) != want || items[0].(map[string]any)["action"] != "project-move" {
+			t.Fatal(items)
+		}
 	}
 	move := got[0].(map[string]any)
 	if move["action"] != "project-move" || move["previous_project_id"] != a || move["project_id"] != b || got[1].(map[string]any)["project_id"] != a {
@@ -241,6 +254,22 @@ func TestInboxFilterBeforePaginationAndOpenResponses(t *testing.T) {
 	}
 	if rows := page("view=unread")["items"].([]any); len(rows) != 1 || rows[0].(map[string]any)["request_id"] != collab["id"] {
 		t.Fatal("unread request hidden")
+	}
+	agent := agentWithScopes(reader, "reports:read", "activity:read", "activity:write")
+	hidden := agentWithScopes(reader, "todos:read", "activity:read", "activity:write")
+	if got := hidden.call("GET", "/api/v1/notifications", nil, 200); len(got["items"].([]any)) != 0 || got["unread_count"] != float64(0) || got["response_count"] != float64(0) {
+		t.Fatal("unauthorized totals", got)
+	}
+	rows := agent.call("GET", "/api/v1/notifications?cursor="+first["next_cursor"].(string), nil, 200)["items"].([]any)
+	if len(rows) != 1 {
+		t.Fatal(rows)
+	}
+	ack := map[string]any{"id": rows[0].(map[string]any)["id"]}
+	hidden.call("POST", "/api/v1/notifications/read", ack, 404)
+	agent.call("POST", "/api/v1/notifications/read", map[string]any{}, 400)
+	agent.call("POST", "/api/v1/notifications/read", ack, 200)
+	if len(agent.call("GET", "/api/v1/notifications?view=response", nil, 200)["items"].([]any)) != 1 {
+		t.Fatal("already read request lost")
 	}
 	reader.call("POST", "/api/v1/notifications/read", map[string]any{}, 200)
 	if len(page("view=unread")["items"].([]any)) != 0 || len(page("view=response")["items"].([]any)) != 1 {
@@ -296,6 +325,16 @@ func TestActivityContextFollowsSourceVisibility(t *testing.T) {
 	entry := owner.call("POST", "/api/v1/context", input, 200)
 	contextPath := "/api/v1/context/" + entry["id"].(string)
 	reader.call("GET", contextPath, nil, 200)
+	limited := agentWithScopes(reader, "activity:read", "context:read")
+	if rows := limited.call("GET", "/api/v1/activity", nil, 200)["items"].([]any); len(rows) != 0 {
+		t.Fatal("leaked restricted source", rows)
+	}
+	agent := agentWithScopes(reader, "activity:read", "context:read", "reports:read")
+	first := agent.call("GET", "/api/v1/activity?limit=1", nil, 200)
+	second := agent.call("GET", "/api/v1/activity?limit=1&cursor="+first["next_cursor"].(string), nil, 200)
+	if first["items"].([]any)[0].(map[string]any)["context_id"] != entry["id"] || second["items"].([]any)[0].(map[string]any)["report_id"] != report["id"] {
+		t.Fatal(first, second)
+	}
 	feed := func() []any { return reader.call("GET", "/api/v1/activity", nil, 200)["items"].([]any) }
 	if rows := feed(); len(rows) != 2 || rows[0].(map[string]any)["action"] != "context-create" {
 		t.Fatal("source-backed event missing", rows)

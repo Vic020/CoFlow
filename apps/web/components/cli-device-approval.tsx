@@ -27,6 +27,8 @@ const scopes: Record<string, string> = {
   "calendar:write": "更新日程",
   "context:read": "查看 Context",
   "context:write": "更新 Context",
+  "activity:read": "查看动态和收件箱",
+  "activity:write": "管理关注和已读状态",
 };
 
 export function CLIDeviceApproval({

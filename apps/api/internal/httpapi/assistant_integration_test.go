@@ -121,12 +121,23 @@ func TestAssistantConfigIsolationAndConfirmation(t *testing.T) {
 func TestAssistantReportDraftAndCancellation(t *testing.T) {
 	owner, _, _ := assistantFixture(t, "propose_report", map[string]any{"title": "Initial draft", "body": "Synthetic evidence only."})
 	config := configureAI(owner, "team")
+	replay := func(result map[string]any) map[string]any {
+		t.Helper()
+		turn := result["turn"].(map[string]any)
+		response := owner.call("POST", "/api/v1/assistant/chat", map[string]any{
+			"config_id": config, "request_id": turn["request_id"], "message": turn["user"],
+		}, 200)
+		return response["turn"].(map[string]any)["actions"].([]any)[0].(map[string]any)
+	}
 	result := proposal(owner, config)
 	aid := result["turn"].(map[string]any)["actions"].([]any)[0].(map[string]any)["id"].(string)
 	owner.call("PATCH", "/api/v1/assistant/actions/"+aid, map[string]any{"title": "Reviewed draft", "body": "Human-reviewed synthetic evidence."}, 200)
 	done := owner.call("POST", "/api/v1/assistant/actions/"+aid, map[string]any{"decision": "confirm"}, 200)
 	if done["state"] != "done" || done["result"].(map[string]any)["title"] != "Reviewed draft" {
 		t.Fatal("edited draft lost")
+	}
+	if a := replay(result); a["id"] != aid || a["state"] != "done" || a["title"] != "Reviewed draft" || a["available"] != true {
+		t.Fatal("replayed turn lost its reviewed delivery", a)
 	}
 	history := owner.call("GET", "/api/v1/assistant/conversations/"+result["conversation_id"].(string), nil, 200)
 	if history["turns"].([]any)[0].(map[string]any)["actions"].([]any)[0].(map[string]any)["title"] != "Reviewed draft" {
@@ -136,6 +147,9 @@ func TestAssistantReportDraftAndCancellation(t *testing.T) {
 	result = proposal(owner, config)
 	aid = result["turn"].(map[string]any)["actions"].([]any)[0].(map[string]any)["id"].(string)
 	owner.call("POST", "/api/v1/assistant/actions/"+aid, map[string]any{"decision": "cancel"}, 200)
+	if a := replay(result); a["id"] != aid || a["state"] != "cancelled" {
+		t.Fatal("replayed turn lost its cancellation", a)
+	}
 	v := owner.call("POST", "/api/v1/assistant/actions/"+aid, map[string]any{"decision": "confirm"}, 200)
 	if v["state"] != "cancelled" {
 		t.Fatal("cancelled action executed")

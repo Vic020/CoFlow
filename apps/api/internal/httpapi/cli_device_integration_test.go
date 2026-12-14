@@ -115,6 +115,9 @@ func TestCLIDeviceAuthorization(t *testing.T) {
 	cli.call("PATCH", otherPath, update, 404)
 	cli.call("GET", otherPath, nil, 404)
 	cli.call("GET", "/api/v1/calendar/schedule", nil, 403)
+	cli.call("GET", "/api/v1/activity", nil, 403)
+	cli.call("GET", "/api/v1/notifications", nil, 403)
+	cli.call("POST", "/api/v1/cli/requests", map[string]any{}, 403)
 	update["project_id"] = "general"
 	cli.call("PATCH", taskPath, update, 403)
 	delete(update, "project_id")

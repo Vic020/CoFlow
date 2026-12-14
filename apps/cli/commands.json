@@ -224,7 +224,9 @@
     ],
     "flags": [
       "--id",
-      "--body"
+      "--body",
+      "--parent",
+      "--mentions"
     ],
     "required": [
       "--id",
@@ -233,7 +235,7 @@
     "effect": "write",
     "requires": [],
     "recovery": "Run coflow report show --id ID to check whether the comment was saved.",
-    "details": "Copy the report ID from coflow report list."
+    "details": "Use --parent COMMENT_ID to reply and --mentions USER_ID,USER_ID to notify members. Check for a saved reply before retrying."
   },
   "calendar list": {
     "path": "/calendar/schedule",
@@ -431,7 +433,9 @@
       "expected_revision"
     ],
     "recovery": "Run coflow context show --id ID and keep any newer edits.",
-    "details": "Put expected_revision from the latest record and a unique operation_id in the JSON file. Keep the same ID and file if the result of a request is unknown. Use the existing entry as the basis for an edit. An Agent token can save entries for human review."
+    "details": "Put expected_revision from the latest record and a unique operation_id in the JSON file. Keep the same ID and file if the result of a request is unknown. Use the existing entry as the basis for an edit. An Agent token can save entries for human review. To have the user confirm an entry as active, prepare the full editable record with action confirm, state active, expected_revision and operation_id. Use --submit and verify the result with context show.",
+    "direct": true,
+    "browser": true
   },
   "data summary": {
     "path": "/statistics",
@@ -1026,29 +1030,39 @@
     "method": "GET",
     "path": "/notifications",
     "usage": "coflow inbox list",
-    "description": "Read your workspace notifications.",
-    "scopes": [],
+    "description": "List your notifications, unread messages or requests needing a response.",
+    "scopes": [
+      "activity:read"
+    ],
     "effect": "read",
-    "flags": [],
+    "flags": [
+      "--view",
+      "--cursor",
+      "--limit"
+    ],
     "required": [],
+    "details": "Use --view all, unread, response or activity. Use --cursor with next_cursor and the same view, --limit 1–200. Reading does not acknowledge messages. Use --prepare for browser review on older servers.",
     "browser": true,
-    "details": "Print a review request with --prepare. Open Agent credentials in CoFlow, paste the request and confirm it with your browser login."
+    "direct": true
   },
   "inbox read": {
     "method": "POST",
     "path": "/notifications/read",
-    "usage": "coflow inbox read --file input.json",
-    "description": "Mark a notification as read.",
-    "scopes": [],
+    "usage": "coflow inbox read --id NOTIFICATION_ID",
+    "description": "Mark one message as read.",
+    "scopes": [
+      "activity:read",
+      "activity:write"
+    ],
     "effect": "write",
     "flags": [
+      "--id",
       "--file"
     ],
-    "required": [
-      "--file"
-    ],
+    "required": [],
+    "details": "Supply --id NOTIFICATION_ID or --file with an id. Does not resolve a collaboration. Use --prepare for browser review on older servers.",
     "browser": true,
-    "details": "Use --file - to read the JSON object from stdin. Print a review request with --prepare. Open Agent credentials in CoFlow, paste the request and confirm it with your browser login."
+    "direct": true
   },
   "account show": {
     "method": "GET",
@@ -1834,5 +1848,356 @@
     "effect": "read",
     "scopes": [],
     "details": "Checks the official GitHub release. Server compatibility is unknown until you read the release notes."
+  },
+  "activity list": {
+    "method": "GET",
+    "path": "/activity",
+    "usage": "coflow activity list",
+    "description": "Read visible workspace activity, starred events or your own actions.",
+    "scopes": [
+      "activity:read"
+    ],
+    "effect": "read",
+    "flags": [
+      "--view",
+      "--project",
+      "--cursor",
+      "--limit"
+    ],
+    "required": [],
+    "details": "Use --view recent, starred or mine. Filter by --project, including moves in or out. Use --limit 1–200 and the returned next_cursor with --cursor. Only permitted sources appear."
+  },
+  "activity follows": {
+    "method": "GET",
+    "path": "/activity/follows",
+    "usage": "coflow activity follows",
+    "description": "List the projects, members, reports and tasks you follow.",
+    "scopes": [
+      "activity:read"
+    ],
+    "effect": "read",
+    "flags": [],
+    "required": [],
+    "details": "The list is shared with the web app. Report and task titles require the matching read scope."
+  },
+  "activity follow": {
+    "method": "PUT",
+    "path": "/activity/follows/{kind}/{id}",
+    "usage": "coflow activity follow --kind KIND --id ID",
+    "description": "Follow one project, member, report or task.",
+    "scopes": [
+      "activity:read",
+      "activity:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--kind",
+      "--id"
+    ],
+    "required": [
+      "--kind",
+      "--id"
+    ],
+    "details": "Choose --kind project, member, report or todo. Provide the target ID. This is idempotent and affects only your personal feed."
+  },
+  "activity unfollow": {
+    "method": "PUT",
+    "path": "/activity/follows/{kind}/{id}",
+    "usage": "coflow activity unfollow --kind KIND --id ID",
+    "description": "Unfollow one project, member, report or task.",
+    "scopes": [
+      "activity:read",
+      "activity:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--kind",
+      "--id"
+    ],
+    "required": [
+      "--kind",
+      "--id"
+    ],
+    "details": "Choose --kind project, member, report or todo. Provide the target ID. This is idempotent and affects only your personal feed."
+  },
+  "request status": {
+    "method": "GET",
+    "path": "/cli/requests/{id}",
+    "usage": "coflow request status --id ID",
+    "description": "Check a submitted browser request without executing it.",
+    "scopes": [],
+    "effect": "read",
+    "flags": [
+      "--id"
+    ],
+    "required": [
+      "--id"
+    ],
+    "details": "Use the original login and --id REQUEST_ID from --submit. Inspect status and result.http_status. If status is executing or unknown, verify the destination before resubmitting."
+  },
+  "todo comment": {
+    "method": "PATCH",
+    "path": "/todos/{id}",
+    "usage": "coflow todo comment --id ID --revision REVISION --operation-id OPERATION_ID --body BODY",
+    "description": "Discuss a task and optionally mention teammates.",
+    "scopes": [
+      "todos:read",
+      "comments:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--body",
+      "--mentions"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--body"
+    ],
+    "details": "Use --mentions with comma-separated member IDs. Pass --revision from todo show and an --operation-id unique to this change. Retry only with identical arguments."
+  },
+  "todo move": {
+    "method": "PATCH",
+    "path": "/todos/{id}",
+    "usage": "coflow todo move --id ID --revision REVISION --operation-id OPERATION_ID --board-revision BOARD_REVISION --column COLUMN",
+    "description": "Move a task to another board column.",
+    "scopes": [
+      "todos:read",
+      "todos:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--board-revision",
+      "--column"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--board-revision",
+      "--column"
+    ],
+    "details": "Get the current revision from todo board. Pass --revision from todo show and an --operation-id unique to this change. Retry only with identical arguments."
+  },
+  "todo assign": {
+    "method": "PATCH",
+    "path": "/todos/{id}",
+    "usage": "coflow todo assign --id ID --revision REVISION --operation-id OPERATION_ID --member MEMBER",
+    "description": "Assign an existing task to a member.",
+    "scopes": [
+      "todos:read",
+      "todos:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--member"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--member"
+    ],
+    "details": "Use the member ID from workspace show. Pass --revision from todo show and an --operation-id unique to this change. Retry only with identical arguments."
+  },
+  "todo schedule": {
+    "method": "PATCH",
+    "path": "/todos/{id}",
+    "usage": "coflow todo schedule --id ID --revision REVISION --operation-id OPERATION_ID --start START --end END",
+    "description": "Plan an inclusive date range on Calendar and Gantt.",
+    "scopes": [
+      "todos:read",
+      "todos:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--start",
+      "--end"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--start",
+      "--end"
+    ],
+    "details": "Use YYYY-MM-DD dates. For timed work or clearing the schedule use todo change. Pass --revision from todo show and an --operation-id unique to this change. Retry only with identical arguments."
+  },
+  "todo submit-review": {
+    "method": "PATCH",
+    "path": "/todos/{id}",
+    "usage": "coflow todo submit-review --id ID --revision REVISION --operation-id OPERATION_ID --body BODY",
+    "description": "Submit evidence to the designated reviewer.",
+    "scopes": [
+      "todos:read",
+      "todos:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--body"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--body"
+    ],
+    "details": "Only the designated reviewer decides acceptance. Pass --revision from todo show and an --operation-id unique to this change. Retry only with identical arguments."
+  },
+  "todo complete": {
+    "method": "PATCH",
+    "path": "/todos/{id}",
+    "usage": "coflow todo complete --id ID --revision REVISION --operation-id OPERATION_ID --board-revision BOARD_REVISION",
+    "description": "Complete a task that meets its acceptance conditions.",
+    "scopes": [
+      "todos:read",
+      "todos:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--board-revision"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--board-revision"
+    ],
+    "details": "Does not override a pending review. Pass --revision from todo show and an --operation-id unique to this change. Retry only with identical arguments."
+  },
+  "todo reopen": {
+    "method": "PATCH",
+    "path": "/todos/{id}",
+    "usage": "coflow todo reopen --id ID --revision REVISION --operation-id OPERATION_ID --board-revision BOARD_REVISION",
+    "description": "Reopen a completed task.",
+    "scopes": [
+      "todos:read",
+      "todos:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--board-revision"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--board-revision"
+    ],
+    "details": "Read the current board before moving the task. Pass --revision from todo show and an --operation-id unique to this change. Retry only with identical arguments."
+  },
+  "todo unschedule": {
+    "method": "PATCH",
+    "path": "/todos/{id}",
+    "usage": "coflow todo unschedule --id ID --revision REVISION --operation-id OPERATION_ID",
+    "description": "Clear the task schedule.",
+    "scopes": [
+      "todos:read",
+      "todos:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id"
+    ],
+    "details": "This clears only the schedule. Pass --revision from todo show and an --operation-id unique to this change. Retry only with identical arguments."
+  },
+  "todo withdraw-review": {
+    "method": "PATCH",
+    "path": "/todos/{id}",
+    "usage": "coflow todo withdraw-review --id ID --revision REVISION --operation-id OPERATION_ID",
+    "description": "Withdraw a pending submission.",
+    "scopes": [
+      "todos:read",
+      "todos:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id"
+    ],
+    "details": "Refresh the task before submitting again. Pass --revision from todo show and an --operation-id unique to this change. Retry only with identical arguments."
+  },
+  "todo request-changes": {
+    "method": "PATCH",
+    "path": "/todos/{id}",
+    "usage": "coflow todo request-changes --id ID --revision REVISION --operation-id OPERATION_ID --body BODY",
+    "description": "Return a submission with an explanation.",
+    "scopes": [
+      "todos:read",
+      "todos:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--body"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--body"
+    ],
+    "details": "Only the designated reviewer can do this. Use only with explicit decision authority. Pass --revision from todo show and an --operation-id unique to this change. Retry only with identical arguments."
+  },
+  "todo approve-review": {
+    "method": "PATCH",
+    "path": "/todos/{id}",
+    "usage": "coflow todo approve-review --id ID --revision REVISION --operation-id OPERATION_ID --board-revision BOARD_REVISION",
+    "description": "Accept the submitted evidence and complete the task.",
+    "scopes": [
+      "todos:read",
+      "todos:write"
+    ],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--board-revision"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id",
+      "--board-revision"
+    ],
+    "details": "Requires the designated reviewer and explicit decision authority. Read the evidence first. Pass --revision from todo show and an --operation-id unique to this change. Retry only with identical arguments."
   }
 }

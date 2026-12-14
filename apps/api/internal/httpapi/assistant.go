@@ -507,7 +507,9 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 		ctx, cancel := assistantTurnContext(c)
 		defer cancel()
 		started := time.Now()
-		streaming := strings.Contains(c.GetHeader("Accept"), "text/event-stream")
+		// A tracked CLI review uses the final HTTP status for its receipt.
+		// SSE would commit 200 at "start", before the provider can fail.
+		streaming := c.GetHeader("X-CoFlow-CLI-Request") == "" && strings.Contains(c.GetHeader("Accept"), "text/event-stream")
 		emit := func(kind string, value any) {
 			raw, _ := json.Marshal(value)
 			if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", kind, raw); err != nil {

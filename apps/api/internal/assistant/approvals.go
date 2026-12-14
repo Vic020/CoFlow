@@ -63,6 +63,9 @@ func (s *Service) applyApprovedActions(ctx context.Context, p identity.Principal
 	}
 	turn.Actions = append([]Action(nil), turn.Actions...)
 	for i, action := range turn.Actions {
+		if action.State != "pending" {
+			continue
+		}
 		var args ToolArgs
 		if json.Unmarshal(action.Payload, &args) != nil {
 			continue

@@ -181,20 +181,25 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 		}
 		c.JSON(200, gin.H{"ok": true})
 	})
-	r.GET("/api/v1/activity", webMember, func(c *gin.Context) {
+	r.GET("/api/v1/activity", requireScope("activity:read"), func(c *gin.Context) {
 		view := c.DefaultQuery("view", "recent")
 		if view != "recent" && view != "starred" && view != "mine" {
 			fail(c, identity.Invalid("请选择有效的动态筛选"))
 			return
 		}
-		items, err := s.RecentActivity(c.Request.Context(), principal(c), view)
+		limit, err := strconv.Atoi(c.DefaultQuery("limit", "200"))
+		if err != nil || limit < 1 || limit > 200 {
+			fail(c, identity.Invalid("无效的动态分页"))
+			return
+		}
+		page, err := s.ActivityPage(c.Request.Context(), principal(c), view, c.Query("project"), c.Query("cursor"), limit)
 		if err != nil {
 			fail(c, err)
 			return
 		}
-		c.JSON(200, gin.H{"items": items})
+		c.JSON(200, page)
 	})
-	r.GET("/api/v1/activity/follows", webMember, func(c *gin.Context) {
+	r.GET("/api/v1/activity/follows", requireScope("activity:read"), func(c *gin.Context) {
 		items, err := s.ActivityFollows(c.Request.Context(), principal(c))
 		if err != nil {
 			fail(c, err)
@@ -202,7 +207,7 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 		}
 		c.JSON(200, gin.H{"items": items})
 	})
-	r.PUT("/api/v1/activity/follows/:kind/:id", webMember, func(c *gin.Context) {
+	r.PUT("/api/v1/activity/follows/:kind/:id", requireScope("activity:write"), func(c *gin.Context) {
 		var in struct {
 			Following *bool `json:"following"`
 		}
@@ -219,7 +224,7 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 		}
 		c.JSON(200, gin.H{"following": *in.Following})
 	})
-	r.GET("/api/v1/notifications", webMember, func(c *gin.Context) {
+	r.GET("/api/v1/notifications", requireScope("activity:read"), func(c *gin.Context) {
 		limit, err := strconv.Atoi(c.DefaultQuery("limit", "200"))
 		if err != nil {
 			fail(c, identity.Invalid("无效的收件箱筛选或分页"))
@@ -232,7 +237,7 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 		}
 		c.JSON(200, v)
 	})
-	r.POST("/api/v1/notifications/read", webMember, func(c *gin.Context) {
+	r.POST("/api/v1/notifications/read", requireScope("activity:write"), func(c *gin.Context) {
 		var in struct {
 			ID string `json:"id"`
 		}

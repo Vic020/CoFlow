@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.7.7
+  version: 0.8.0
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -22,7 +22,7 @@ paths:
               required: [client_id]
               properties:
                 client_id: {type: string, const: coflow-cli}
-                scope: {type: string, description: Space-delimited Agent scopes. Defaults to module read scopes.}
+                scope: {type: string, description: "Space-delimited Agent scopes. Defaults to module read scopes. Activity requires explicit activity:read with a module read. Add activity:write for follows and acknowledgements."}
                 name: {type: string, default: CoFlow CLI}
                 days: {type: integer, minimum: 1, maximum: 30, default: 7}
                 team_id: {type: string, description: Optional expected workspace for authorization.}
@@ -102,6 +102,62 @@ paths:
           description: Code invalid, decided or expired.
         '409':
           description: User or space changed since review.
+  /cli/requests:
+    post:
+      operationId: submitCLIRequest
+      security: [{agentBearer: []}]
+      summary: Register a pending browser review without executing the operation
+      description: |
+        Requires cli-requests-v1 and an unrestricted workspace credential. Confirm the account
+        and workspace in /meta first. The server retains a fingerprint and receipt metadata.
+        The full draft stays with the caller for transfer to the same site's review page.
+        The browser uses the original operation with headers X-CoFlow-CLI-User,
+        X-CoFlow-CLI-Team, X-CoFlow-CLI-Request and X-CoFlow-CLI-Command.
+        The server verifies the session, original grant, command, method, path and body.
+        A single claim precedes normal route authorization and execution. Conflicting,
+        mismatched and expired confirmations return 409. Limit 100 registrations per token per hour.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CLIRequestDraft'}
+      responses:
+        '201':
+          description: Pending for 30 minutes.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CLIReceipt'}
+        '400': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+  /cli/requests/{id}:
+    get:
+      operationId: getCLIRequest
+      security: [{agentBearer: []}]
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      description: Read only with the original token, team and user. Returns no draft or business response. Receipts are queryable for 30 days. An unacknowledged execution becomes unknown after 15 minutes. Verify the target before any retry.
+      responses:
+        '200':
+          description: Current status and optional HTTP outcome.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CLIReceipt'}
+        '404': {$ref: '#/components/responses/Error'}
+  /cli/requests/{id}/reject:
+    post:
+      operationId: rejectCLIRequest
+      security: [{sessionCookie: []}]
+      parameters:
+      - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CLIRequestDraft'}
+      responses:
+        '200': {description: Rejected by the matching user in the original workspace.}
+        '409': {$ref: '#/components/responses/Error'}
   /cli/revoke:
     post:
       operationId: revokeCLIAccess
@@ -1823,7 +1879,7 @@ paths:
       operationId: getMetadata
       responses:
         '200':
-          description: Current authenticated member and team, members, projects, domains, role, mode and timezone. Requires reports:read, todos:read or calendar:read.
+          description: Current authenticated member and team, members, projects, domains, role, mode and timezone. Requires reports:read, todos:read, calendar:read or context:read. Check agent_capabilities for activity-v1 and cli-requests-v1.
           content:
             application/json:
               schema:
@@ -2574,6 +2630,8 @@ paths:
                     - calendar:write
                     - context:read
                     - context:write
+                    - activity:read
+                    - activity:write
                 expires_in_days:
                   type: integer
                   minimum: 1
@@ -2957,23 +3015,28 @@ paths:
   /activity:
     get:
       operationId: recentActivity
-      security: [{sessionCookie: []}]
-      description: Return up to 200 visible events from the last 30 days across the current workspace. The starred view includes followed tasks, reports, projects and members. A project move appears for both its original and destination project. Directly starred reports are included even without recent events. Context revisions use the same source visibility checks as their detail view.
+      security: [{sessionCookie: []}, {agentBearer: []}]
+      description: Bearer requires activity:read and the relevant module reads. Return up to 200 visible events from the last 30 days across the current workspace. The starred view includes followed tasks, reports, projects and members. A project move appears for both its original and destination project. Directly starred reports are included even without recent events. Context revisions use the same source visibility checks as their detail view.
       parameters:
       - {name: view, in: query, schema: {type: string, enum: [recent, starred, mine], default: recent}}
+      - {name: project, in: query, schema: {type: string}, description: Include moves from or to the selected project.}
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 200}}
+      - {name: cursor, in: query, schema: {type: string}, description: Repeat filters and pass next_cursor until omitted.}
       responses:
         '200': {description: Activity items ordered newest first with source IDs and personal star status.}
         '400': {$ref: '#/components/responses/Error'}
   /activity/follows:
     get:
       operationId: listActivityFollows
-      security: [{sessionCookie: []}]
+      description: Bearer requires activity:read. Report and task follows require the corresponding module read.
+      security: [{sessionCookie: []}, {agentBearer: []}]
       responses:
         '200': {description: "Personal starred projects, members, tasks and reports in the current workspace. Followed tasks and reports include their titles."}
   /activity/follows/{kind}/{id}:
     put:
       operationId: setActivityFollow
-      security: [{sessionCookie: []}]
+      description: Bearer requires activity:write and activity:read. Report and task follows require the corresponding module read.
+      security: [{sessionCookie: []}, {agentBearer: []}]
       parameters:
       - {name: kind, in: path, required: true, schema: {type: string, enum: [project, member, report, todo]}}
       - {name: id, in: path, required: true, schema: {type: string}}
@@ -2993,7 +3056,7 @@ paths:
   /notifications:
     get:
       operationId: listNotifications
-      description: Browser only. Keyset-paginated inbox for the signed-in user and active team. Unread and response filters are applied before pagination. Actionable items follow current business state independently of read status.
+      description: Bearer requires activity:read. Module permissions filter both items and counts. Keyset-paginated inbox for the signed-in user and active team. Unread and response filters are applied before pagination. Actionable items follow current business state independently of read status.
       parameters:
       - {name: view, in: query, schema: {type: string, enum: [all, unread, response, activity], default: all}}
       - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 200}}
@@ -3019,6 +3082,7 @@ paths:
         '404': *id006
       security:
       - sessionCookie: []
+      - agentBearer: []
   /todos/{id}/follow:
     parameters:
     - {name: id, in: path, required: true, schema: {type: string}}
@@ -3047,7 +3111,7 @@ paths:
   /notifications/read:
     post:
       operationId: markNotificationsRead
-      description: Browser only. Mark one notification read; omit id to mark current user/team inbox read.
+      description: Bearer requires activity:write and an individual readable notification id. A browser session can omit id to mark the current inbox read.
       responses:
         '200':
           description: Success
@@ -3064,6 +3128,7 @@ paths:
         '404': *id006
       security:
       - sessionCookie: []
+      - agentBearer: []
       requestBody:
         required: true
         content:
@@ -3448,6 +3513,32 @@ components:
               error:
                 type: string
   schemas:
+    CLIRequestDraft:
+      type: object
+      required: [command, method, path, user_id, team_id]
+      properties:
+        command: {type: string, description: Browser operation from the CLI registry.}
+        method: {type: string, enum: [GET, POST, PUT, PATCH, DELETE]}
+        path: {type: string, description: Relative to /api/v1.}
+        server: {type: string, description: Browser checks the exact current origin.}
+        user_id: {type: string}
+        team_id: {type: string}
+        body: {type: object, description: Omit for GET.}
+    CLIReceipt:
+      type: object
+      required: [request_id, command, status, created_at, expires_at]
+      properties:
+        request_id: {type: string}
+        command: {type: string}
+        status: {type: string, enum: [pending, executing, succeeded, failed, rejected, expired, unknown]}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        decided_at: {type: string, format: date-time}
+        result:
+          type: object
+          properties:
+            ok: {type: boolean}
+            http_status: {type: integer}
     AssistantApproval:
       type: object
       required: [conversation_scope, capability, target_id]
