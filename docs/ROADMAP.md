@@ -1,6 +1,6 @@
 # CoFlow 版本工作计划
 
-当前版本为 **0.7.6**，见 [0.7.6 发布说明](releases/v0.7.6.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
+当前版本为 **0.7.7**，见 [0.7.7 发布说明](releases/v0.7.7.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
 
 [GitHub Projects 产品路线图](https://github.com/users/Vic020/projects/1)
 
@@ -20,7 +20,7 @@
 | 0.6 | 数据统计 | 按团队、项目、领域、成员与 Agent 来源查看进展、任务流转及交付趋势，回溯原始记录 |
 | 0.7 | CLI 与 Activity | 通过 Rust CLI 接入团队，关注项目、成员、简报和任务，分享只读助手会话 |
 
-0.7.4 增加 Activity 个人 AI 总结和 Timeline 分栏阅读。0.7.5 增加 Context 提取预览、跨页任务进度和 AI 对话中断恢复。0.7.6 支持 AI 后台任务与断点继续，改进排期确认、Context 阅读和跨页提取。个人任务用量设置与团队用量预算分开管理。CLI 查询动态、管理关注和回查网页审批仍属于 0.8 的验收范围。
+0.7.4 增加 Activity 个人 AI 总结和 Timeline 分栏阅读。0.7.5 增加 Context 提取预览、跨页任务进度和 AI 对话中断恢复。0.7.6 支持 AI 后台任务与断点继续，改进排期确认、Context 阅读和跨页提取。个人任务用量设置与团队用量预算分开管理。0.7.7 支持分批生成和恢复 AI 总结，统一助手回答排版，修复同一回复多任务确认冲突。CLI 查询动态、管理关注和回查网页审批仍属于 0.8 的验收范围。
 
 ## 后续双周计划
 

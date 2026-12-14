@@ -127,3 +127,68 @@
   text-align: start;
 }
 .markdown th { background: #f4f7f6; font-weight: 600; }
+
+/* The assistant uses the same document typography at conversation scale. */
+.ai-answer .markdown { color: #253744; line-height: 1.85; }
+.ai-answer .markdown strong { color: var(--foreground); font-weight: 650; }
+.ai-answer .markdown :is(h1, h2, h3, h4, .ai-answer-label) { text-wrap: pretty; }
+.ai-answer .markdown h1 { font-size: 19px; }
+.ai-answer .markdown h3 { font-size: 16px; }
+.ai-answer .markdown > * + .ai-answer-label { margin-top: 18px; }
+.ai-answer .markdown > :is(h1, h2, h3, h4, .ai-answer-label) + * { margin-top: 6px; }
+.ai-answer .markdown li::marker { color: #407967; font-weight: 600; }
+.ai-answer .markdown li + li { margin-top: 5px; }
+.ai-answer .markdown li > * + * { margin-top: 4px; }
+.ai-answer .markdown ul ul { list-style-type: circle; }
+.ai-answer .markdown .task-list-item { list-style: none; }
+.ai-answer .markdown .task-list-item > input { margin-inline: -20px 5px; vertical-align: middle; }
+.ai-answer .markdown blockquote {
+  padding: 8px 14px;
+  border-color: #90c9b7;
+  background: #f5f9f7;
+  border-radius: 0 6px 6px 0;
+}
+.ai-answer .markdown blockquote > * + * { margin-top: 6px; }
+.ai-answer .markdown hr { margin-block: 18px; }
+.ai-answer .markdown :is(th, td) { min-width: 7em; }
+.ai-answer .markdown tbody tr:nth-child(even) { background: #fafcfb; }
+.ai-answer .markdown .markdown-table { margin-block: 12px; }
+.ai-answer .markdown :not(pre) > code { color: #145f51; }
+.ai-answer .ai-code {
+  max-width: 100%;
+  background: #f6f8f8;
+  border: 1px solid #dfe7e5;
+  border-radius: 9px;
+}
+.ai-code-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid #e2e9e7;
+  font-size: 12px;
+  color: #526660;
+  padding: 5px 10px 5px 14px;
+}
+.ai-code-tools > span { font-family: var(--font-mono, monospace); }
+.ai-code-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: var(--primary);
+}
+.ai-code-tools button:hover { background: #e5efeb; }
+.ai-code > [role="status"] { padding: 0 14px 8px; font-size: 12px; }
+.ai-answer .ai-code pre {
+  border: 0;
+  background: transparent;
+  margin: 0;
+  overscroll-behavior-inline: contain;
+  tab-size: 4;
+}
+.ai-code pre:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.ai-pending .ai-answer { margin-bottom: 12px; }
+.ai-compact .ai-answer .markdown, .ai-operation-reply .markdown { font-size: 13px; line-height: 1.75; }
+.ai-operation-reply .markdown :is(h1,h2,h3) { font-size: 14px; }

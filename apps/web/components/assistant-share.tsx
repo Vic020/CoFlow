@@ -5,6 +5,7 @@ import { Copy, Share2 } from "lucide-react";
 import { request } from "@/lib/types";
 import type { AIConversation, AITurn } from "@/lib/assistant";
 import { useAuth } from "./auth-gate";
+import { AssistantAnswer } from "./markdown";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
 import {
@@ -210,7 +211,7 @@ export function SharedAssistantConversation({ id }: { id: string }) {
           <div className="ai-user-message">{turn.user}</div>
           <div className="ai-assistant-message">
             <span className="ai-speaker">CoFlow</span>
-            <div className="ai-answer">{turn.reply}</div>
+            <AssistantAnswer mode="shared">{turn.reply}</AssistantAnswer>
           </div>
         </div>
       ))}

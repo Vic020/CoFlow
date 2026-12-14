@@ -125,8 +125,11 @@ type ColumnInput struct {
 func newTodoBoard() *TodoBoard {
 	return &TodoBoard{Revision: 1, DefaultDoneID: "done", Columns: []TodoColumn{{0, "backlog", "待办", false, false, 1}, {0, "doing", "进行中", false, false, 1}, {0, "review", "待确认", false, false, 1}, {0, "done", "已完成", true, false, 1}}, Tasks: []Todo{}, Operations: map[string]TodoReplay{}}
 }
+
+const TodoConflictMessage = "任务或看板已更新，请刷新后重试"
+
 func todoConflict() error {
-	return &identity.Error{Status: 409, Message: "任务或看板已更新，请刷新后重试"}
+	return &identity.Error{Status: 409, Message: TodoConflictMessage}
 }
 func todoAdmin(p identity.Principal) bool {
 	return p.Kind == "session" && p.Role == "admin" || p.Kind == "demo"
@@ -232,6 +235,11 @@ func todoOperationOwner(p identity.Principal) string {
 	return p.UserID
 }
 
+func todoOperationHash(input any) string {
+	raw, _ := json.Marshal(input)
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
 func replayTodo(b *TodoBoard, p identity.Principal, id string, input any, out any) (bool, error) {
 	if len(id) > 160 {
 		return false, identity.Invalid("操作标识过长")
@@ -239,10 +247,8 @@ func replayTodo(b *TodoBoard, p identity.Principal, id string, input any, out an
 	if id == "" {
 		return false, identity.Invalid("请提供 operation_id")
 	}
-	raw, _ := json.Marshal(input)
-	hash := fmt.Sprintf("%x", sha256.Sum256(raw))
 	if v, ok := b.Operations[todoOperationOwner(p)+":"+id]; ok {
-		if v.Hash != hash {
+		if v.Hash != todoOperationHash(input) {
 			return false, todoConflict()
 		}
 		return true, json.Unmarshal(v.Result, out)
@@ -253,9 +259,8 @@ func saveTodoReplay(b *TodoBoard, p identity.Principal, id string, input, out an
 	if b.Operations == nil {
 		b.Operations = map[string]TodoReplay{}
 	}
-	raw, _ := json.Marshal(input)
 	result, _ := json.Marshal(out)
-	b.Operations[todoOperationOwner(p)+":"+id] = TodoReplay{fmt.Sprintf("%x", sha256.Sum256(raw)), result}
+	b.Operations[todoOperationOwner(p)+":"+id] = TodoReplay{todoOperationHash(input), result}
 }
 func (s *Service) TodoBoard(ctx context.Context, p identity.Principal) (TodoBoard, error) {
 	var out TodoBoard
@@ -529,11 +534,11 @@ func (s *Service) ChangeTodo(ctx context.Context, p identity.Principal, id strin
 
 // ChangeTodoFromAssistant identifies confirmed edits without adding metadata to
 // the editable fields, which would change ownership labels and delegation checks.
-func (s *Service) ChangeTodoFromAssistant(ctx context.Context, p identity.Principal, id string, in TodoInput) (Todo, error) {
-	return s.changeTodo(ctx, p, id, in, true)
+func (s *Service) ChangeTodoFromAssistant(ctx context.Context, p identity.Principal, id string, in TodoInput, peers ...AssistantMove) (Todo, error) {
+	return s.changeTodo(ctx, p, id, in, true, peers...)
 }
 
-func (s *Service) changeTodo(ctx context.Context, p identity.Principal, id string, in TodoInput, fromAssistant bool) (Todo, error) {
+func todoOperation(id string, in TodoInput, fromAssistant bool) any {
 	operation := struct {
 		ID     string
 		Input  TodoInput
@@ -547,7 +552,56 @@ func (s *Service) changeTodo(ctx context.Context, p identity.Principal, id strin
 		maps.Copy(operation.Fields, in.Fields)
 		operation.Fields["agent"], _ = json.Marshal(operation.Input.Agent)
 	}
+	return operation
+}
 
+// AssistantMove comes from the saved assistant turn, never the request body.
+type AssistantMove struct {
+	TodoID string
+	Input  TodoInput
+}
+
+// Each committed move advances the board exactly once. Count only matching
+// business receipts under the team lock, even if the other card's confirmation
+// response is still pending. Never rewrite the revision used for replay.
+func (b *TodoBoard) matchesAssistantMoves(p identity.Principal, id string, in TodoInput, peers []AssistantMove) bool {
+	delta := b.Revision - in.BoardRevision
+	if in.BoardRevision < 1 || delta <= 0 || delta > len(peers) || in.BeforeID != "" || in.AfterID != "" {
+		return false
+	}
+	seen := make(map[string]bool)
+	for _, peer := range peers {
+		v := peer.Input
+		if peer.TodoID == id || v.BoardRevision != in.BoardRevision || seen[v.OperationID] {
+			continue
+		}
+		switch v.Action {
+		case "move", "complete", "reopen":
+			receipt, ok := b.Operations[todoOperationOwner(p)+":"+v.OperationID]
+			if ok && receipt.Hash == todoOperationHash(todoOperation(peer.TodoID, v, true)) {
+				seen[v.OperationID] = true
+			}
+		}
+	}
+	return len(seen) == delta
+}
+
+// This only controls the retry affordance on older cards. The write still
+// validates the current task, permissions and board again under the team lock.
+func (s *Service) CanRetryAssistantMove(ctx context.Context, p identity.Principal, move AssistantMove, peers []AssistantMove) (bool, error) {
+	eligible := false
+	err := s.todoTransaction(ctx, p, func(tx pgx.Tx, b *TodoBoard) error {
+		t := b.task(move.TodoID)
+		eligible = t != nil && !t.Archived && t.Revision == move.Input.ExpectedRevision &&
+			b.matchesAssistantMoves(p, t.ID, move.Input, peers) &&
+			(todoWrite(p, *t) || delegatedWrite(ctx, tx, p, b, *t, move.Input))
+		return nil
+	})
+	return eligible, err
+}
+
+func (s *Service) changeTodo(ctx context.Context, p identity.Principal, id string, in TodoInput, fromAssistant bool, peers ...AssistantMove) (Todo, error) {
+	operation := todoOperation(id, in, fromAssistant)
 	var out Todo
 	err := s.todoTransaction(ctx, p, func(tx pgx.Tx, b *TodoBoard) error {
 		if p.LimitedGrant() {
@@ -704,7 +758,7 @@ func (s *Service) changeTodo(ctx context.Context, p identity.Principal, id strin
 			case "restore":
 				t.Archived = false
 			case "move", "complete", "reopen":
-				if in.BoardRevision != b.Revision {
+				if in.BoardRevision != b.Revision && !(fromAssistant && b.matchesAssistantMoves(p, id, in, peers)) {
 					return todoConflict()
 				}
 				col := in.ColumnID

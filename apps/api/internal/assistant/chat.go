@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"coflow/api/internal/identity"
+	"coflow/api/internal/workspace"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -154,9 +155,16 @@ func (s *Service) Conversation(ctx context.Context, p identity.Principal, id str
 		}
 		for i := range c.Turns {
 			for j := range c.Turns[i].Actions {
-				if c.Turns[i].Actions[j].ID == a.ID {
-					c.Turns[i].Actions[j] = a
+				if c.Turns[i].Actions[j].ID != a.ID {
+					continue
 				}
+				if raw, ok := a.Result.(json.RawMessage); ok && legacyMoveConflict(a, raw) {
+					a.Retryable, e = s.canRetryMove(ctx, p, a, c.Turns[i].Actions)
+					if e != nil {
+						return c, e
+					}
+				}
+				c.Turns[i].Actions[j] = a
 			}
 		}
 	}
@@ -374,6 +382,7 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 		system += " Web search/fetch is disabled for this turn. Prior web results are historical evidence, not a fresh live check."
 	}
 	system += " Use at most eight tool calls in one response. Split larger read plans across responses. Keep answers and proposals compact. Summarize evidence instead of copying source documents or repeating full tables. Check the preceding conversation and run events before searching. For lists, check has_more, advance using next_offset even on short pages, and never repeat the same page. If the task is too large, report coverage and what remains. A follow-up about a failure or limit refers first to the preceding run. output_length means the provider truncated one generation, distinct from a tool budget or a workspace restriction. Unknown failures have no verified cause. Never infer success or authorization from an unanswered request. Answer diagnostic questions directly without searching unrelated work or preparing changes."
+	system += " For prose replies, lead with the answer. Unless another format is requested, use GitHub Flavored Markdown with blank lines between sections, short headings and lists where helpful, tables for comparisons, and language-tagged fences only around code. Avoid HTML."
 	system = appendSystemPrompt(system, behavior.SystemPromptAppend)
 	messages := []map[string]any{{"role": "system", "content": system}}
 	if template != nil {
@@ -457,14 +466,16 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 	}
 	// Reuse a connection only within this turn. Verification, web and MCP
 	// retain their shorter limits and never use this model client.
-	model := *s
-	if model.Client == nil && !in.JobMode {
-		if task != nil {
-			model.Client = boundedClient(3*time.Minute, 90*time.Second)
-		} else {
-			model.Client = boundedClient(40*time.Second, 35*time.Second)
-		}
-		defer model.Client.CloseIdleConnections()
+	model := s
+	if task != nil && !in.JobMode {
+		var closeModel func()
+		model, closeModel = s.backgroundModel()
+		defer closeModel()
+	} else if s.Client == nil && !in.JobMode {
+		interactiveModel := *s
+		interactiveModel.Client = boundedClient(40*time.Second, 35*time.Second)
+		defer interactiveModel.Client.CloseIdleConnections()
+		model = &interactiveModel
 	}
 	record := func(event RunEvent) {
 		if interactive {
@@ -511,7 +522,7 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 		} else {
 			progress("model", step+1)
 		}
-		text, calls, cont, err := model.generate(ctx, config, key, prompt, selectedTools, &behavior, &turn, loop.Round, record)
+		text, calls, cont, err := model.generate(ctx, config, key, prompt, selectedTools, &behavior, &turn, loop.Round, record, nil)
 		if err != nil {
 			return out, err
 		}
@@ -746,7 +757,7 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 }
 func (s *Service) Confirm(ctx context.Context, p identity.Principal, id, decision string) (Action, error) {
 	switch decision {
-	case "confirm", "cancel", "allow-session", "always-allow":
+	case "confirm", "cancel", "allow-session", "always-allow", "retry":
 	default:
 		return Action{}, invalid("请选择有效的批准方式")
 	}
@@ -787,7 +798,10 @@ func (s *Service) confirm(ctx context.Context, p identity.Principal, id, decisio
 	if e != nil {
 		return a, e
 	}
-	if a.State != "pending" {
+	if decision == "retry" && a.State == "pending" {
+		return a, conflict()
+	}
+	if a.State != "pending" && !(decision == "retry" && legacyMoveConflict(a, result)) {
 		if len(result) > 0 {
 			a.Result = result
 		}
@@ -817,12 +831,25 @@ func (s *Service) confirm(ctx context.Context, p identity.Principal, id, decisio
 				return a, err
 			}
 		}
-		v, err := s.execute(ctx, p, id, a.Kind, args)
+		var peers []workspace.AssistantMove
+		if isTaskMove(a.Kind, args.ChangeAction) {
+			peers, e = savedMovePeers(ctx, tx, p, conversation, id, args)
+			if e != nil {
+				return a, e
+			}
+		}
+		if decision == "retry" && len(peers) == 0 {
+			return a, conflict()
+		}
+		v, err := s.execute(ctx, p, id, a.Kind, args, peers)
 		if err != nil {
 			var ie *identity.Error
 			if errors.As(err, &ie) {
 				a.State = "failed"
 				a.Result = map[string]any{"error": ie.Message}
+				if isTaskMove(a.Kind, args.ChangeAction) && ie.Status == 409 {
+					a.Result = map[string]any{"error": "任务或看板已变更，请核对最新任务后重新提议。"}
+				}
 			} else {
 				return a, err
 			}

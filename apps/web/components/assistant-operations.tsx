@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { ChevronRight, LoaderCircle } from "lucide-react";
@@ -12,11 +12,95 @@ import {
   type ContextOperationInput,
   failureCount,
 } from "@/lib/ai-operations";
+import {
+  digestActive,
+  digestStatuses,
+  modules,
+  type DigestStatus,
+} from "@/lib/activity-digest";
 import { RunDetails } from "./assistant-run";
 import { useAssistant } from "./assistant-provider";
+import { AssistantAnswer } from "./markdown";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
+// Activity briefs also run on login and on a schedule. They belong to this
+// membership across sessions and should never be copied to sessionStorage.
+function useDigestStatus(identity: string) {
+  const [digest, setDigest] = useState<DigestStatus | null>(null);
+  const sequence = useRef(0);
+  const publishDigest = useCallback((run: DigestStatus | null) => {
+    sequence.current++;
+    if (!run) {
+      setDigest(null);
+      return;
+    }
+    const { id, state, current, done, modules } = run;
+    setDigest((prev) =>
+      prev?.id === id &&
+      prev.state === state &&
+      prev.current === current &&
+      prev.done === done
+        ? prev
+        : { id, state, current, done, modules },
+    );
+  }, []);
+  const active = digestActive(digest);
+  useEffect(() => {
+    const [mode, user, team] = identity.split(":");
+    if (
+      publicDemo ||
+      mode !== "team" ||
+      !team ||
+      !user ||
+      team === "undefined" ||
+      user === "undefined"
+    )
+      return;
+    let pending = false;
+    const refresh = async () => {
+      // The summary page already polls its own detailed status.
+      if (
+        pending ||
+        document.hidden ||
+        document.querySelector(".activity-digest")
+      )
+        return;
+      pending = true;
+      const id = ++sequence.current;
+      try {
+        const { run } = await request<{ run: DigestStatus | null }>(
+          "/assistant/activity-digest?progress=1",
+          {
+            cache: "no-store",
+            headers: { "X-CoFlow-CLI-User": user, "X-CoFlow-CLI-Team": team },
+          },
+        );
+        if (id === sequence.current) publishDigest(run);
+      } catch (e) {
+        if (
+          id === sequence.current &&
+          [401, 403, 409].includes((e as { status: number }).status)
+        )
+          publishDigest(null);
+      } finally {
+        pending = false;
+      }
+    };
+    if (!active) void refresh();
+    const timer = active ? window.setInterval(refresh, 3000) : undefined;
+    window.addEventListener("focus", refresh);
+    window.addEventListener("coflow:operations-open", refresh);
+    return () => {
+      sequence.current++;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("coflow:operations-open", refresh);
+    };
+  }, [identity, active, publishDigest]);
+  return { digest, publishDigest };
+}
 export function useAIOperations(identity: string) {
+  const status = useDigestStatus(identity);
   const [, render] = useState(0);
   const store = useRef<AIOperationStore | null>(null);
   if (!store.current)
@@ -61,6 +145,7 @@ export function useAIOperations(identity: string) {
     };
   }, [current, identity]);
   return {
+    ...status,
     operations: current.records,
     startOperation: (v: ContextOperationInput) => current.start(v),
     stopOperation: (id: string) => current.stop(id),
@@ -76,7 +161,9 @@ export function OperationProgress() {
     active.find((v) => v.steps.some((x) => x.state === "running")) ||
     active.at(-1);
   const [dialog, setDialog] = useState<HTMLElement | null>(null);
-  const running = !!job;
+  const digest = ai.digest;
+  const hasBrief = digestActive(digest);
+  const running = !!job || hasBrief;
   useEffect(() => {
     if (!running) return;
     // Radix makes everything outside the active dialog inert. Keep the
@@ -97,7 +184,32 @@ export function OperationProgress() {
     observer.observe(document.body, { childList: true });
     return () => observer.disconnect();
   }, [running]);
-  if (!job) return null;
+  if (!job) {
+    if (!digest || !hasBrief) return null;
+    const link = (
+      <Link
+        className="ai-task-float digest-task-float"
+        href="/inbox?view=summary"
+        aria-label={t("查看总结进度")}
+      >
+        <LoaderCircle size={15} className="animate-spin" aria-hidden />
+        <span aria-live="polite">
+          <strong>{t("AI 总结")}</strong> {digest.done}/{digest.modules.length}
+          <small>
+            {digest.current
+              ? t(modules[digest.current])
+              : t(digestStatuses[digest.state])}
+          </small>
+        </span>
+        <ChevronRight size={14} aria-hidden />
+        <i
+          style={{ width: (100 * digest.done) / digest.modules.length + "%" }}
+        />
+      </Link>
+    );
+    return dialog?.isConnected ? createPortal(link, dialog) : link;
+  }
+  const totalActive = active.length + Number(hasBrief);
   const step = job.steps.find((s) => s.state === "running");
   const processed = job.completed + failureCount(job);
   const label = t(
@@ -124,8 +236,8 @@ export function OperationProgress() {
       <span aria-live="polite">
         <strong>{label}</strong>
         {" " + count}
-        {active.length > 1 &&
-          " · " + t("{count} 项运行中", { count: active.length })}
+        {totalActive > 1 &&
+          " · " + t("{count} 项运行中", { count: totalActive })}
         {step?.title && <small>{step.title}</small>}
       </span>
       <ChevronRight size={14} aria-hidden />
@@ -178,7 +290,7 @@ function SourceConversation({
       }}
     >
       <summary>{t("处理说明")}</summary>
-      {reply && <p className="ai-operation-reply">{reply}</p>}
+      {reply && <AssistantAnswer mode="operation">{reply}</AssistantAnswer>}
       {error && <p role="alert">{t(error)}</p>}
       <Button
         size="sm"
@@ -194,13 +306,32 @@ function SourceConversation({
 export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
   const ai = useAssistant(),
     { t: tr, date } = useI18n();
+  useEffect(() => {
+    window.dispatchEvent(new Event("coflow:operations-open"));
+  }, []);
   return (
     <section
       className="ai-manager-body ai-operations"
       aria-label={tr("运行任务")}
     >
-      <p className="muted">{tr("本次会话 · 点击任务查看详情")}</p>
-      {!ai.operations.length && (
+      {ai.digest && (
+        <Link
+          href="/inbox?view=summary"
+          className="digest-task-link"
+          onClick={onOpen}
+        >
+          <strong>{tr("AI 总结")}</strong>
+          <span>
+            {tr(digestStatuses[ai.digest.state])} · {ai.digest.done}/
+            {ai.digest.modules.length}
+          </span>
+          <ChevronRight size={15} />
+        </Link>
+      )}
+      {(!ai.digest || ai.operations.length > 0) && (
+        <p className="muted">{tr("本次会话 · 点击任务查看详情")}</p>
+      )}
+      {!ai.digest && !ai.operations.length && (
         <p className="empty-state">
           {tr(
             "还没有 AI 操作。从 Context、Todo 或 Calendar 发起后会显示在这里。",
@@ -388,7 +519,9 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
                         {v.total > 1 && step.reply && (
                           <details>
                             <summary>{tr("处理说明")}</summary>
-                            <p className="ai-operation-reply">{step.reply}</p>
+                            <AssistantAnswer mode="operation">
+                              {step.reply}
+                            </AssistantAnswer>
                           </details>
                         )}
                         {!!step.results.length && (
@@ -420,7 +553,7 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
             {v.total <= 1 && v.reply && (
               <details>
                 <summary>{tr("处理说明")}</summary>
-                <p className="ai-operation-reply">{v.reply}</p>
+                <AssistantAnswer mode="operation">{v.reply}</AssistantAnswer>
               </details>
             )}
             <div className="ai-operation-actions">

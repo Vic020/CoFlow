@@ -28,21 +28,41 @@ type DigestSettings struct {
 	Revision       int    `json:"revision"`
 }
 
+// Batch progress is safe to poll. No prompts, model text or source IDs.
+type DigestBatch struct {
+	Module    string     `json:"module"`
+	Index     int        `json:"index"`
+	Count     int        `json:"count"`
+	State     string     `json:"state"`
+	Error     string     `json:"error,omitempty"`
+	Attempts  int        `json:"attempts,omitempty"`
+	ElapsedMS int64      `json:"elapsed_ms,omitempty"`
+	Tokens    int        `json:"tokens,omitempty"`
+	Events    []RunEvent `json:"events,omitempty"`
+}
+
 type DigestRun struct {
-	ID             string    `json:"id"`
-	Trigger        string    `json:"trigger"`
-	DailyWindow    bool      `json:"daily_window,omitempty"`
-	State          string    `json:"state"`
-	From           time.Time `json:"from"`
-	To             time.Time `json:"to"`
-	Modules        []string  `json:"modules"`
-	Current        string    `json:"current"`
-	Done           int       `json:"done"`
-	Failed         []string  `json:"failed"`
-	ConfigID       string    `json:"config_id"`
-	ConfigRevision int       `json:"config_revision"`
+	Batches        []DigestBatch `json:"batches,omitempty"`
+	Error          string        `json:"error,omitempty"`
+	Tokens         int           `json:"tokens,omitempty"`
+	MissingUsage   bool          `json:"missing_usage,omitempty"`
+	Resume         string        `json:"resume,omitempty"`
+	Saved          int           `json:"saved,omitempty"`
+	ID             string        `json:"id"`
+	Trigger        string        `json:"trigger"`
+	DailyWindow    bool          `json:"daily_window,omitempty"`
+	State          string        `json:"state"`
+	From           time.Time     `json:"from"`
+	To             time.Time     `json:"to"`
+	Modules        []string      `json:"modules"`
+	Current        string        `json:"current"`
+	Done           int           `json:"done"`
+	Failed         []string      `json:"failed"`
+	ConfigID       string        `json:"config_id"`
+	ConfigRevision int           `json:"config_revision"`
 }
 type DigestCard struct {
+	BatchKey  string                   `json:"batch_key,omitempty"`
 	ID        string                   `json:"id"`
 	Priority  string                   `json:"priority"`
 	Title     string                   `json:"title"`
@@ -52,12 +72,14 @@ type DigestCard struct {
 	Sources   []workspace.ActivityItem `json:"sources,omitempty"`
 }
 type DigestSection struct {
-	From    time.Time    `json:"from"`
-	To      time.Time    `json:"to"`
-	Updated time.Time    `json:"updated"`
-	Count   int          `json:"count"`
-	Cards   []DigestCard `json:"cards"`
-	Stale   bool         `json:"stale,omitempty"`
+	Generation string       `json:"generation,omitempty"`
+	Partial    bool         `json:"partial,omitempty"`
+	From       time.Time    `json:"from"`
+	To         time.Time    `json:"to"`
+	Updated    time.Time    `json:"updated"`
+	Count      int          `json:"count"`
+	Cards      []DigestCard `json:"cards"`
+	Stale      bool         `json:"stale,omitempty"`
 }
 type DigestBoard struct {
 	Settings DigestSettings           `json:"settings"`
@@ -102,6 +124,8 @@ func (s *Service) Digest(ctx context.Context, p identity.Principal, session stri
 	from, to := time.Now(), time.Time{}
 	var modules []string
 	for module, part := range b.Sections {
+		part.Generation = ""
+		b.Sections[module] = part
 		if len(part.Cards) == 0 {
 			continue
 		}
@@ -137,6 +161,7 @@ func (s *Service) Digest(ctx context.Context, p identity.Principal, session stri
 				continue
 			}
 			card.SourceIDs = nil
+			card.BatchKey = ""
 			cards = append(cards, card)
 		}
 		part.Cards = cards
@@ -220,7 +245,7 @@ func (s *Service) QueueDigest(ctx context.Context, p identity.Principal, session
 		// compare-and-swap prevents two tabs from paying for the same retry.
 		var prior DigestRun
 		err := s.Pool.QueryRow(ctx, `SELECT run FROM activity_digests
- WHERE team_id=$1 AND owner_id=$2 AND run->>'id'=$3 AND run->>'state' IN ('partial','failed')`, p.TeamID, p.UserID, v.RetryID).Scan(&prior)
+ WHERE team_id=$1 AND owner_id=$2 AND run->>'id'=$3 AND run->>'state' IN ('partial','failed','stopped')`, p.TeamID, p.UserID, v.RetryID).Scan(&prior)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return conflict()
 		}
@@ -228,6 +253,8 @@ func (s *Service) QueueDigest(ctx context.Context, p identity.Principal, session
 			return err
 		}
 		run.From, run.To, run.DailyWindow = prior.From, prior.To, prior.DailyWindow
+		run.Resume = prior.generation()
+		run.Tokens, run.MissingUsage = prior.Tokens, prior.MissingUsage
 		run.Modules = append(slices.Clone(prior.Failed), prior.Modules[prior.Done:]...)
 		if len(run.Modules) == 0 {
 			return conflict()
@@ -259,6 +286,25 @@ func (s *Service) QueueDigest(ctx context.Context, p identity.Principal, session
 	tag, err := s.Pool.Exec(ctx, `INSERT INTO activity_digests(team_id,owner_id,run) VALUES($1,$2,$3)
  ON CONFLICT(team_id,owner_id) DO UPDATE SET run=excluded.run
  WHERE coalesce(activity_digests.run->>'state','') NOT IN ('queued','running') AND activity_digests.login_to IS NULL`, p.TeamID, p.UserID, run)
+	if err == nil && tag.RowsAffected() != 1 {
+		return conflict()
+	}
+	return err
+}
+
+func (r DigestRun) generation() string {
+	if r.Resume != "" {
+		return r.Resume
+	}
+	return r.ID
+}
+
+// A stopped or expired lease can only be continued by an explicit retry.
+// The run ID fences a late response, even after another worker takes over.
+func (s *Service) StopDigest(ctx context.Context, p identity.Principal, id string) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE activity_digests SET lease_until=NULL,
+ run=run||'{"state":"stopped","current":"","error":"stopped"}'::jsonb
+ WHERE team_id=$1 AND owner_id=$2 AND run->>'id'=$3 AND run->>'state' IN ('queued','running')`, p.TeamID, p.UserID, id)
 	if err == nil && tag.RowsAffected() != 1 {
 		return conflict()
 	}
@@ -346,7 +392,9 @@ func (s *Service) RunDigestWorker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_, _ = s.Pool.Exec(ctx, `UPDATE activity_digests SET lease_until=NULL,run=run||'{"state":"failed"}'::jsonb WHERE lease_until<now()`)
+			_, _ = s.Pool.Exec(ctx, `UPDATE activity_digests SET lease_until=NULL,run=run||jsonb_build_object(
+ 'state',CASE WHEN (run->>'saved')::int>0 THEN 'partial' ELSE 'failed' END,
+ 'current','','error','interrupted') WHERE lease_until<now()`)
 			select {
 			case workers <- struct{}{}:
 				active.Go(func() {

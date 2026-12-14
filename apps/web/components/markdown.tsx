@@ -3,6 +3,9 @@
 import { memo, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { safeAssistantLink, safeWebSourceLink } from "@/lib/assistant";
+import { answerPlugins } from "@/lib/assistant-markdown";
+import { AssistantCode } from "./assistant-code";
 import { reportReadingBody } from "@/lib/report-preview";
 import { useI18n } from "./i18n-provider";
 
@@ -12,6 +15,7 @@ type MarkdownProps = {
   onOpenContext?: (id: string) => void;
   allowImages?: boolean;
   preview?: boolean;
+  assistant?: boolean;
 };
 
 // A stable component keeps horizontal scroll position during background refreshes.
@@ -37,17 +41,26 @@ export const Markdown = memo(function Markdown({
   onOpenContext,
   allowImages,
   preview,
+  assistant,
 }: MarkdownProps) {
   return (
     <div className="markdown">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={assistant ? answerPlugins : [remarkGfm]}
         components={{
           table: MarkdownTable,
+          pre: assistant ? AssistantCode : "pre",
           img:
             allowImages && !preview ? "img" : ({ alt }) => <span>{alt}</span>,
           a: ({ children, href, title }) => {
-            if (preview || !href) return <>{children}</>;
+            if (
+              preview ||
+              !href ||
+              (assistant &&
+                !safeAssistantLink(href) &&
+                !safeWebSourceLink(href))
+            )
+              return <>{children}</>;
             const id =
               onOpenContext && /^\/context\/?\?/.test(href)
                 ? new URL(href, "https://local.invalid").searchParams.get(
@@ -93,3 +106,26 @@ export const Markdown = memo(function Markdown({
     </div>
   );
 });
+
+// All assistant surfaces share the same rendering. Only a finished private
+// reply can contain active links. Source chips remain separate from the text.
+export function AssistantAnswer({
+  children,
+  mode = "chat",
+}: {
+  children: string;
+  mode?: "chat" | "stream" | "shared" | "operation";
+}) {
+  return (
+    <div
+      className={
+        mode === "operation" ? "ai-answer ai-operation-reply" : "ai-answer"
+      }
+      aria-live={mode === "stream" ? "off" : undefined}
+    >
+      <Markdown assistant preview={mode !== "chat"}>
+        {children}
+      </Markdown>
+    </div>
+  );
+}

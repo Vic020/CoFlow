@@ -13,8 +13,8 @@ import (
 	"time"
 )
 
-// Omit output length to use the provider's default. Standalone background
-// features (digest and scheduled jobs) have a separate, bounded contract.
+// Chat and digest tasks supply the personal setting (zero means provider
+// default). Other callers, including scheduled drafts, keep their own limit.
 type contextOutputBudget struct{}
 
 func outputTokenBudget(ctx context.Context) int {
@@ -66,10 +66,19 @@ type transientProviderError struct {
 
 type retryProgressKey struct{}
 
+// When background work has a revocable mandate, recheck it before every
+// outbound call, including a retry after provider backoff.
+type modelPermitKey struct{}
+
 func (e *transientProviderError) Unwrap() error { return e.error }
 
 func (s *Service) callWithRetry(ctx context.Context, c Config, key string, messages []map[string]any, tools []tool, remaining, retried *int) (string, []toolCall, []map[string]any, error) {
 	for {
+		if permit, ok := ctx.Value(modelPermitKey{}).(func() error); ok {
+			if err := permit(); err != nil {
+				return "", nil, nil, err
+			}
+		}
 		text, calls, continuation, err := s.call(ctx, c, key, messages, tools)
 		var transient *transientProviderError
 		if !errors.As(err, &transient) {

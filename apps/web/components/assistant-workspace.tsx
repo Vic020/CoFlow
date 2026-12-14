@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Markdown } from "./markdown";
+import { AssistantAnswer, Markdown } from "./markdown";
 import { ScheduleText } from "./schedule-editor";
 import { civilDay, validCivilDay } from "../lib/calendar";
 import {
@@ -456,7 +456,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
             <div className="ai-user-message">{turn.user}</div>
             <div className="ai-assistant-message">
               <span className="ai-speaker">CoFlow</span>
-              <div className="ai-answer">{turn.reply}</div>
+              <AssistantAnswer>{turn.reply}</AssistantAnswer>
               {turn.links?.length > 0 && (
                 <div className="ai-sources">
                   {turn.links
@@ -534,9 +534,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
             <div className="ai-user-message">{ai.pending}</div>
             <RunDetails events={ai.events} />
             {ai.busy && ai.streamed && (
-              <div className="ai-answer" aria-live="off">
-                {ai.streamed}
-              </div>
+              <AssistantAnswer mode="stream">{ai.streamed}</AssistantAnswer>
             )}
             {ai.busy && (
               <p role="status" className="ai-thinking">
@@ -753,6 +751,12 @@ function ActionCard({
         ? `/?report=${action.result.id}`
         : `/todo?todo=${action.result.id}`
     : "";
+  const failedTask =
+    action.state === "failed" &&
+    action.kind === "propose_task_change" &&
+    action.payload.todo_id
+      ? `/todo?todo=${encodeURIComponent(action.payload.todo_id)}`
+      : "";
   return (
     <div className="ai-action-card">
       <div className="ai-action-heading">
@@ -961,8 +965,38 @@ function ActionCard({
                 )}
               </div>
             )}
-          {action.result?.error && (
+          {failedTask && action.retryable ? (
+            <p className="muted">
+              {tr("同一回复中的其他操作更新了看板。此任务未变，可重新确认。")}
+            </p>
+          ) : action.result?.error ? (
             <p className="error-text">{tr(action.result.error)}</p>
+          ) : null}
+          {failedTask && safeAssistantLink(failedTask) && (
+            <div className="flex flex-wrap items-baseline gap-x-4">
+              <Link
+                className="ai-action-result"
+                href={failedTask}
+                onClick={() => compact && ai.setPanel(false)}
+              >
+                {tr("打开任务")}
+                <ArrowUpRight size={14} />
+              </Link>
+              {action.retryable && (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void decide("retry")}
+                >
+                  {busy ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <CheckCheck size={14} />
+                  )}
+                  {tr("重新确认并执行")}
+                </Button>
+              )}
+            </div>
           )}
         </>
       )}

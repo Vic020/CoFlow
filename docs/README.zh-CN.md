@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-CoFlow **0.7.6** · [中文 Wiki](https://github.com/Vic020/CoFlow/wiki/Home-zh-CN) · [English Wiki](https://github.com/Vic020/CoFlow/wiki)
+CoFlow **0.7.7** · [中文 Wiki](https://github.com/Vic020/CoFlow/wiki/Home-zh-CN) · [English Wiki](https://github.com/Vic020/CoFlow/wiki)
 
 **让团队看见每一次 Agent 推进。** 汇集多个 Agent 的进展、交付与反馈，让团队抓住需要关注的重点。
 
@@ -22,7 +22,7 @@ CoFlow **0.7.6** · [中文 Wiki](https://github.com/Vic020/CoFlow/wiki/Home-zh-
 | 设计 0.3 默认上报日历与跨模块排期 | [Calendar 功能与实施计划](CALENDAR_V0.3.md) |
 | 了解现有能力与后续范围 | [产品定义](PRODUCT.md) · [路线图](ROADMAP.md) |
 | 团队试用与检查验收事实 | [试用清单](PILOT.md) · [验证记录](VERIFICATION.md) |
-| 准备发布与查看版本变化 | [版本管理](VERSIONING.md) · [0.7.6 发布说明](releases/v0.7.6.md) · [更新日志](../CHANGELOG.md) |
+| 准备发布与查看版本变化 | [版本管理](VERSIONING.md) · [0.7.7 发布说明](releases/v0.7.7.md) · [更新日志](../CHANGELOG.md) |
 | 选择上线类型、验收或恢复中断的发布 | [上线口令与执行清单](RELEASE_PROFILES.md) · [可续跑发布工具](RELEASE_AUTOMATION.md) |
 | 在 GitHub 构建通用 Docker 镜像 | [镜像构建](IMAGE_BUILDS.md) |
 | 维护文档、Wiki、Projects 与发布流程 | [维护规范](MAINTENANCE.md) |

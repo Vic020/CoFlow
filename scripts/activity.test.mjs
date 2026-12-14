@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { digestTiles, nextTile } from "../apps/web/lib/activity-digest.ts";
+import { digestActive, digestIssue, digestTiles, nextTile } from "../apps/web/lib/activity-digest.ts";
 import { activityGroups, activityHref, activityTitle } from "../apps/web/lib/activity.ts";
 
 const edit = { id: "event", context_id: "doc", created_at: "2026-11-20T12:00:00Z", actor_id: "author", kind: "context", action: "context-edit", title: "First draft" };
@@ -44,4 +44,19 @@ test("focus review skips finished cards, wraps and returns to tiles", () => {
   assert.equal(nextTile(ids,"d",["a","c"]), "b");
   assert.equal(nextTile(ids,"d",["a","b","c"]), "");
   assert.equal(nextTile(["a"],"a",[]), "");
+});
+
+test("digest status distinguishes paused, missing and mixed batch failures", () => {
+  const run = { state: "partial", modules: ["timeline","todo"], done: 2, failed: ["timeline","todo"] };
+  assert.equal(digestActive(null),false);
+  for(const state of ["queued","running"]) assert.equal(digestActive({ state }), true);
+  assert.deepEqual(digestIssue(run), { module: "timeline", code: "unknown", other: 1 });
+  run.batches = [
+    {module:"timeline",state:"failed",error:"timeout"},
+    {module:"todo",state:"failed",error:"output_length"}
+  ];
+  assert.deepEqual(digestIssue(run), { module: "timeline", code: "timeout", other: 1 });
+  const stopped={...run, state:"stopped",error:"stopped",done:1,failed:["timeline"],batches:run.batches.slice(0,1)};
+  assert.equal(digestActive(stopped),false);
+  assert.deepEqual(digestIssue(stopped), { module:"todo", code:"stopped", other:1 });
 });

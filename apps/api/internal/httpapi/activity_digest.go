@@ -48,6 +48,19 @@ func registerActivityDigest(g *gin.RouterGroup, s *assistant.Service, limit gin.
 		}
 		c.JSON(202, gin.H{"ok": true})
 	})
+	g.POST("/activity-digest/stop", func(c *gin.Context) {
+		var v struct {
+			ID string `json:"id"`
+		}
+		if !decode(c, &v) {
+			return
+		}
+		if err := s.StopDigest(c.Request.Context(), principal(c), v.ID); err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(200, gin.H{"ok": true})
+	})
 	g.PUT("/activity-digest/review", func(c *gin.Context) {
 		var v struct {
 			ID   string `json:"id"`

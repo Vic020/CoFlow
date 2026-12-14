@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import {
+  Activity,
   CalendarClock,
   Check,
   Clock3,
@@ -12,6 +13,8 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import {
+  digestActive,
+  digestIssue,
   digestTiles,
   modules,
   moduleKeys,
@@ -29,6 +32,7 @@ import {
   DialogDescription,
 } from "./ui/dialog";
 import { LoadingStatus } from "./ui/loading-status";
+import { DigestRunDetails, DigestWarning } from "./digest-run";
 import { DigestDeck } from "./digest-deck";
 
 const endpoint = "/assistant/activity-digest";
@@ -46,6 +50,7 @@ export function ActivityDigest({
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
+  const [details, setDetails] = useState(false);
   const [settings, setSettings] = useState(false);
   const [filter, setFilter] = useState<Module | "all">("all");
   const [choice, setChoice] = useState("");
@@ -79,7 +84,7 @@ export function ActivityDigest({
       const version = ++generation.current;
       setReading(true);
       try {
-        // Between completed sections only the progress text can change.
+        // Between saved batches only the progress text can change.
         // Periodically revalidate permissions even when a model call is slow.
         if (poll && Date.now() - lastBoardRead.current < 30000) {
           const { run } = await request<Pick<DigestBoard, "run">>(
@@ -90,7 +95,8 @@ export function ActivityDigest({
           if (
             run?.id === poll.id &&
             run.done === poll.done &&
-            (run.state === "queued" || run.state === "running")
+            run.saved === poll.saved &&
+            digestActive(run)
           ) {
             setBoard((current) => current && { ...current, run });
             setError("");
@@ -121,8 +127,11 @@ export function ActivityDigest({
     [demo, headers],
   );
   const run = board?.run;
-  const running =
-    !!board?.pending || run?.state === "running" || run?.state === "queued";
+  const publishDigest = ai.publishDigest;
+  useEffect(() => {
+    if (run !== undefined) publishDigest(run);
+  }, [run, publishDigest]);
+  const running = !!board?.pending || digestActive(run);
   useEffect(() => {
     void load();
     return () => {
@@ -132,7 +141,10 @@ export function ActivityDigest({
   useEffect(() => {
     if (demo || busy || settings || reading) return;
     const refresh = (poll = false) => {
-      if (!document.hidden && !document.querySelector('[role="dialog"]'))
+      if (
+        !document.hidden &&
+        !document.querySelector('[role="dialog"]:not(.digest-run-dialog)')
+      )
         void load(poll && running ? run : undefined);
     };
     const timer = window.setInterval(
@@ -174,13 +186,15 @@ export function ActivityDigest({
     setReading(false);
     try {
       await request(endpoint + path, {
-        method: path === "/run" ? "POST" : "PUT",
+        method: path === "/run" || path === "/stop" ? "POST" : "PUT",
         body: JSON.stringify(body),
         headers,
       });
       setSettings(false);
       await load();
     } catch (e) {
+      if (path === "/stop") setDetails(false);
+      if (e instanceof ApiError && e.status === 409) await load();
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -229,7 +243,10 @@ export function ActivityDigest({
     }
   }
   const failed = run?.failed ?? [];
-  const retryable = run?.state === "failed" || run?.state === "partial";
+  const retryable =
+    run?.state === "failed" ||
+    run?.state === "partial" ||
+    run?.state === "stopped";
   const ready = demo || (ai.ready && !!board);
   const stamp = (s: string) =>
     date(s, {
@@ -264,14 +281,22 @@ export function ActivityDigest({
   };
   const invalidConfig = !!board?.settings.config_id && !saved;
   const stale = moduleKeys.filter((id) => board?.sections[id]?.stale);
+  const step = run?.batches?.find((b) => b.state === "running");
   const progressText =
-    run?.state === "running"
-      ? t("正在总结 {module} · {done}/{total}", {
-          module: run.current ? t(modules[run.current]) : t("准备数据"),
-          done: run.done,
-          total: run.modules.length,
+    step && run?.state === "running"
+      ? t("{module} · 第 {index}/{total} 批", {
+          module: t(modules[step.module]),
+          index: step.index,
+          total:
+            run.batches?.filter((b) => b.module === step.module).length ?? 0,
         })
-      : t("已排队");
+      : run?.state === "running"
+        ? t("正在总结 {module} · {done}/{total}", {
+            module: run.current ? t(modules[run.current]) : t("准备数据"),
+            done: run.done,
+            total: run.modules.length,
+          })
+        : t("已排队");
   return (
     <section className="activity-digest" aria-label={t("AI 总结")}>
       {header &&
@@ -496,17 +521,46 @@ export function ActivityDigest({
                     )}
                   </>
                 )}
+                {run && (
+                  <button
+                    className="digest-log-toggle"
+                    aria-label={t("总结执行记录")}
+                    onClick={() => setDetails(true)}
+                  >
+                    <Activity size={14} />
+                    <span>{t("执行记录")}</span>
+                  </button>
+                )}
               </div>
             </div>
+            {run && (
+              <DigestRunDetails
+                run={run}
+                open={details}
+                onOpenChange={setDetails}
+                onStop={() => void mutate("/stop", { id: run.id })}
+                busy={busy}
+              />
+            )}
             {(invalidConfig || !enabled || stale.length > 0 || retryable) &&
               !running && (
                 <div className="digest-warning" role="alert">
                   <TriangleAlert size={14} />
-                  {invalidConfig || !enabled
-                    ? t("请重新选择已验证的 AI 模型")
-                    : retryable
-                      ? t("部分总结失败，已保留上次成功的内容。")
-                      : t("部分来源已变化，相关卡片已隐藏，请更新对应模块。")}
+                  {invalidConfig || !enabled ? (
+                    t("请重新选择已验证的 AI 模型")
+                  ) : retryable ? (
+                    <DigestWarning run={run} />
+                  ) : (
+                    t("部分来源已变化，相关卡片已隐藏，请更新对应模块。")
+                  )}
+                  {enabled &&
+                    !invalidConfig &&
+                    (run?.error === "task_tokens" ||
+                      run?.error === "usage_missing") && (
+                      <button onClick={() => ai.openSettings("personal")}>
+                        {t("AI 设置")}
+                      </button>
+                    )}
                   <button
                     disabled={busy}
                     onClick={
@@ -521,7 +575,14 @@ export function ActivityDigest({
                           : () => void start(stale[0])
                     }
                   >
-                    {t(invalidConfig || !enabled ? "总结设置" : "重试")}
+                    {t(
+                      invalidConfig || !enabled
+                        ? "总结设置"
+                        : retryable &&
+                            (run.batches?.length || run.state === "stopped")
+                          ? "继续未完成部分"
+                          : "重试",
+                    )}
                   </button>
                 </div>
               )}
@@ -541,7 +602,11 @@ export function ActivityDigest({
                       : board.sections[id]?.cards.length;
                   const bad =
                     id !== "all" &&
-                    (failed.includes(id) || board.sections[id]?.stale);
+                    (failed.includes(id) ||
+                      board.sections[id]?.stale ||
+                      (!running &&
+                        (board.sections[id]?.partial ||
+                          (retryable && digestIssue(run).module === id))));
                   return (
                     <button
                       key={id}

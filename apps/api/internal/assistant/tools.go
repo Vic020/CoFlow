@@ -18,6 +18,7 @@ type Link struct {
 	URL   string `json:"url"`
 }
 type Action struct {
+	Retryable bool            `json:"retryable,omitempty"`
 	Available *bool           `json:"available,omitempty"`
 	DecidedAt *time.Time      `json:"decided_at,omitempty"`
 	ID        string          `json:"id"`
@@ -629,7 +630,7 @@ func (s *Service) validateAction(ctx context.Context, p identity.Principal, name
 	}
 	return nil
 }
-func (s *Service) execute(ctx context.Context, p identity.Principal, id, kind string, a ToolArgs) (any, error) {
+func (s *Service) execute(ctx context.Context, p identity.Principal, id, kind string, a ToolArgs, peers []workspace.AssistantMove) (any, error) {
 	p.SourceAgent = "CoFlow Assistant"
 	if kind != "propose_schedule" && kind != "propose_task_change" && kind != "propose_context" {
 		if e := s.validateAction(ctx, p, kind, a); e != nil {
@@ -657,8 +658,8 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, id, kind st
 			v["body"] = a.Body
 		case "withdraw-review":
 		case "move", "complete", "reopen":
-			v["board_revision"] = a.BoardRevision
-			v["column_id"] = a.ColumnID
+			move := taskMove(id, a)
+			return s.Workspace.ChangeTodoFromAssistant(ctx, p, move.TodoID, move.Input, peers...)
 		default:
 			return nil, invalid("不支持此任务操作")
 		}

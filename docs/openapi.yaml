@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.7.6
+  version: 0.7.7
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -1079,6 +1079,19 @@ paths:
         count and cards. Cards have id, title, summary, next, priority and visible sources.
         Cards with inaccessible evidence are omitted and their section is marked stale.
         Attention and Data include current snapshots. Reading never queues a model call.
+        A partial section contains the batches saved so far. A module with no successful
+        batch retains the prior section. The latest run belongs to the current workspace
+        membership and includes id, trigger, from, to, modules, current, done (number
+        processed), failed (module keys) and state (queued, running, done, partial,
+        failed or stopped). Optional saved counts completed or reused batches, tokens
+        includes earlier attempts on resume, and error contains a safe reason code.
+        Each optional batches entry has module, index (one-based), count (input items),
+        state (queued, running, done, failed or reused) and may have elapsed_ms, attempts,
+        tokens, events and error. Pending steps of a terminal run are inactive.
+        Error codes include timeout, network, http_NNN, output_length, invalid_summary,
+        invalid_response, task_tokens, usage_missing, config_changed, interrupted,
+        stopped and unknown. Older records can lack batch details and error codes.
+        Progress never includes provider text, generated cards or source material.
       parameters:
         - name: progress
           in: query
@@ -1122,10 +1135,13 @@ paths:
         Manual runs include changes through request time. When entry_due is true the
         browser may request entry=true with the saved model and no module, once per
         login. Duplicate entry requests and requests from older sessions have no effect.
-        To retry the latest partial or failed run, send its retry_id without entry or
+        To retry the latest partial, stopped or failed run, send its retry_id without entry or
         module. Only unfinished sections run again, with the original time boundaries.
-        Attention and Data still use current snapshots. The model receives bounded
-        excerpts and no tools. Failed sections keep the previous successful content.
+        Matching completed batches keep their card IDs and review state. Changed
+        evidence is reprocessed. Attention and Data still use current snapshots.
+        The model receives bounded excerpts and no tools. Personal output, token
+        and retry settings apply. Truncated or malformed cards allow at most one
+        compact regeneration within the retry allowance.
       requestBody:
         required: true
         content:
@@ -1137,11 +1153,30 @@ paths:
                 config_id: {type: string}
                 config_revision: {type: integer}
                 entry: {type: boolean, default: false}
-                retry_id: {type: string, description: ID of the current failed or partial run.}
+                retry_id: {type: string, description: "ID of the current failed, partial or stopped run."}
                 module: {type: string, enum: [attention, timeline, todo, calendar, context, discussion, data]}
       responses:
         '202': {description: Accepted. Read the private brief for progress.}
         '409': {description: Another brief is pending or running, or the retry is no longer current.}
+  /assistant/activity-digest/stop:
+    post:
+      security: [{sessionCookie: []}]
+      summary: Stop the signed-in member's queued or running Activity brief
+      description: |
+        Keeps committed batches. A request already sent to the model provider can
+        still incur charges. Its late response cannot overwrite a stopped run.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string, description: Current private run ID.}
+      responses:
+        '200': {description: Stopped. Use retry_id to continue unfinished work.}
+        '409': {description: No matching active run for this membership.}
   /assistant/activity-digest/review:
     put:
       security: [{sessionCookie: []}]
@@ -1541,7 +1576,7 @@ paths:
     post:
       operationId: confirmAssistantAction
       security: [{sessionCookie: []}]
-      description: Confirm or cancel an owned action. On successful execution, allow-session and always-allow also save approval for the same capability and target in the current conversation or workspace, respectively. Supported targets are a project for Todo creation or pending Context creation, and a task for rescheduling. Only newer proposals from eligible interactive turns use saved approval. Go reuses original services for object permissions, validation, revisions, history and stable action-derived idempotency. Task changes use the original task/board revisions; reassign resolves verified members, comments do not add implicit mentions. Schedule updates preserve deadline and completion; report status is progress. Repeat confirmations return durable results; cancelled actions never execute. Batch cards are independent actions, not one transaction. An execution validation/conflict failure is returned as state=failed with a safe result.error, not as success.
+      description: Confirm or cancel an owned action. On successful execution, allow-session and always-allow also save approval for the same capability and target in the current conversation or workspace, respectively. Supported targets are a project for Todo creation or pending Context creation, and a task for rescheduling. Only newer proposals from eligible interactive turns use saved approval. Go reuses original services for object permissions, validation, revisions, history and stable action-derived idempotency. Task moves, completions and reopenings require the original task revision. A newer board revision is accepted only when every increment matches a committed move of a different task from the same turn and original board revision. A legacy failed card with retryable=true in conversation history may be explicitly retried with decision=retry. This rechecks permissions and revisions without another model call. Ordinary confirmations never retry failed cards. Reassignment resolves verified members and comments do not add implicit mentions. Schedule updates preserve deadline and completion; report status is progress. Repeat confirmations return durable results; cancelled actions never execute. Batch cards are independent actions, not one transaction. An execution validation/conflict failure is returned as state=failed with a safe result.error, not as success.
       requestBody:
         required: true
         content:
@@ -1550,7 +1585,7 @@ paths:
               type: object
               required: [decision]
               properties:
-                decision: {type: string, enum: [confirm, cancel, allow-session, always-allow]}
+                decision: {type: string, enum: [confirm, cancel, allow-session, always-allow, retry]}
       responses:
         '200': {description: 'Action id, kind, title, payload, state (pending/done/failed/cancelled) and result. Only state=done proves execution.'}
         '404': {$ref: '#/components/responses/Error'}

@@ -135,7 +135,7 @@ func joinPieces(prefix, next string) string {
 
 // A text continuation cannot issue tools. A truncated function call is always
 // discarded, including any accompanying text; retry from verified evidence.
-func (s *Service) generate(ctx context.Context, c Config, key string, messages []message, ts []tool, b *Behavior, turn *Turn, round int, record func(RunEvent)) (string, []toolCall, []message, error) {
+func (s *Service) generate(ctx context.Context, c Config, key string, messages []message, ts []tool, b *Behavior, turn *Turn, round int, record func(RunEvent), validateJSON func(string, []toolCall) error) (string, []toolCall, []message, error) {
 	usage := ctx.Value(usageContext{}).(*Usage)
 	task, _ := ctx.Value(taskKey{}).(*execution)
 	prefix := ""
@@ -179,6 +179,29 @@ func (s *Service) generate(ctx context.Context, c Config, key string, messages [
 		}
 		if b.TaskTokens > 0 && delta == 0 && (len(calls) > 0 || truncated) {
 			return "", nil, nil, invalid(usageMissingMessage)
+		}
+		if validateJSON != nil {
+			// A partial structured answer is not safe to concatenate or display.
+			// Spend at most one remaining retry on a fresh, shorter object.
+			if !truncated {
+				err = validateJSON(text, calls)
+			}
+			if err == nil || compact || b.ModelRetries == 0 {
+				return text, nil, nil, err
+			}
+			if b.TaskTokens > 0 && delta == 0 {
+				return "", nil, nil, invalid(usageMissingMessage)
+			}
+			compact = true
+			b.ModelRetries--
+			turn.ModelRetries++
+			reason := "invalid_summary"
+			if truncated {
+				reason = "output_length"
+			}
+			record(RunEvent{Phase: "compact", Count: round, State: reason})
+			messages = append([]message{{"role": "system", "content": str(messages[0], "content") + " Return a fresh, complete JSON object with short nonempty values. Omit optional detail. No commentary, Markdown or tools."}}, messages[1:]...)
+			continue
 		}
 		if !truncated {
 			if prefix != "" && len(calls) > 0 {

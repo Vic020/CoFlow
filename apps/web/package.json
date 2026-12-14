@@ -1,6 +1,6 @@
 {
   "name": "@coflow/web",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "private": true,
   "type": "module",
   "scripts": {
@@ -23,6 +23,7 @@
     "clsx": "latest",
     "tailwind-merge": "latest",
     "react-markdown": "latest",
+    "remark-cjk-friendly": "2.3.4",
     "remark-gfm": "latest"
   },
   "devDependencies": {

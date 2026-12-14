@@ -32,6 +32,18 @@ export type DigestSection = {
   count: number;
   cards: DigestCard[];
   stale?: boolean;
+  partial?: boolean;
+};
+export type DigestBatch = {
+  module: Module;
+  index: number;
+  count: number;
+  state: "queued" | "running" | "done" | "reused" | "failed";
+  error?: string;
+  attempts?: number;
+  elapsed_ms?: number;
+  tokens?: number;
+  events?: { phase: string; state?: string; count: number }[];
 };
 export type DigestBoard = {
   login: string;
@@ -52,7 +64,11 @@ export type DigestBoard = {
   run: null | {
     id: string;
     trigger: "entry" | "login" | "manual" | "daily";
-    state: "queued" | "running" | "done" | "partial" | "failed";
+    state: "queued" | "running" | "done" | "partial" | "failed" | "stopped";
+    batches?: DigestBatch[];
+    error?: string;
+    tokens?: number;
+    saved?: number;
     from: string;
     to: string;
     done: number;
@@ -63,6 +79,40 @@ export type DigestBoard = {
   sections: Partial<Record<Module, DigestSection>>;
   reviewed: string[];
 };
+export type DigestRun = NonNullable<DigestBoard["run"]>;
+export type DigestStatus = Pick<
+  DigestRun,
+  "id" | "state" | "current" | "done" | "modules"
+>;
+export const digestStatuses = {
+  queued: "已排队",
+  running: "运行中",
+  done: "已完成",
+  failed: "失败",
+  partial: "部分完成",
+  stopped: "已停止",
+  reused: "沿用上次结果",
+};
+export function digestActive(run?: DigestStatus | null) {
+  return run?.state === "running" || run?.state === "queued";
+}
+export function digestIssue(run: DigestRun) {
+  const failed = run.batches?.filter((step) => step.state === "failed") ?? [];
+  const module = run.error
+    ? run.modules[run.done]
+    : (failed[0]?.module ?? run.failed?.[0]);
+  // Keep the banner short without attributing one batch's error to other modules.
+  const affected = new Set([
+    ...(run.failed ?? []),
+    ...failed.map((s) => s.module),
+  ]);
+  if (module) affected.delete(module);
+  return {
+    module,
+    code: run.error || failed[0]?.error || "unknown",
+    other: affected.size,
+  };
+}
 export type Tile = DigestCard & {
   module: Module;
   updated: string;

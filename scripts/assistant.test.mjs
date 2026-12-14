@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ReactMarkdown from "react-markdown";
+import { answerPlugins } from "../apps/web/lib/assistant-markdown.ts";
 import { defaultAIConfig, safeAssistantLink } from '../apps/web/lib/assistant.ts';
 import { publicDemoRequest } from '../apps/web/lib/public-demo.ts';
 const config=(id,scope,is_default,verified_at='2026-11-06')=>({id,scope,is_default,verified_at});
@@ -69,4 +73,60 @@ test('independent web configuration defaults and safe external source links', as
  assert.equal(safeWebSourceLink('https://api-docs.deepseek.com/zh-cn/guides/search/'),true);
  for(const url of ['javascript:alert(1)','http://example.com','https://user:pass@example.com','https://localhost./','https://127.1/','https://10.0.0.1/','https://site.example/?token=private'])assert.equal(safeWebSourceLink(url),false);
  await assert.rejects(publicDemoRequest('/assistant/chat',{method:'POST',body:JSON.stringify({web_enabled:true,message:'Search public docs'})}),/演示不连接/);
+});
+
+function renderAnswer(source) {
+  return renderToStaticMarkup(
+    createElement(ReactMarkdown, { remarkPlugins: answerPlugins }, source),
+  );
+}
+
+test("assistant prose keeps CJK emphasis, labels, line breaks and nested lists", () => {
+  const html = renderAnswer([
+    "本周**「演示」**已完成。",
+    "**待确认：**小屏阅读",
+    "",
+    "**下一步**",
+    "- 检查**表格（窄屏）**宽度",
+    "  - 复核列对齐",
+    "- [x] 完成预览",
+    "",
+    "1. 首项",
+    "2. 次项",
+  ].join("\r\n"));
+  assert.match(html, /<strong>「演示」<\/strong>/);
+  assert.match(html, /<br\/>\s*<strong>待确认：<\/strong>小屏阅读/);
+  assert.match(html, /class="ai-answer-label"><strong>下一步<\/strong>/);
+  assert.match(html, /<strong>表格（窄屏）<\/strong>/);
+  assert.equal((html.match(/<ul\b/g) || []).length, 2);
+  assert.match(html, /type="checkbox" disabled="" checked=""/);
+  assert.match(html, /<ol>\s*<li>首项<\/li>/);
+});
+
+test("assistant tables handle explicit cell breaks and escaped pipes", () => {
+  const html = renderAnswer([
+    "### Overview",
+    "",
+    "| Item | Value |",
+    "| --- | ---: |",
+    "| A\\|B | ~~old~~<br />new |",
+    "",
+    "> Review  ",
+    "> tomorrow",
+  ].join("\n"));
+  assert.match(html, /<h3>Overview<\/h3>/);
+  assert.match(html, /<td>A\|B<\/td>/);
+  assert.match(html, /text-align:right"><del>old<\/del><br\/>\s*new/);
+  assert.match(html, /<blockquote>\s*<p>Review<br\/>\s*tomorrow<\/p>/);
+});
+
+test("assistant formatting preserves literal code, including an open streaming fence", () => {
+  const source = "`**inline**`\n\n```txt\n  **literal**\n<br>\n";
+  for (const text of [source, source + "```"]) {
+    const html = renderAnswer(text);
+    assert.match(html, /<code>\*\*inline\*\*<\/code>/);
+    assert.match(html, /<pre><code class="language-txt">  \*\*literal\*\*\n&lt;br&gt;\n<\/code><\/pre>/);
+    assert.doesNotMatch(html, /<strong>|<br\/>/);
+  }
+  assert.doesNotMatch(renderAnswer("<script>alert(1)</script>"), /<script>/);
 });

@@ -134,6 +134,17 @@ func endpoint(raw string) (string, error) {
 var errAIEndpointNotPublic = errors.New("private AI endpoint refused")
 var errAIDNSLookup = errors.New("AI DNS lookup failed")
 
+// One transport per background job. Interactive requests, configuration
+// checks and external tools have their own shorter deadlines.
+func (s *Service) backgroundModel() (*Service, func()) {
+	if s.Client != nil {
+		return s, func() {}
+	}
+	model := *s
+	model.Client = boundedClient(3*time.Minute, 90*time.Second)
+	return &model, model.Client.CloseIdleConnections
+}
+
 func secureClient() *http.Client {
 	return boundedClient(22*time.Second, 20*time.Second)
 }

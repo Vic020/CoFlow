@@ -13,12 +13,14 @@ export type AIConfig = {
 };
 export type AIActionDecision =
   | "confirm"
+  | "retry"
   | "cancel"
   | "allow-session"
   | "always-allow";
 
 export type AIAction = {
   available?: boolean;
+  retryable?: boolean;
   decided_at?: string;
   id: string;
   kind: string;

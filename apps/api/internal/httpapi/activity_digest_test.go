@@ -228,3 +228,143 @@ func TestActivityDigestBeyondFeedLimits(t *testing.T) {
 		t.Fatal("changed regular feed", len(recent), err)
 	}
 }
+
+func TestActivityDigestBatchResumeAndStop(t *testing.T) {
+	owner, guest, repo := assistantFixture(t, "", nil)
+	ctx := t.Context()
+	const path = "/api/v1/assistant/activity-digest"
+	config := configureAI(owner, "personal")
+	revision := owner.call("GET", "/api/v1/assistant/configs", nil, 200)["items"].([]any)[0].(map[string]any)["revision"]
+	input := map[string]any{"config_id": config, "config_revision": revision, "module": "timeline"}
+	report := owner.call("POST", "/api/v1/reports", map[string]any{"title": "Synthetic evidence", "body": "Private sample", "source_id": store.ID()}, 200)
+	if _, err := repo.Pool().Exec(ctx, `INSERT INTO notifications(id,team_id,user_id,actor_id,report_id,kind,title,created_at)
+ SELECT 'event-'||i, team_id, author_id, author_id, id, 'own-report','Synthetic evidence',now()-i*interval '1 second'
+ FROM reports CROSS JOIN generate_series(1,48) i WHERE id=$1`, report["id"]); err != nil {
+		t.Fatal(err)
+	}
+	progress := func() map[string]any { return owner.call("GET", path+"?progress=1", nil, 200)["run"].(map[string]any) }
+	board := func() map[string]any { return owner.call("GET", path, nil, 200) }
+	section := func(b map[string]any) map[string]any {
+		return b["sections"].(map[string]any)["timeline"].(map[string]any)
+	}
+	calls := 0
+	var first any
+	client := &http.Client{Transport: modelTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		content, finish := `{"title":"Checkpoint","summary":"Verified sample","primary":"1"}`, "stop"
+		switch calls {
+		case 2, 3:
+			if calls == 2 {
+				run := progress()
+				data, _ := json.Marshal(run)
+				if run["saved"] != float64(1) || len(run["batches"].([]any)) != 3 || strings.Contains(string(data), "Synthetic evidence") || strings.Contains(string(data), "Checkpoint") {
+					t.Fatal("bad live progress", run)
+				}
+				part := section(board())
+				if part["partial"] != true {
+					t.Fatal("missing checkpoint")
+				}
+				first = part["cards"].([]any)[0].(map[string]any)["id"]
+				owner.call("PUT", path+"/review", map[string]any{"id": first, "read": true}, 200)
+			}
+			content, finish = `{"title":"never persist this fragment`, "length"
+		case 6:
+			stop := map[string]any{"id": progress()["id"]}
+			guest.call("POST", path+"/stop", stop, 409)
+			owner.call("POST", path+"/stop", stop, 200)
+			content = `{"title":"Late result","summary":"Ignore"}`
+		}
+		result, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": content}, "finish_reason": finish}}, "usage": map[string]any{"total_tokens": 10}})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(result)))}, nil
+	})}
+	s := assistant.Service{Identity: identity.New(repo.Pool()), Workspace: &workspace.Service{Pool: repo.Pool()}, Pool: repo.Pool(), Key: base64.StdEncoding.EncodeToString(make([]byte, 32)), Client: client}
+	owner.call("POST", path+"/run", input, 202)
+	if err := s.DigestTick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run := progress()
+	if calls != 4 || run["state"] != "partial" || run["saved"] != float64(2) || run["batches"].([]any)[1].(map[string]any)["error"] != "output_length" {
+		t.Fatal("invalid failure isolation", calls, run)
+	}
+	data, _ := json.Marshal(board())
+	for _, private := range []string{"never persist", "batch_key", "generation"} {
+		if strings.Contains(string(data), private) {
+			t.Fatal("unsafe progress", private)
+		}
+	}
+	retry := map[string]any{"config_id": config, "config_revision": revision, "retry_id": run["id"]}
+	owner.call("POST", path+"/run", retry, 202)
+	owner.call("POST", path+"/run", retry, 409)
+	if err := s.DigestTick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	complete := board()
+	after := progress()
+	if calls != 5 || after["state"] != "done" || after["to"] != run["to"] || after["from"] != run["from"] || after["tokens"] != float64(50) || after["batches"].([]any)[2].(map[string]any)["state"] != "reused" || section(complete)["count"] != float64(49) || section(complete)["partial"] == true || complete["reviewed"].([]any)[0] != first {
+		t.Fatal("unexpected reprocessing", calls, after)
+	}
+	owner.call("POST", path+"/run", input, 202)
+	if err := s.DigestTick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 6 || progress()["state"] != "stopped" || section(board())["updated"] != section(complete)["updated"] {
+		t.Fatal("stop did not fence late output", calls, progress())
+	}
+}
+
+func TestActivityDigestPersonalPolicyAndRevocation(t *testing.T) {
+	owner, _, repo := assistantFixture(t, "", nil)
+	ctx := t.Context()
+	const path = "/api/v1/assistant/activity-digest"
+	config := configureAI(owner, "personal")
+	revision := owner.call("GET", "/api/v1/assistant/configs", nil, 200)["items"].([]any)[0].(map[string]any)["revision"]
+	owner.call("POST", "/api/v1/reports", map[string]any{"title": "Draft plan", "body": "Ready for review", "source_id": store.ID()}, 200)
+	settings := owner.call("PATCH", "/api/v1/assistant/behavior", map[string]any{"model_retries": 2, "task_tokens": 10, "output_tokens": 1234}, 200)
+	initial := map[string]any{"module": "timeline", "config_id": config, "config_revision": revision}
+	progress := func() map[string]any { return owner.call("GET", path+"?progress=1", nil, 200)["run"].(map[string]any) }
+	calls := 0
+	client := &http.Client{Transport: modelTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		var data map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&data); err != nil || data["max_tokens"] != float64(1234) || data["tools"] != nil {
+			t.Fatal("invalid model options")
+		}
+		content := "missing summary"
+		if calls == 2 {
+			if _, err := repo.Pool().Exec(ctx, `UPDATE assistant_configs SET revision=revision+1 WHERE id=$1`, config); err != nil {
+				t.Fatal(err)
+			}
+			content = `{"title":"Late result","summary":"No longer authorized"}`
+		}
+		raw, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": content}}}, "usage": map[string]any{"total_tokens": 10}})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
+	})}
+	s := assistant.Service{Identity: identity.New(repo.Pool()), Workspace: &workspace.Service{Pool: repo.Pool()}, Pool: repo.Pool(), Key: base64.StdEncoding.EncodeToString(make([]byte, 32)), Client: client}
+	owner.call("POST", path+"/run", initial, 202)
+	if err := s.DigestTick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run := progress()
+	if calls != 1 || run["error"] != "task_tokens" || run["state"] != "failed" || run["tokens"] != float64(10) {
+		t.Fatal("repair ignored budget", calls, run)
+	}
+	retry := map[string]any{"config_id": config, "config_revision": revision, "retry_id": run["id"]}
+	owner.call("POST", path+"/run", retry, 202)
+	if err := s.DigestTick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || progress()["error"] != "task_tokens" {
+		t.Fatal("resume reset task budget")
+	}
+	settings["task_tokens"] = 0
+	owner.call("PATCH", "/api/v1/assistant/behavior", settings, 200)
+	retry["retry_id"] = progress()["id"]
+	owner.call("POST", path+"/run", retry, 202)
+	if err := s.DigestTick(ctx); err == nil {
+		t.Fatal("expected revoked permission")
+	}
+	b := owner.call("GET", path, nil, 200)
+	if calls != 2 || progress()["error"] != "config_changed" || len(b["sections"].(map[string]any)) != 0 {
+		t.Fatal("late result after revocation", calls, progress())
+	}
+}

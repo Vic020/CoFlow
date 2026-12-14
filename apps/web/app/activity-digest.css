@@ -182,3 +182,29 @@ html:has(.activity-digest), body:has(.activity-digest) { overflow:hidden; oversc
 
 @keyframes digest-depart { to { transform:translateX(-25%) rotate(-5deg); opacity:0; } }
 @keyframes digest-lift { from { transform:translate(3%,12px) rotate(2deg) scale(.97); opacity:0; } }
+
+.digest-log-toggle,.info-dialog.digest-run-dialog .modal-title,.digest-run-overview,.digest-run-list h3,.digest-run-dialog footer {
+ display:flex; align-items:center; gap:8px;
+}
+.digest-log-toggle { flex:none; color:var(--primary); font-weight:500; padding:3px 4px; border-radius:5px; }
+.digest-log-toggle:hover { background:#e9f5ef; }
+.info-dialog.digest-run-dialog { display:flex; flex-direction:column; width:min(560px,calc(100vw - 28px)); gap:14px; max-height:min(80dvh,700px); overflow:hidden; }
+.digest-run-dialog header p,.digest-run-overview,.digest-run-dialog footer small,.digest-run-list small,.digest-run-list p { font-size:12px; line-height:1.55; color:#5e7078; font-weight:400; }
+.digest-run-dialog header p { margin-top:6px; }
+.digest-run-overview { flex-wrap:wrap; gap:4px 14px; background:#f4f7f6; border-radius:7px; padding:9px 12px; }
+.digest-run-overview strong { color:#263e37; }
+.digest-run-list { overflow:auto; min-height:0; overscroll-behavior:contain; font-variant-numeric:tabular-nums; }
+.digest-run-list section { padding:10px 2px; }
+.digest-run-list section+section,.digest-run-dialog footer { border-top:1px solid var(--color-border); }
+.digest-run-list section h3 { margin:0; font-size:14px; font-weight:600; }
+.digest-run-list h3 small { margin-left:auto; }
+.digest-batch { margin:8px 0 0 23px; font-size:12px; color:#40545e; display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:8px; }
+.digest-batch small,.digest-batch p { grid-column:1/-1; overflow-wrap:anywhere; }
+.digest-run-list [data-state=running],.digest-run-list [data-state=done] svg,.digest-batch[data-state=reused] span+span { color:var(--primary); }
+.digest-run-list [data-state=failed],.digest-run-list p { color:#a34735; }
+.digest-run-dialog footer { justify-content:space-between; padding-top:12px; }
+.digest-run-dialog footer button { flex:none; }
+body:has(.activity-digest) .digest-task-float { display:none; }
+.digest-task-link { display:flex; gap:8px; align-items:center; padding:12px; border:1px solid var(--color-border); border-radius:8px; font-size:13px; }
+.digest-task-link:hover { background:#f5f8f7; }
+.digest-task-link span { color:var(--primary); margin-left:auto; font-size:12px; }
