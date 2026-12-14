@@ -2,6 +2,26 @@
 
 以下按验收时间倒序记录结果。各节的版本、发布状态和限制均以当次验收为准。
 
+## 0.8.0 CLI 协作、动态与审批回查（2026-12-15）
+
+[Release v0.8.0](https://github.com/Vic020/CoFlow/releases/tag/v0.8.0) 对应源码 `5bd1ad83d134c405bb52ee094739c73407ba0727`。[源码 CI](https://github.com/Vic020/CoFlow/actions/runs/49353943859) 的 Web、三组 Go 与 PostgreSQL 竞态检查、Linux 和 macOS CLI 共六项通过。源码 CI 和 CLI 打包的 macOS 作业首次均因未分配到托管构建机而取消，单独重跑后通过。
+
+| 范围 | 验收结果 |
+| --- | --- |
+| 本地回归 | 三组 Go 竞态测试覆盖 89 项 HTTP 用例。125 项 JavaScript 测试、6 项本地检查、7 项 Rust 测试及静态检查通过。桌面和窄屏检查覆盖延迟加载。 |
+| 隔离联调 | 合成成员验证动态与关注、收件箱、任务指派与排期、讨论、交付与验收。原凭证可回查网页执行、拒绝和失败结果。重复查询没有重复执行。 |
+| 升级与回退 | 在隔离 PostgreSQL 17 上从 0.7.7 升级到 0.8.0，保留迁移 028 回退应用后再升级。原会话、任务依赖、简报回链和日历记录均保留。 |
+| [CLI 附件](https://github.com/Vic020/CoFlow/actions/runs/49357590938) | 下载 Linux x64 和 macOS arm64 两份归档及对应 SHA-256 文件，校验均通过。在 Apple Silicon 临时目录试装并核对版本。 |
+| [镜像](https://github.com/Vic020/CoFlow/actions/runs/49357693898)与团队实例 | 核对源提交、版本和 linux/amd64 镜像摘要后部署。备份解码、配置元数据、28 项迁移、业务记录数量和备份定时器均通过检查。只读验收覆盖项目交接、变更、简报、任务与排期。未获动态权限的原凭证请求动态返回 403。 |
+| [Pages 部署](https://github.com/Vic020/CoFlow/actions/runs/49357651828)与[离线演示](https://vic020.github.io/CoFlow/) | 两站共 58 项 HTTP 检查通过，包含页面、匿名接口边界与下载文件。浏览器核对 CLI 指南和离线演示的简报详情、Context 阅读及提取选择、Activity 总结入口。演示未请求真实 API。 |
+
+本次上线未新增付费模型调用。GLM、OpenAI 和独立联网服务仍需真实配置验证。公开 Wiki 七组双语映射可用，首页和快速入门尚未反映 0.8 的审批流程。Projects 仍将 0.5、0.6 的历史条目列为待办。[动态与关注](https://github.com/Vic020/CoFlow/issues/8)和[审批回查](https://github.com/Vic020/CoFlow/issues/9)在核对时仍为打开状态。本次未修改这些外部记录。
+
+| 服务 | 部署镜像 |
+| --- | --- |
+| API | `ghcr.io/vic020/coflow-api@sha256:d782d651885162062ed9a83f8a941f59c26bec3ad99fc8980d6351d7077c0a5f` |
+| Web | `ghcr.io/vic020/coflow-web@sha256:33b6ca1d100ae48a614c46cbc18da4ee19c3acc085af14f4eb7748b2ebf85da5` |
+
 ## 0.8 开发版 CLI 与真实模型专项验证（2026-12-15）
 
 | 环境 | 验证路径 | 结果 |
