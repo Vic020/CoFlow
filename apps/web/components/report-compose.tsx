@@ -1,4 +1,5 @@
 "use client";
+import { taskLabel } from "@/lib/task-dates";
 
 import { useI18n } from "@/components/i18n-provider";
 import { useEffect, useState } from "react";
@@ -29,7 +30,7 @@ export function ReportCompose({
   onStale?: () => void;
   initialTodo?: Todo;
 }) {
-  const { t: tr } = useI18n();
+  const { timeZone, t: tr } = useI18n();
   const [title, setTitle] = useState(report?.title || ""),
     [body, setBody] = useState(report?.body || ""),
     [project, setProject] = useState(
@@ -195,7 +196,7 @@ export function ReportCompose({
               (t) =>
                 todoIds.includes(t.id) ||
                 !todoQuery ||
-                t.title.toLowerCase().includes(todoQuery.toLowerCase()),
+                taskLabel(t,timeZone).toLowerCase().includes(todoQuery.toLowerCase()),
             )
             .map((t) => (
               <div key={t.id}>
@@ -212,7 +213,7 @@ export function ReportCompose({
                       setOperationId(crypto.randomUUID());
                     }}
                   />
-                  {t.title}
+                  {taskLabel(t,timeZone)}
                 </label>
                 {todoIds.includes(t.id) && (
                   <select

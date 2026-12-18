@@ -1,9 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { digestActive, digestIssue, digestTiles, nextTile } from "../apps/web/lib/activity-digest.ts";
+import { digestActive, digestChatContext, digestIssue, digestTiles, nextTile } from "../apps/web/lib/activity-digest.ts";
 import { activityGroups, activityHref, activityTitle } from "../apps/web/lib/activity.ts";
 
 const edit = { id: "event", context_id: "doc", created_at: "2026-11-20T12:00:00Z", actor_id: "author", kind: "context", action: "context-edit", title: "First draft" };
+
+test("card chat sends just the chosen references without changing review state", () => {
+  const card = { id: "card", title: "private title", summary: "summary", next: "next", sources: [edit, { ...edit, id: "second" }] };
+  assert.deepEqual(digestChatContext({card,source:card.sources[1]}), {
+    page: "/inbox", digest_card: "card", digest_source: "second",
+  });
+  assert.equal(digestChatContext({card}).digest_source, "");
+  assert.equal(card.sources[0].id, "event");
+});
 
 test("legacy report and collaboration titles have one audience-neutral action", () => {
   assert.deepEqual(activityTitle({kind:"report", title:"简报已更新：原文"}), {label:"编辑简报", subject:"原文"});

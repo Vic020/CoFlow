@@ -100,7 +100,15 @@ html:has(.activity-digest), body:has(.activity-digest) { overflow:hidden; oversc
 .digest-source a { color:var(--primary); font-size:13px; }
 .digest-source a>span { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .digest-source a:hover { text-decoration:underline; }
-.digest-actions { justify-content:flex-end; flex:none; }
+.digest-actions { justify-content:flex-end; flex:none; flex-wrap:wrap; }
+.digest-tile-actions { display:flex; align-items:center; gap:10px; white-space:nowrap; }
+.digest-tile-actions .digest-chat { height:auto; padding-inline:2px; font-size:12px; }
+.digest-tile-actions .digest-chat svg { width:14px; height:14px; }
+.digest-card-foot:has(.digest-tile-actions) { flex-wrap:wrap; row-gap:2px; }
+.digest-card-foot .digest-count { white-space:nowrap; }
+.digest-review-actions { display:flex; align-items:center; gap:inherit; }
+.digest-actions .digest-chat { color:var(--primary); }
+.digest-actions button { white-space:nowrap; }
 .digest-actions .digest-success { margin-right:auto; font-size:12px; }
 .digest-empty { margin:auto; text-align:center; max-width:440px; color:#63717e; padding:10px; line-height:1.7; }
 .digest-empty h2 { font-weight:650; color:var(--foreground); font-size:18px; margin:12px auto 6px; }
@@ -126,7 +134,11 @@ html:has(.activity-digest), body:has(.activity-digest) { overflow:hidden; oversc
  .digest-deck[data-focus=true] .digest-card { padding:16px; gap:12px; width:96%; }
  .digest-actions { gap:4px; }
  .digest-actions .inline-flex { padding-inline:7px; gap:4px; }
- .digest-actions .digest-success { position:absolute; bottom:54px; background:white; }
+ .digest-actions .digest-success { font-size:11px; }
+}
+@container digest (max-width:450px){
+ .digest-actions .inline-flex { padding-inline:6px; font-size:12px; }
+ .digest-actions:has(>button:nth-of-type(2)) >button svg { display:none; }
 }
 @container digest (max-width:355px){
  .digest-actions button svg { display:none; }

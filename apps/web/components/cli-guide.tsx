@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { ArrowRight, Check, Copy, Download, Terminal } from "lucide-react";
 import { useState } from "react";
-import { DocsHeader } from "./docs-header";
+import { DocsHeader, ModuleSupportLink } from "./docs-header";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { publicDemo, repositoryURL } from "@/lib/runtime";
@@ -152,6 +152,16 @@ export function CLIGuide() {
                 </div>
                 <div>
                   <Terminal size={16} />
+                  <code>coflow milestone list --status active</code>
+                  <span>{t("查看里程碑与进度")}</span>
+                </div>
+                <div>
+                  <Terminal size={16} />
+                  <code>coflow help milestone</code>
+                  <span>{t("查看里程碑命令和权限")}</span>
+                </div>
+                <div>
+                  <Terminal size={16} />
                   <code>coflow help report upsert</code>
                   <span>{t("查看上报示例和权限要求")}</span>
                 </div>
@@ -166,6 +176,7 @@ export function CLIGuide() {
                   <span>{t("让 Agent 读取命令、参数和权限")}</span>
                 </div>
               </div>
+              <p>{t("里程碑命令需要支持 milestones-v1 的服务和0.8.1 或更新版 CLI。读取需单独申请 milestones:read，修改还需 milestones:write。")}</p>
               <p>{t("查看动态和收件箱需要 activity:read 和对应模块的读取权限。管理关注和标为已读还需要 activity:write。")}</p>
               <p>
                 {t(
@@ -180,6 +191,8 @@ export function CLIGuide() {
                 <a href={`${cliReference}/cli-commands.md`}>
                   {t("CLI 命令表")}
                 </a>
+                {" · "}
+                <ModuleSupportLink />
               </p>
             </section>
           </article>

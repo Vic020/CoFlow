@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.8.0
+  version: 0.8.1
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -22,7 +22,7 @@ paths:
               required: [client_id]
               properties:
                 client_id: {type: string, const: coflow-cli}
-                scope: {type: string, description: "Space-delimited Agent scopes. Defaults to module read scopes. Activity requires explicit activity:read with a module read. Add activity:write for follows and acknowledgements."}
+                scope: {type: string, description: "Space-delimited Agent scopes. Defaults to reports, todos, calendar and context reads. Request milestones:read and milestones:write explicitly. Activity requires explicit activity:read with a module read. Add activity:write for follows and acknowledgements."}
                 name: {type: string, default: CoFlow CLI}
                 days: {type: integer, minimum: 1, maximum: 30, default: 7}
                 team_id: {type: string, description: Optional expected workspace for authorization.}
@@ -854,7 +854,7 @@ paths:
     get:
       operationId: listWebConfigs
       security: [{sessionCookie: []}]
-      description: Independent search/fetch credentials. Lists the account's personal configurations across workspaces and the current team's shared configurations. Keys and encryption contexts are never returned. Team members may use shared configs; only admins edit them. Personal configs are usable/editable only by their owner. Default is scoped to account or team, separate from model settings.
+      description: Search and fetch configurations with a separate key or a same-scope DeepSeek model reference. Lists the account's personal configurations across workspaces and the current team's shared configurations. Keys and encryption contexts are never returned. Team members may use shared configs; only admins edit them. Personal configs are usable/editable only by their owner. Default is scoped to account or team, separate from model settings.
       responses:
         '200':
           description: Web service metadata and encryption readiness.
@@ -870,7 +870,7 @@ paths:
     post:
       operationId: createWebConfig
       security: [{sessionCookie: []}]
-      description: A valid matching draft verification proof is required. Saves an independent encrypted key; never copies a model key. Official provider endpoints only. No custom Base URL, background browsing or automatic provider fallback.
+      description: A valid matching draft verification proof is required. Saves an encrypted key or a link to a verified official DeepSeek configuration at the same scope. Linked keys are never copied. Official provider endpoints only. No custom Base URL, background browsing or automatic provider fallback.
       requestBody:
         required: true
         content:
@@ -890,7 +890,7 @@ paths:
     post:
       operationId: verifyWebConfigDraft
       security: [{sessionCookie: []}]
-      description: Sends one public search and one example.com fetch using the selected provider; charges may apply. Does not save a key or draft. Reuses an owned/editable saved key only for the same provider and expected revision. Returns verification_token and expires_at, valid for ten minutes and bound to config ID, revision, scope, provider, key and account (personal) or account/team (shared). Domain-separated from model verification. Saving a matching proof does not repeat requests.
+      description: Sends one public search and one example.com fetch using the selected provider; charges may apply. Does not save a key or draft. Reuses an owned/editable saved key only for the same provider and expected revision. Returns verification_token and expires_at, valid for ten minutes and bound to config ID, revision, scope, provider, key, linked model ID and verification time where applicable, and account (personal) or account/team (shared). Domain-separated from model verification. Saving a matching proof does not repeat requests.
       requestBody:
         required: true
         content:
@@ -918,7 +918,7 @@ paths:
     put:
       operationId: editWebConfig
       security: [{sessionCookie: []}]
-      description: Expected revision and ownership/admin permission required. Existing verification survives only a name/default edit with the same provider and key. New provider requires a new explicit key; connection changes require fresh proof. Revision changes invalidate in-flight browsing before saving the turn.
+      description: Expected revision and ownership/admin permission required. Existing verification survives only a name/default edit with the same provider and key. Changing provider, key or linked model requires a valid key source and fresh proof. Revision changes invalidate in-flight browsing before saving the turn.
       requestBody:
         required: true
         content:
@@ -1177,7 +1177,7 @@ paths:
                 login: {type: boolean, default: false}
                 entry: {type: boolean, default: false}
                 daily: {type: boolean, default: false}
-                clock: {type: string, description: Local 24-hour HH:mm}
+                clock: {type: string, description: "Local 24-hour HH:mm"}
                 zone: {type: string, description: IANA time zone}
                 revision: {type: integer, minimum: 0}
       responses:
@@ -1524,7 +1524,7 @@ paths:
               properties:
                 id: {type: string, minLength: 1, maxLength: 120}
                 stream: {type: boolean, description: Enable temporary text previews.}
-                chat: {type: object, description: Chat request with request_id equal to id.}
+                chat: {type: object, description: Chat request with request_id equal to id. The same per-request approval_mode as POST /assistant/chat is included in the immutable run input.}
                 sources:
                   type: array
                   minItems: 1
@@ -1565,7 +1565,7 @@ paths:
     post:
       operationId: assistantChat
       security: [{sessionCookie: []}]
-      description: Returns JSON by default, or SSE with Accept text/event-stream. Events start/progress/delta/done/error. Progress includes phase and count, plus safe tool and state labels for individual tool events. Deltas are temporary. Only done confirms the saved result. Provider supports Chat Completions and Responses text SSE; hidden reasoning is never emitted, split credentials are redacted, incomplete upstream streams are rejected. Continuation or compact regeneration after explicit output truncation may consume a configured retry and incur charges. No replay for ambiguous network outcomes. Verified accessible configuration required. History is server-owned and team/member isolated. New conversations derive a stable ID from request_id for uncertain-response recovery. Repeating request_id/message/web_enabled/web_config_id returns the saved turn; switching providers requires a new conversation. Read tools reuse current-team business services; write tools prepare drafts only, including task move/complete/reopen/reassign/comment via propose_task_change. read_handoff and read_changes resume scoped facts and original source links; read_workspace returns board_revision. No task write tool is available to background jobs. No business changes execute here. Fresh evidence advances the loop. Two stalled rounds or eight proposals trigger a tool-free summary. Output length defaults to the provider setting. This synchronous endpoint retains the 55-second deadline. Chat/verification limited to 10 requests per member/team/minute. Shared Go concurrency limited to 3. No platform credit or automatic provider fallback.
+      description: Returns JSON by default, or SSE with Accept text/event-stream. Events start/progress/delta/done/error. Progress includes phase and count, plus safe tool and state labels for individual tool events. Deltas are temporary. Only done confirms the saved result. Provider supports Chat Completions and Responses text SSE; hidden reasoning is never emitted, split credentials are redacted, incomplete upstream streams are rejected. Continuation or compact regeneration after explicit output truncation may consume a configured retry and incur charges. No replay for ambiguous network outcomes. Verified accessible configuration required. History is server-owned and team/member isolated. New conversations derive a stable ID from request_id for uncertain-response recovery. Repeating request_id/message/web_enabled/web_config_id/approval_mode returns the saved turn without executing pending drafts; switching providers requires a new conversation. Read tools reuse current-team business services; write tools prepare drafts only, including task move/complete/reopen/reassign/comment via propose_task_change. read_handoff and read_changes resume scoped facts and original source links; read_workspace returns board_revision. No task write tool is available to background jobs. Only eligible interactive turns may execute permitted drafts after saving the response, according to approval_mode. Fresh evidence advances the loop. Two stalled rounds or eight proposals trigger a tool-free summary. Output length defaults to the provider setting. This synchronous endpoint retains the 55-second deadline. Chat/verification limited to 10 requests per member/team/minute. Shared Go concurrency limited to 3. No platform credit or automatic provider fallback.
       parameters:
       - in: header
         name: X-CoFlow-Progress-Only
@@ -1584,8 +1584,13 @@ paths:
                 template_id: {type: string}
                 template_version: {type: integer}
                 parameters: {type: object, additionalProperties: {type: string}, description: Validated template parameters, pinned with the first turn.}
+                approval_mode:
+                  type: string
+                  enum: [ask, manual, auto]
+                  default: ask
+                  description: Per request. ask reuses matching saved approvals, manual requires individual confirmation, auto authorizes new one-off tasks, single schedule changes, new pending Context entries, and milestone creation or progress recording without batch plans. No new saved grants. All other actions require confirmation. Web, MCP, template, background jobs and follow-ups carrying a prior unanswered request do not use interactive auto-approval. Executed actions carry result.approval_mode of saved or auto.
                 mcp_ids: {type: array, maxItems: 3, items: {type: string}, description: Explicitly selected verified connections with approved read-only tools.}
-                web_enabled: {type: boolean, default: false, description: Explicit per-turn opt-in to the independent web_config_id; works across model providers. Rejected for background jobs. Three external requests maximum, no automatic retry or vendor fallback; identical successful calls cached within the turn. Fetch accepts only public HTTPS URLs returned by search or explicitly supplied this turn. Model keys are never used for browsing.}
+                web_enabled: {type: boolean, default: false, description: Explicit per-turn opt-in to the independent web_config_id; works across model providers. Rejected for background jobs. Three external requests maximum, no automatic retry or vendor fallback; identical successful calls cached within the turn. Fetch accepts only public HTTPS URLs returned by search or explicitly supplied this turn. Only an explicitly verified same-scope DeepSeek web link may use a model key.}
                 web_config_id: {type: string, description: Required when web_enabled is true. An accessible verified personal/account or current-team web configuration; ignored when web is disabled.}
                 request_id: {type: string, maxLength: 120}
                 message: {type: string, maxLength: 6000, description: Server also enforces a 6000-byte limit.}
@@ -1595,6 +1600,8 @@ paths:
                   description: Untrusted page/filter hints, never authorization or confirmed object existence; at most 1800 bytes encoded.
                   properties:
                     page: {type: string}
+                    digest_card: {type: string, description: Private Activity summary card for this interactive turn. The server resolves the current user's card and rechecks all sources. Does not mark it reviewed.}
+                    digest_source: {type: string, description: Optional highlighted activity ID within digest_card. A changed or unavailable reference prevents the model call.}
                     project: {type: string}
                     domain: {type: string}
                     member: {type: string}
@@ -1675,6 +1682,86 @@ paths:
       responses:
         '200': {description: The matching approval is absent.}
         '400': {$ref: '#/components/responses/Error'}
+  /milestones:
+    get:
+      operationId: listMilestones
+      security: [{sessionCookie: []}, {agentBearer: []}]
+      summary: List team milestones with live tasks, evidence, measurements and history
+      description: Requires milestones:read for Agents and the milestones-v1 capability. Source read scopes control links, IDs and source previews independently. Tokens see action history without raw request snapshots. Limited project or Todo grants cannot access milestones.
+      parameters:
+      - {name: project, in: query, schema: {type: string}}
+      - {name: id, in: query, schema: {type: string}}
+      - {name: status, in: query, schema: {type: string, enum: [active, done, archived]}}
+      responses:
+        '403': {description: Milestone read access required}
+        '200':
+          description: Newest first. Each item includes a full spec, current revision, status, periods, source projections, points, current value and history.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/MilestoneView'}}
+        '404': {description: Milestone unavailable in this team and project}
+    post:
+      operationId: changeMilestone
+      security: [{sessionCookie: []}, {agentBearer: []}]
+      summary: Create or change a milestone and its linked recurring tasks
+      description: |
+        Agents need milestones:read and milestones:write. Only the creator, assignee or a browser administrator can change an existing record. Only sessions or full team tokens can use this operation.
+        Supply expected_revision except on create. Retrying the identical operation_id and change returns the current projection. Changing the payload conflicts. Preview first with preview=true on a server advertising milestones-v1. Preview validates and rolls back the whole transaction, including generated tasks, notifications and operation receipt.
+        Bindings and point references require their source read scopes. Token edits retain omitted and unauthorized binding lists. Use bind/unbind for a single direct link. Plan, move, skip and restore also need todos:read/write and the required task permissions. A release milestone never triggers an actual release.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation_id, change]
+              properties:
+                operation_id: {type: string, minLength: 1, maxLength: 160}
+                preview: {type: boolean, default: false}
+                change: {$ref: '#/components/schemas/MilestoneChange'}
+      responses:
+        '200':
+          description: Current projection on commit or replay. Preview IDs are temporary.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - {$ref: '#/components/schemas/MilestoneView'}
+                - type: object
+                  required: [preview, milestone]
+                  properties:
+                    preview: {const: true}
+                    milestone: {$ref: '#/components/schemas/MilestoneView'}
+        '400': {description: Invalid plan, protected task, duplicate date or unavailable evidence}
+        '403': {description: No authorization}
+        '409': {description: Stale milestone or task revision, or conflicting operation ID}
+  /milestones/options:
+    get:
+      operationId: milestoneOptions
+      security: [{sessionCookie: []}, {agentBearer: []}]
+      parameters:
+      - {name: project, in: query, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Active tasks, calendar events, latest 200 reports and team-visible Context. Missing source read scopes appear in omitted_scopes.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MilestoneSources'}
+        '403': {description: Milestone read access required}
+  /milestones/links:
+    get:
+      operationId: milestoneLinks
+      security: [{sessionCookie: []}, {agentBearer: []}]
+      parameters:
+      - {name: project, in: query, required: true, schema: {type: string}}
+      - {name: kind, in: query, required: true, schema: {type: string, enum: [todo, report, event, context]}}
+      - {name: id, in: query, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Linked milestone IDs and labels in this project}
+        '403': {description: Milestone and source read access required}
   /calendar/reports:
     get:
       operationId: calendarReports
@@ -1715,7 +1802,7 @@ paths:
   /calendar/schedule:
     get:
       operationId: calendarSchedule
-      description: Requires todos:read or calendar:read. Combines only readable sources in a bounded date range. A task appears when its schedule overlaps OR its independent due_date is in range; it is returned once with both fields. Member means assignee. Counts and pagination use a common team-locked read and revision. Missing source scopes are reported in capabilities, never disguised as empty authorized sources.
+      description: Requires todos:read, calendar:read or milestones:read. Combines only readable sources in a bounded date range. A task appears when its schedule overlaps OR its independent due_date is in range; it is returned once with both fields. Member means assignee. Counts and pagination use a common team-locked read and revision. Missing source scopes are reported in capabilities, never disguised as empty authorized sources.
       parameters:
       - {$ref: '#/components/parameters/CalendarFrom'}
       - {$ref: '#/components/parameters/CalendarTo'}
@@ -1726,11 +1813,12 @@ paths:
       - {name: project, in: query, schema: {type: string}}
       - {name: domain, in: query, schema: {type: string}}
       - {name: member, in: query, schema: {type: string}}
-      - {name: kind, in: query, schema: {type: string, enum: [todo, phase, big_day, version]}}
+      - {name: kind, in: query, schema: {type: string, enum: [todo, phase, big_day, version, milestone]}}
+      - {name: milestone, in: query, schema: {type: string}, description: "Requires milestones:read. Limit results to one milestone and its readable linked work."}
       - {name: task_status, in: query, schema: {type: string, enum: [open, completed]}, description: Filters only tasks; independent planning nodes have no task completion state.}
       - {name: archived, in: query, schema: {type: boolean, default: false}, description: Include archived sources instead of active ones. Source details retain their original restore actions.}
       - {name: q, in: query, schema: {type: string, maxLength: 500}, description: Title substring.}
-      - {name: unscheduled, in: query, schema: {type: boolean}, description: Requires todos:read. Lists tasks with neither schedule nor due_date; the date range still bounds the query contract but does not exclude these undated tasks.}
+      - {name: unscheduled, in: query, schema: {type: boolean}, description: "Requires todos:read. Lists tasks with neither schedule nor due_date; the date range still bounds the query contract but does not exclude these undated tasks."}
       responses:
         '200':
           description: Stable source references, planning summaries and readable-source capabilities. No report bodies or independent task copies.
@@ -1879,7 +1967,7 @@ paths:
       operationId: getMetadata
       responses:
         '200':
-          description: Current authenticated member and team, members, projects, domains, role, mode and timezone. Requires reports:read, todos:read, calendar:read or context:read. Check agent_capabilities for activity-v1 and cli-requests-v1.
+          description: Current authenticated member and team, members, projects, domains, role, mode and timezone. Requires reports:read, todos:read, calendar:read, milestones:read or context:read. Check agent_capabilities for milestones-v1, activity-v1 and cli-requests-v1.
           content:
             application/json:
               schema:
@@ -2628,6 +2716,8 @@ paths:
                     - comments:write
                     - calendar:read
                     - calendar:write
+                    - milestones:read
+                    - milestones:write
                     - context:read
                     - context:write
                     - activity:read
@@ -3593,6 +3683,7 @@ components:
     WebConfig:
       type: object
       properties:
+        model_config_id: {type: string, description: Linked official DeepSeek config. Deleting or re-verifying the source invalidates web verification.}
         id: {type: string}
         name: {type: string}
         scope: {type: string, enum: [personal, team]}
@@ -3603,13 +3694,14 @@ components:
         editable: {type: boolean}
     WebConfigWrite:
       type: object
-      required: [name, scope, provider]
+      required: [scope, provider]
       properties:
         id: {type: string, description: Existing editable config ID for draft verification.}
-        name: {type: string, maxLength: 100}
+        name: {type: string, maxLength: 100, description: Optional display label. Defaults to the linked configuration name or provider name.}
+        model_config_id: {type: string, description: Send instead of api_key to use a verified same-scope official DeepSeek configuration. Include on edits to preserve the link.}
         scope: {type: string, enum: [personal, team]}
         provider: {type: string, enum: [tavily, deepseek, exa, firecrawl]}
-        api_key: {type: string, writeOnly: true, maxLength: 4096, description: Required for a new config or changed provider. Empty on edit reuses only an editable same-provider key.}
+        api_key: {type: string, writeOnly: true, maxLength: 4096, description: Required for new independent keys or changes to another independent provider. Empty on edit retains an existing independent key only for the same provider.}
         expected_revision: {type: integer, minimum: 1}
         is_default: {type: boolean}
         verification_token: {type: string, writeOnly: true, description: Matching transient proof; required for new or changed connections.}
@@ -3659,6 +3751,96 @@ components:
           end_at: {type: string, format: date-time}
           timezone: {type: string}
         additionalProperties: false
+    MilestoneSpec:
+      type: object
+      required: [title, kind, project_id, start, end]
+      properties:
+        title: {type: string}
+        kind: {type: string, enum: [release, goal, campaign]}
+        project_id: {type: string}
+        domain: {type: string}
+        assignee_id: {type: string}
+        start: {type: string, format: date}
+        end: {type: string, format: date, description: Inclusive last occurrence date}
+        version: {type: string, description: Unique within project for release milestones}
+        changelog: {type: string}
+        metric: {type: string, description: Required for goal and campaign}
+        unit: {type: string}
+        baseline: {type: number}
+        target: {type: number}
+        aggregate: {type: string, enum: [latest, sum], default: latest}
+        todo_ids: {type: [array, 'null'], items: {type: string}}
+        report_ids: {type: [array, 'null'], items: {type: string}}
+        context_ids: {type: [array, 'null'], items: {type: string}}
+        event_ids: {type: [array, 'null'], items: {type: string}}
+    MilestoneChange:
+      type: object
+      required: [action]
+      properties:
+        action: {type: string, enum: [create, edit, bind, unbind, checkin, plan, move, skip, restore, finish, archive, reopen]}
+        binding:
+          type: object
+          required: [kind, id]
+          description: Only for bind and unbind. Removes or adds one direct association without changing its source.
+          properties:
+            kind: {type: string, enum: [todo, event, report, context]}
+            id: {type: string}
+        id: {type: string}
+        expected_revision: {type: integer}
+        spec: {$ref: '#/components/schemas/MilestoneSpec'}
+        original: {type: string, format: date, description: Stable occurrence key when moving, skipping or restoring}
+        date: {type: string, format: date, description: New occurrence anchor when moving}
+        future: {type: boolean, description: Also move later unmodified occurrences}
+        task_revisions: {type: object, additionalProperties: {type: integer}}
+        edit_bindings: {type: boolean, description: Supply true to replace the full list of task links including legacy one-time batch tasks.}
+        point:
+          type: object
+          required: [date]
+          properties:
+            date: {type: string, format: date}
+            report_id: {type: string}
+            todo_id: {type: string, description: Optional linked Todo occurrence. The observation date remains fixed on reschedule.}
+            value: {type: [number, 'null']}
+            note: {type: string}
+        plan:
+          type: object
+          required: [dates, steps]
+          description: Explicit civil dates and a shared list of steps. Each date and step pair creates one Todo, up to 120 per batch.
+          properties:
+            dates: {type: array, minItems: 1, maxItems: 120, uniqueItems: true, items: {type: string, format: date}}
+            steps:
+              type: array
+              minItems: 1
+              maxItems: 12
+              items:
+                type: object
+                required: [title]
+                properties:
+                  title: {type: string}
+                  offset: {type: integer, minimum: -365, maximum: 365}
+                  assignee_id: {type: string}
+    MilestoneSources:
+      type: object
+      properties:
+        omitted_scopes: {type: array, items: {type: string}, description: Source read scopes unavailable to the caller}
+        todos: {type: array, items: {type: object}}
+        reports: {type: array, items: {type: object}}
+        events: {type: array, items: {type: object}}
+        contexts: {type: array, items: {type: object}}
+    MilestoneView:
+      allOf:
+      - {$ref: '#/components/schemas/MilestoneSpec'}
+      - {$ref: '#/components/schemas/MilestoneSources'}
+      - type: object
+        properties:
+          id: {type: string}
+          revision: {type: integer}
+          status: {type: string, enum: [active, done, archived]}
+          current: {type: number}
+          editable: {type: boolean}
+          periods: {type: array, items: {type: object}}
+          points: {type: array, items: {type: object}}
+          history: {type: array, items: {type: object}}
     CalendarItem:
       type: object
       properties:
@@ -3666,8 +3848,13 @@ components:
         id: {type: string}
         creator_id: {type: string, description: Original creator; source write permissions are still enforced by Go.}
         key: {type: string, description: Source-prefixed projection key; use id with the original source endpoint to mutate.}
-        source: {type: string, enum: [todo, event]}
-        kind: {type: string, enum: [todo, phase, big_day, version]}
+        source: {type: string, enum: [todo, event, milestone]}
+        kind: {type: string, enum: [todo, phase, big_day, version, milestone]}
+        milestones: {type: array, items: {type: object}, description: Session-only milestone references}
+        series_id: {type: string, description: Groups scheduled occurrences even without a milestone}
+        occurrence: {type: integer, minimum: 1}
+        follow_todo_id: {type: string, description: Projected occurrence ID for users with Todo read access}
+        series_step: {type: string}
         title: {type: string}
         project_id: {type: string}
         domains: {type: array, items: {type: string}}
@@ -3684,6 +3871,8 @@ components:
         body: {type: string, maxLength: 50000}
         kind: {type: string, enum: [phase, big_day, version], description: Required on create. big_day/version require a single date or instant.}
         schedule: {$ref: '#/components/schemas/Schedule'}
+        follow_todo_id: {type: string, description: "A scheduled recurring Todo occurrence from this project included in todo_ids. Phases follow the interval and points follow its start. Clear with an empty string to resume independent scheduling. Requires todos:read."}
+        follow_paused: {type: boolean, readOnly: true, description: Bound occurrence unavailable or unscheduled. Event hidden from the live schedule until resolved.}
         source_id: {type: string, maxLength: 160, description: Required on create; scoped to team/creator.}
         assignee_id: {type: string}
         project_id: {type: string}
@@ -4332,6 +4521,21 @@ components:
             type: string
             enum:
             - revoke
+    TodoRepeat:
+      type: object
+      required: [frequency, until]
+      description: >-
+        On create or edit, schedule 2 to 120 independent tasks in one operation starting
+        with the first schedule. Requires full task write permission. The first slot must
+        match. Future tasks start in the first open column. Civil dates and wall times
+        use the schedule time zone. Due dates shift by the same number of days.
+        Only the unmodified last slot can extend a series. No implicit rollover or
+        propagation of comments, reports, completion, or milestone bindings.
+      properties:
+        frequency: {type: string, enum: [daily, workday, weekly, biweekly, monthly, custom]}
+        until: {type: string, format: date, description: Inclusive end date within 10 years of the first slot}
+        weekdays: {type: array, uniqueItems: true, maxItems: 7, items: {type: integer, minimum: 0, maximum: 6}, description: Weekly or biweekly only. Sunday is zero and weeks begin Monday. Defaults to the first weekday.}
+        additional_dates: {type: array, uniqueItems: true, maxItems: 119, items: {type: string, format: date}, description: For custom only. Sorted dates after the first slot.}
     TodoInput:
       type: object
       description: >-
@@ -4353,6 +4557,7 @@ components:
         domains: {type: array, maxItems: 20, items: {type: string}}
         priority: {type: string, enum: [none, low, medium, high], default: none}
         due_date: {type: string, description: "Empty or YYYY-MM-DD date without an implicit time zone."}
+        repeat: {allOf: [{$ref: '#/components/schemas/TodoRepeat'}], writeOnly: true}
         schedule: {oneOf: [{$ref: '#/components/schemas/Schedule'}, {type: 'null'}], description: "Optional plan, independent of the deadline and workflow. Absent on edit preserves it; null clears it."}
         links: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/Link'}}
         report_ids: {type: array, maxItems: 20, items: {type: string}, description: "Optional source reports on create; requires reports:read."}
@@ -4376,6 +4581,14 @@ components:
           creator_id: {type: string}
           previous_column_id: {type: string}
           collaboration_id: {type: string}
+          recurrence:
+            type: object
+            readOnly: true
+            properties:
+              series_id: {type: string}
+              index: {type: integer, minimum: 1}
+              original: {type: string, format: date}
+              rule: {$ref: '#/components/schemas/TodoRepeat'}
           blocked: {type: boolean, readOnly: true, description: Derived current prerequisite status; absence means false. All completion paths retain guards.}
           allowed_actions: {type: array, readOnly: true, items: {type: string}, description: Current edit/move/schedule authority; does not grant token scope or dispatch agents.}
           unavailable_reports: {type: integer, readOnly: true, description: Count of deleted source reports without exposing their content.}

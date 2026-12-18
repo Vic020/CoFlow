@@ -119,6 +119,18 @@ export type Tile = DigestCard & {
   from: string;
   to: string;
 };
+export type DigestChat = { card: Tile; source?: ActivityEntry };
+
+// Keep unrelated page filters out of a card-scoped question. Only IDs
+// cross the wire. The server rechecks the card and its sources on each turn.
+export function digestChatContext({ card, source }: DigestChat) {
+  return {
+    page: "/inbox",
+    digest_card: card.id,
+    digest_source: source?.id || "",
+  };
+}
+
 export function digestTiles(
   board: DigestBoard,
   filter: Module | "all",

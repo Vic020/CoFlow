@@ -29,7 +29,21 @@ export type TodoReview = {
   decided_at?: string;
   decision_note?: string;
 };
+export type RepeatRule = {
+  frequency: "daily" | "workday" | "weekly" | "biweekly" | "monthly" | "custom";
+  until: string;
+  weekdays?: number[];
+  additional_dates?: string[];
+};
+export type Occurrence = {
+  series_id: string;
+  original: string;
+  index: number;
+  rule: RepeatRule;
+};
 export type Todo = {
+  repeat?: RepeatRule;
+  recurrence?: Occurrence;
   blockers?: {
     id: string;
     todo_id: string;

@@ -31,6 +31,7 @@ export function credentialCapabilities(scopes: readonly string[]) {
     reports,
     todos,
     collaboration: reports && todos,
+    milestones: has("milestones:read", "milestones:write"),
     calendar: has("calendar:read", "calendar:write"),
     context: has("context:read", "context:write"),
     comments: scopes.includes("comments:write"),

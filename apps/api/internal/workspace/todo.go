@@ -48,43 +48,45 @@ type TodoComment struct {
 	Deleted   bool      `json:"deleted"`
 }
 type Todo struct {
-	AllowedActions     []string      `json:"allowed_actions,omitempty"`
-	Blockers           []TodoBlocker `json:"blockers,omitempty"`
-	Blocked            bool          `json:"blocked,omitempty"`
-	Review             *TodoReview   `json:"review,omitempty"`
-	UnavailableReports int           `json:"unavailable_reports"`
-	ID                 string        `json:"id"`
-	SourceID           string        `json:"source_id"`
-	CreatorID          string        `json:"creator_id"`
-	Title              string        `json:"title"`
-	Body               string        `json:"body"`
-	ColumnID           string        `json:"column_id"`
-	PreviousColumnID   string        `json:"previous_column_id"`
-	AssigneeID         string        `json:"assignee_id"`
-	ProjectID          string        `json:"project_id"`
-	Domains            []string      `json:"domains"`
-	Priority           string        `json:"priority"`
-	DueDate            string        `json:"due_date"`
-	Schedule           *Schedule     `json:"schedule"`
-	Links              []store.Link  `json:"links"`
-	ReportIDs          []string      `json:"report_ids"`
-	CollaborationID    string        `json:"collaboration_id"`
-	Agent              string        `json:"agent"`
-	Model              string        `json:"model"`
-	Revision           int           `json:"revision"`
-	Archived           bool          `json:"archived"`
-	Position           int           `json:"position"`
-	CompletedAt        *time.Time    `json:"completed_at"`
-	CreatedAt          time.Time     `json:"created_at"`
-	UpdatedAt          time.Time     `json:"updated_at"`
-	Comments           []TodoComment `json:"comments"`
-	History            []TodoEvent   `json:"history"`
+	Recurrence         *TodoOccurrence `json:"recurrence,omitempty"`
+	AllowedActions     []string        `json:"allowed_actions,omitempty"`
+	Blockers           []TodoBlocker   `json:"blockers,omitempty"`
+	Blocked            bool            `json:"blocked,omitempty"`
+	Review             *TodoReview     `json:"review,omitempty"`
+	UnavailableReports int             `json:"unavailable_reports"`
+	ID                 string          `json:"id"`
+	SourceID           string          `json:"source_id"`
+	CreatorID          string          `json:"creator_id"`
+	Title              string          `json:"title"`
+	Body               string          `json:"body"`
+	ColumnID           string          `json:"column_id"`
+	PreviousColumnID   string          `json:"previous_column_id"`
+	AssigneeID         string          `json:"assignee_id"`
+	ProjectID          string          `json:"project_id"`
+	Domains            []string        `json:"domains"`
+	Priority           string          `json:"priority"`
+	DueDate            string          `json:"due_date"`
+	Schedule           *Schedule       `json:"schedule"`
+	Links              []store.Link    `json:"links"`
+	ReportIDs          []string        `json:"report_ids"`
+	CollaborationID    string          `json:"collaboration_id"`
+	Agent              string          `json:"agent"`
+	Model              string          `json:"model"`
+	Revision           int             `json:"revision"`
+	Archived           bool            `json:"archived"`
+	Position           int             `json:"position"`
+	CompletedAt        *time.Time      `json:"completed_at"`
+	CreatedAt          time.Time       `json:"created_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
+	Comments           []TodoComment   `json:"comments"`
+	History            []TodoEvent     `json:"history"`
 }
 type TodoReplay struct {
 	Hash   string          `json:"hash"`
 	Result json.RawMessage `json:"result"`
 }
 type TodoBoard struct {
+	Milestones         []Milestone           `json:"milestones,omitempty"`
 	Contexts           []ContextEntry        `json:"contexts,omitempty"`
 	Delegations        []Delegation          `json:"delegations,omitempty"`
 	CalendarEvents     []CalendarEvent       `json:"calendar_events,omitempty"`
@@ -101,6 +103,7 @@ type TodoMemory struct {
 	board *TodoBoard
 }
 type TodoInput struct {
+	Repeat *RepeatRule                `json:"repeat,omitempty"`
 	Fields map[string]json.RawMessage `json:"-"`
 	Todo
 	ExpectedRevision int      `json:"expected_revision"`
@@ -163,6 +166,7 @@ func (s *Service) todoTransaction(ctx context.Context, p identity.Principal, fn 
 		raw, _ := json.Marshal(s.TodoDemo.board)
 		var b TodoBoard
 		_ = json.Unmarshal(raw, &b)
+		b.recoverSeries()
 		if err := fn(nil, &b); err != nil {
 			return err
 		}
@@ -197,6 +201,7 @@ func loadTodoBoard(ctx context.Context, tx pgx.Tx, team string) (*TodoBoard, err
 	}
 	var b TodoBoard
 	err = json.Unmarshal(raw, &b)
+	b.recoverSeries()
 	if b.Operations == nil {
 		b.Operations = map[string]TodoReplay{}
 	}
@@ -271,6 +276,7 @@ func (s *Service) TodoBoard(ctx context.Context, p identity.Principal) (TodoBoar
 		out.CalendarEvents = nil
 		out.CalendarOperations = nil
 		out.Contexts = nil
+		out.Milestones = nil
 		out.Delegations = nil
 		if p.LimitedGrant() {
 			out.History = nil
@@ -601,7 +607,14 @@ func (s *Service) CanRetryAssistantMove(ctx context.Context, p identity.Principa
 }
 
 func (s *Service) changeTodo(ctx context.Context, p identity.Principal, id string, in TodoInput, fromAssistant bool, peers ...AssistantMove) (Todo, error) {
+	if in.Recurrence != nil {
+		return Todo{}, identity.Invalid("期次由系统分配")
+	}
+	if in.Repeat != nil && (p.LimitedGrant() || (in.Action != "" && in.Action != "edit")) {
+		return Todo{}, identity.Denied("无权执行周期排期")
+	}
 	operation := todoOperation(id, in, fromAssistant)
+	var dates []string
 	var out Todo
 	err := s.todoTransaction(ctx, p, func(tx pgx.Tx, b *TodoBoard) error {
 		if p.LimitedGrant() {
@@ -681,6 +694,12 @@ func (s *Service) changeTodo(ctx context.Context, p identity.Principal, id strin
 			}
 			if err = validateTodo(ctx, tx, p, b, &t, nil); err != nil {
 				return err
+			}
+			if in.Repeat != nil {
+				dates, err = prepareRepeat(b, p, &t, *in.Repeat)
+				if err != nil {
+					return err
+				}
 			}
 			b.Tasks = append(b.Tasks, t)
 			v := &b.Tasks[len(b.Tasks)-1]
@@ -843,6 +862,15 @@ func (s *Service) changeTodo(ctx context.Context, p identity.Principal, id strin
 				if err = validateTodo(ctx, tx, p, b, &candidate, t); err != nil {
 					return err
 				}
+				if in.Repeat != nil {
+					if !todoWrite(p, *t) {
+						return identity.Denied("无权维护此任务")
+					}
+					dates, err = prepareRepeat(b, p, &candidate, *in.Repeat)
+					if err != nil {
+						return err
+					}
+				}
 				*t = candidate
 			default:
 				return identity.Invalid("任务操作无效")
@@ -902,7 +930,16 @@ func (s *Service) changeTodo(ctx context.Context, p identity.Principal, id strin
 				}
 			}
 		}
+		if len(dates) > 0 {
+			if err = appendOccurrences(ctx, tx, b, p, out, dates); err != nil {
+				return err
+			}
+		}
 		out.Blocked = blocked(b, out)
+		// Legacy planned tasks can have null discussions. Match GetTodo on writes.
+		if out.Comments == nil {
+			out.Comments = []TodoComment{}
+		}
 		if p.LimitedGrant() {
 			out.History = nil
 			out.Blockers = nil
@@ -1072,6 +1109,7 @@ func (s *Service) ChangeTodoColumn(ctx context.Context, p identity.Principal, id
 		out.CalendarEvents = nil
 		out.CalendarOperations = nil
 		out.Contexts = nil
+		out.Milestones = nil
 		out.Delegations = nil
 		saveTodoReplay(b, p, in.OperationID, struct {
 			ID    string

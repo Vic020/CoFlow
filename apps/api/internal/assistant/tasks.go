@@ -81,6 +81,9 @@ func (s *Service) SubmitTask(ctx context.Context, p identity.Principal, session 
 	progress := TaskProgress{ID: in.ID, Kind: "context"}
 	var configID string
 	if c := in.Chat; c != nil {
+		if err := c.normalizeApproval(); err != nil {
+			return empty, err
+		}
 		if c.RequestID != in.ID || strings.TrimSpace(c.Message) == "" || len(c.Message) > 6000 {
 			return empty, invalid("请输入简短的请求")
 		}

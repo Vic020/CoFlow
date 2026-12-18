@@ -11,7 +11,7 @@ import Link from "next/link";
 import { ArrowRight, Check, Copy, Download } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { DocsHeader } from "./docs-header";
+import { DocsHeader, ModuleSupportLink } from "./docs-header";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { publicBasePath, repositoryURL, publicDemo } from "@/lib/runtime";
@@ -157,8 +157,9 @@ function SkillShowcase({ files }: { files: SkillFile[] }) {
       </ul>
       <p className="docs-skill-note">
         {t(
-          "以下展示本实例提供的 Skill 入口与参考文件。更新时请一并替换。",
-        )}
+          "Skill 单独编号，更新时请一并替换入口和参考文件。",
+        )}{" "}
+        <ModuleSupportLink />
       </p>
       <p className="docs-skill-note">
         {t(

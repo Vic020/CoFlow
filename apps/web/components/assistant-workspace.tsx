@@ -1,4 +1,7 @@
 "use client";
+import { modules as digestModules } from "@/lib/activity-digest";
+import { ChangeSummary } from "./milestone-workspace";
+import { actions as msActions } from "@/lib/milestone";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AssistantAnswer, Markdown } from "./markdown";
@@ -20,6 +23,11 @@ import {
   X,
   History,
   FileText,
+  ShieldCheck,
+  Sparkles,
+  ScanSearch,
+  ArrowRight,
+  Zap,
   Globe,
 } from "lucide-react";
 import {
@@ -46,15 +54,63 @@ import {
   safeAssistantLink,
   safeWebSourceLink,
   webProviders,
+  webConfigLabel,
   templateTitle,
   type AIAction,
   type AIActionDecision,
+  type AIApprovalMode,
 } from "@/lib/assistant";
 import { request } from "@/lib/types";
 import { RunDetails, RunSteps } from "./assistant-run";
 import { AssistantOperations } from "./assistant-operations";
 import { operationActive } from "@/lib/ai-operations";
 import { publicDemo } from "@/lib/runtime";
+
+function ApprovalModeMenu() {
+  const ai = useAssistant();
+  const { t } = useI18n();
+  const options = [
+    {
+      value: "ask",
+      label: t("按需审批"),
+      description: t("沿用已保存的授权，其他变更先预览。"),
+    },
+    {
+      value: "manual",
+      label: t("逐次审批"),
+      description: t("每项变更都需确认，暂不使用已保存的授权。"),
+    },
+    {
+      value: "auto",
+      label: t("自动放过"),
+      description: t(
+        "本对话可直接新建单次任务、调整单次排期、新建 Context 草稿、创建里程碑和记录进展。其他变更仍需确认。",
+      ),
+    },
+  ] satisfies { value: AIApprovalMode; label: string; description: string }[];
+  const Icon = ai.approvalMode === "auto" ? Zap : ShieldCheck;
+  return (
+    <div className="ai-approval-mode" data-mode={ai.approvalMode}>
+      <Icon size={14} aria-hidden="true" />
+      <SelectMenu
+        label={t("审批模式")}
+        value={ai.approvalMode}
+        onChange={(mode) => ai.setApprovalMode(mode as AIApprovalMode)}
+        options={options}
+        disabled={ai.busy || ai.approvalLocked}
+      />
+      {ai.approvalLocked && (
+        <small>
+          {ai.template
+            ? t("模板对话需逐次确认")
+            : ai.webEnabled || ai.mcpIDs.length
+              ? t("使用联网或 MCP 时需逐次确认")
+              : t("当前对话需逐次确认")}
+        </small>
+      )}
+    </div>
+  );
+}
 
 export function AssistantWorkspace({ compact = false }: { compact?: boolean }) {
   const ai = useAssistant(),
@@ -154,11 +210,20 @@ export function AssistantWorkspace({ compact = false }: { compact?: boolean }) {
     </div>
   );
 }
+const reviewPrompts = [
+  { title: "展开细节", Icon: ScanSearch, prompt: "请从当前来源开始核对这张卡片，展开关键细节，给出原始依据，并标明仍待核实的内容。" },
+  { title: "重新总结", Icon: FileText, prompt: "请重新查看这张卡片的来源和后续变化，用最新事实简要总结进展、风险和缺口，标明哪些结论有变化。" },
+  { title: "布置任务", Icon: ListChecks, prompt: "请核对这张卡片关联的项目和已有任务，复用已有任务，为缺少的工作准备 Todo 草稿并列出验收标准。负责人或时间不明确时先问我。" },
+  { title: "推进下一步", Icon: ArrowRight, prompt: "请核对这张卡片里的任务、排期和最近进展，按优先级给出下一步，指出阻塞和需要我决定的事项。" },
+];
+
 function AssistantChat({ compact = false }: { compact?: boolean }) {
   const ai = useAssistant(),
     auth = useAuth(),
     { t: tr, date } = useI18n();
-  const { input, setInput } = ai;
+  const { input, setInput, digestChat } = ai;
+  const card = digestChat?.card;
+  const source = digestChat?.source;
   const [switchTo, setSwitchTo] = useState<string | null>(null),
     [reset, setReset] = useState(false);
   const end = useRef<HTMLDivElement>(null);
@@ -183,6 +248,20 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
       behavior: ai.streamed ? "auto" : "smooth",
     });
   }, [ai.turns.length, ai.busy, ai.streamed]);
+  const reviewChoices = card && enabled && !ai.busy && (
+    <div className="ai-review-choices">
+      {reviewPrompts.map(({title, Icon, prompt}) => (
+        <button type="button" key={title} onClick={() => {
+          const replace = !input.trim() || reviewPrompts.some((p) => tr(p.prompt) === input);
+          const next = replace ? tr(prompt) : input.trimEnd() + "\n" + tr(prompt);
+          if (next.length <= 2000) setInput(next);
+          textarea.current?.focus();
+        }}>
+          <Icon size={15} />{tr(title)}
+        </button>
+      ))}
+    </div>
+  );
   const prompts = [
     {
       title: "查看项目进度",
@@ -287,7 +366,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
                 .filter((c) => c.verified_at)
                 .map((c) => ({
                   value: c.id,
-                  label: `${tr(c.scope === "team" ? "团队共用" : "个人")} · ${c.name} · ${webProviders.find((p) => p.id === c.provider)?.name || c.provider}`,
+                  label: `${tr(c.scope === "team" ? "团队共用" : "个人")} · ${webConfigLabel(c)}`,
                 }))}
             />
           )}
@@ -384,14 +463,42 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
           {tr("会话已归档，取消归档后继续。")}
         </small>
       )}
+      {card && (
+        <div className="ai-review-reference">
+          <Sparkles size={15} />
+          <span title={[card.title, source?.title].filter(Boolean).join(" · ")}>
+            {tr("AI 总结")} · {tr(digestModules[card.module])}
+            {ai.turns.length || ai.pending ? " · " + card.title : ""}
+          </span>
+          <button type="button" disabled={ai.busy} onClick={ai.detachDigest} title={tr("移除总结卡片")} aria-label={tr("移除总结卡片")}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
       <div className="ai-messages">
         {!ai.turns.length && !ai.busy && !ai.pending && (
           <div className="ai-welcome">
-            <div className="ai-welcome-mark">
-              <MessageSquare size={25} />
-            </div>
-            <h2>{tr("一起推进工作")}</h2>
-            <p>{tr("查进度、排时间、整理交付。")}</p>
+            {card ? (
+              <div className="ai-review-intro">
+                <h2>{card.title}</h2>
+                <p>{card.summary}</p>
+                {source && (
+                  <small>
+                    {tr("来源 {index}/{count}", {
+                      index: card.sources.findIndex((item) => item.id === source.id) + 1,
+                      count: card.sources.length,
+                    })}
+                    {" · "}{source.kind === "data" ? tr("查看数据统计") : source.kind === "assistant" ? tr("查看 AI 助手") : source.title}
+                  </small>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="ai-welcome-mark"><MessageSquare size={25} /></div>
+                <h2>{tr("一起推进工作")}</h2>
+                <p>{tr("查进度、排时间、整理交付。")}</p>
+              </>
+            )}
             {!ai.ready ? (
               <Loader2 className="animate-spin" size={18} />
             ) : !enabled ? (
@@ -411,7 +518,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
                   {tr(ai.configs.length ? "管理 AI 配置" : "配置个人 AI 服务")}
                 </Button>
               </div>
-            ) : (
+            ) : card ? reviewChoices : (
               <div className="ai-quick-tasks">
                 {prompts.map(({ title, caption, Icon, prompt }) => (
                   <button
@@ -568,7 +675,9 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
             <p role="alert" className="error-text">
               {tr(chatErrorLabel(ai.error))}
             </p>
-            {ai.pending && !ai.busy && (
+            {ai.pending && !ai.busy && (ai.retryModeChanged ? (
+              <small>{tr("重试需切回原审批模式，也可以发送新请求。")}</small>
+            ) : (
               <Button
                 size="sm"
                 variant="outline"
@@ -576,9 +685,10 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
               >
                 {tr("重试")}
               </Button>
-            )}
+            ))}
           </div>
         )}
+        {ai.turns.length > 0 && !ai.pending && reviewChoices}
         <div ref={end} />
       </div>
       <form
@@ -595,12 +705,12 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
           ref={textarea}
           aria-label={tr("向 AI 助手提问")}
           placeholder={tr(
-            enabled ? "告诉我你想推进什么…" : "接入 AI 服务后开始对话",
+            !enabled ? "接入 AI 服务后开始对话" : card ? "围绕这张卡片继续提问…" : "告诉我你想推进什么…",
           )}
           value={input}
           disabled={!enabled}
           maxLength={2000}
-          rows={2}
+          rows={card ? 3 : 2}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
             if (
@@ -618,7 +728,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
           }}
         />
         <div className="ai-composer-footer">
-          <small>{tr("业务变更先预览，确认后执行")}</small>
+          <ApprovalModeMenu />
           {ai.busy ? (
             <Button
               size="icon"
@@ -704,7 +814,7 @@ function ActionCard({
     [body, setBody] = useState(action.payload.body || ""),
     [error, setError] = useState("");
   const { mode } = useAuth();
-  const canRemember =
+  const canRemember = !action.payload.repeat_dates?.length &&
     mode === "team" &&
     ((action.kind === "propose_todo" && !!action.payload.project_id) ||
       (action.kind === "propose_schedule" && !!action.payload.todo_id) ||
@@ -738,6 +848,7 @@ function ActionCard({
         })}`
       : "";
   const labels: Record<string, string> = {
+    propose_milestone: msActions[action.payload.milestone?.action||""]||"Milestone",
     propose_context: "记录到 Context",
     propose_todo: "新建任务",
     propose_schedule: "调整排期",
@@ -745,7 +856,7 @@ function ActionCard({
     propose_task_change: "推进任务",
   };
   const target = action.result?.id
-    ? action.kind === "propose_context"
+    ? action.kind==="propose_milestone"?"/milestone?filters=1&id="+action.result.id:action.kind === "propose_context"
       ? `/context?context=${action.result.id}`
       : action.kind === "propose_report"
         ? `/?report=${action.result.id}`
@@ -768,7 +879,9 @@ function ActionCard({
               done:
                 action.result?.approval_mode === "saved"
                   ? "已按授权自动执行"
-                  : "已执行",
+                  : action.result?.approval_mode === "auto"
+                    ? "已自动执行"
+                    : "已执行",
               cancelled: "已取消",
               failed: "执行失败",
             }[action.state],
@@ -821,6 +934,7 @@ function ActionCard({
       ) : (
         <>
           <strong>{action.title}</strong>
+          {action.payload.milestone&&<ChangeSummary change={action.payload.milestone}/>}
           <small className="ai-action-context">
             {action.payload.project_name || tr("未归属")}
             {action.kind !== "propose_task_change" && action.payload.column_name
@@ -877,6 +991,10 @@ function ActionCard({
           {action.payload.body && (
             <p className="ai-draft-body">{action.payload.body}</p>
           )}
+          {action.payload.repeat_dates?.length ? <details className="repeat-preview">
+            <summary>{tr("周期任务")} · {action.payload.repeat_dates.length} · {action.payload.repeat_dates[0]} — {action.payload.repeat_dates.at(-1)}</summary>
+            <div>{action.payload.repeat_dates.map(d=><time key={d}>{d}</time>)}</div>
+          </details>:null}
           {schedule && (
             <p className="ai-schedule-range">
               <ScheduleText value={schedule} />

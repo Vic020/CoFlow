@@ -122,7 +122,7 @@ export function SharedFilterProvider({ children }: { children: ReactNode }) {
       update,
       href: (href: string) => sharedFilterURL(href, state.current.filters),
       reporter:
-        path.replace(/\/$/, "") !== "/todo" &&
+        path.replace(/\/$/, "") !== "/todo" && path.replace(/\/$/, "") !== "/milestone" &&
         (path.replace(/\/$/, "") !== "/calendar" ||
           calendarPresentation(search).source === "reports"),
     }),

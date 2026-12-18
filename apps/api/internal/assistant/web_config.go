@@ -13,17 +13,19 @@ import (
 )
 
 type WebConfig struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Scope      string     `json:"scope"`
-	Provider   string     `json:"provider"`
-	Revision   int        `json:"revision"`
-	Default    bool       `json:"is_default"`
-	VerifiedAt *time.Time `json:"verified_at"`
-	Editable   bool       `json:"editable"`
-	secret     []byte
-	owner      *string
-	team       *string
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	Scope           string     `json:"scope"`
+	Provider        string     `json:"provider"`
+	Revision        int        `json:"revision"`
+	Default         bool       `json:"is_default"`
+	VerifiedAt      *time.Time `json:"verified_at"`
+	Editable        bool       `json:"editable"`
+	ModelConfigID   string     `json:"model_config_id,omitempty"`
+	modelVerifiedAt *time.Time
+	secret          []byte
+	owner           *string
+	team            *string
 }
 type WebConfigInput struct {
 	WebConfig
@@ -32,11 +34,20 @@ type WebConfigInput struct {
 	VerificationToken string `json:"verification_token"`
 }
 
-const webConfigCols = `id,name,provider,revision,is_default,verified_at,secret,team_id,owner_id`
+// A model rename preserves its verification. Rotation, revocation and deletion
+// invalidate the linked verification without removing the user's web settings.
+const webVerifiedSQL = `CASE WHEN model_config_id IS NULL OR EXISTS (
+ SELECT 1 FROM assistant_configs src
+ WHERE src.id=assistant_web_configs.model_config_id AND src.provider='deepseek'
+ AND src.team_id IS NOT DISTINCT FROM assistant_web_configs.team_id
+ AND src.owner_id IS NOT DISTINCT FROM assistant_web_configs.owner_id
+ AND src.verified_at=assistant_web_configs.model_verified_at
+) THEN verified_at END`
+const webConfigCols = `id,name,provider,revision,is_default,` + webVerifiedSQL + `,secret,team_id,owner_id,COALESCE(model_config_id,''),model_verified_at`
 
 func scanWebConfig(row pgx.Row, p identity.Principal) (WebConfig, error) {
 	var c WebConfig
-	e := row.Scan(&c.ID, &c.Name, &c.Provider, &c.Revision, &c.Default, &c.VerifiedAt, &c.secret, &c.team, &c.owner)
+	e := row.Scan(&c.ID, &c.Name, &c.Provider, &c.Revision, &c.Default, &c.VerifiedAt, &c.secret, &c.team, &c.owner, &c.ModelConfigID, &c.modelVerifiedAt)
 	c.Scope = "team"
 	if c.owner != nil {
 		c.Scope = "personal"
@@ -67,7 +78,31 @@ func (s *Service) webConfig(ctx context.Context, p identity.Principal, id string
 	}
 	return c, e
 }
-func (s *Service) webKey(c WebConfig, p identity.Principal) (string, error) {
+func (s *Service) webModel(ctx context.Context, p identity.Principal, scope, id string) (Config, error) {
+	model, err := s.config(ctx, p, id)
+	if err != nil {
+		return Config{}, err
+	}
+	// A custom gateway key must never be sent to the public DeepSeek endpoint.
+	base := strings.TrimSuffix(model.BaseURL, "/")
+	if model.Scope != scope || model.Provider != "deepseek" || model.VerifiedAt == nil ||
+		(base != "https://api.deepseek.com" && base != "https://api.deepseek.com/v1") {
+		return Config{}, invalid("请选择同一范围内已验证的 DeepSeek 官方配置")
+	}
+	return model, nil
+}
+
+func (s *Service) webKey(ctx context.Context, c WebConfig, p identity.Principal) (string, error) {
+	if c.ModelConfigID != "" {
+		model, err := s.webModel(ctx, p, c.Scope, c.ModelConfigID)
+		if err != nil {
+			return "", err
+		}
+		if c.modelVerifiedAt == nil || !model.VerifiedAt.Equal(*c.modelVerifiedAt) {
+			return "", invalid("请先验证联网配置")
+		}
+		return s.open(model, p.TeamID)
+	}
 	team := p.TeamID
 	if c.owner != nil {
 		team = ""
@@ -75,7 +110,11 @@ func (s *Service) webKey(c WebConfig, p identity.Principal) (string, error) {
 	return s.open(Config{ID: "web:" + c.ID, secret: c.secret, owner: c.owner, keyTeam: &team}, p.TeamID)
 }
 func webProofInput(in WebConfigInput) ConfigInput {
-	return ConfigInput{Config: Config{Scope: in.Scope, Provider: in.Provider, Protocol: "web-tools", BaseURL: webBase(in.Provider), Model: "search-fetch"}, ExpectedRevision: in.ExpectedRevision}
+	model := "search-fetch"
+	if in.ModelConfigID != "" {
+		model += ":" + in.ModelConfigID + ":" + in.modelVerifiedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return ConfigInput{Config: Config{Scope: in.Scope, Provider: in.Provider, Protocol: "web-tools", BaseURL: webBase(in.Provider), Model: model}, ExpectedRevision: in.ExpectedRevision}
 }
 func (s *Service) prepareWebConfig(ctx context.Context, p identity.Principal, id string, in WebConfigInput) (WebConfigInput, WebConfig, string, error) {
 	old := WebConfig{}
@@ -92,8 +131,11 @@ func (s *Service) prepareWebConfig(ctx context.Context, p identity.Principal, id
 		return in, old, "", e
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || len(in.Name) > 100 || webBase(in.Provider) == "" {
-		return in, old, "", invalid("请填写名称并选择联网服务商")
+	if webBase(in.Provider) == "" {
+		return in, old, "", invalid("请选择联网服务商")
+	}
+	if len(in.Name) > 100 {
+		return in, old, "", invalid("联网配置名称过长")
 	}
 	if id != "" {
 		var e error
@@ -109,18 +151,37 @@ func (s *Service) prepareWebConfig(ctx context.Context, p identity.Principal, id
 		}
 	}
 	key := strings.TrimSpace(in.APIKey)
-	if key == "" && old.ID != "" {
+	if in.ModelConfigID != "" {
+		if in.Provider != "deepseek" || key != "" {
+			return in, old, "", invalid("请选择一种密钥来源")
+		}
+		model, err := s.webModel(ctx, p, in.Scope, in.ModelConfigID)
+		if err != nil {
+			return in, old, "", err
+		}
+		in.modelVerifiedAt = model.VerifiedAt
+		if in.Name == "" {
+			in.Name = model.Name
+		}
+		key, err = s.open(model, p.TeamID)
+		if err != nil {
+			return in, old, "", err
+		}
+	} else if key == "" && old.ID != "" && old.ModelConfigID == "" {
 		if old.Provider != in.Provider {
 			return in, old, "", invalid("服务商已更改，请重新填写 API Key")
 		}
 		var e error
-		key, e = s.webKey(old, p)
+		key, e = s.webKey(ctx, old, p)
 		if e != nil {
 			return in, old, "", e
 		}
 	}
 	if key == "" || len(key) > 4096 || strings.ContainsAny(key, "\r\n") {
 		return in, old, "", invalid("请填写有效的 API Key")
+	}
+	if in.Name == "" {
+		in.Name = map[string]string{"deepseek": "DeepSeek", "tavily": "Tavily", "exa": "Exa", "firecrawl": "Firecrawl"}[in.Provider]
 	}
 	return in, old, key, nil
 }
@@ -163,12 +224,12 @@ func (s *Service) SaveWebConfig(ctx context.Context, p identity.Principal, id st
 	} else {
 		previous := ""
 		if old.ID != "" {
-			previous, e = s.webKey(old, p)
+			previous, e = s.webKey(ctx, old, p)
 			if e != nil {
 				return old, e
 			}
 		}
-		if old.ID == "" || old.Provider != in.Provider || previous != key || verified == nil {
+		if old.ID == "" || old.Provider != in.Provider || old.ModelConfigID != in.ModelConfigID || previous != key || verified == nil {
 			return old, invalid("请先验证联网配置")
 		}
 	}
@@ -187,9 +248,12 @@ func (s *Service) SaveWebConfig(ctx context.Context, p identity.Principal, id st
 	} else {
 		team = p.TeamID
 	}
-	secret, e := s.seal("web:"+id, keyTeam, who, key)
-	if e != nil {
-		return old, e
+	var secret []byte
+	if in.ModelConfigID == "" {
+		secret, e = s.seal("web:"+id, keyTeam, who, key)
+		if e != nil {
+			return old, e
+		}
 	}
 	tx, e := s.Pool.Begin(ctx)
 	if e != nil {
@@ -199,15 +263,27 @@ func (s *Service) SaveWebConfig(ctx context.Context, p identity.Principal, id st
 	if _, e = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "web-config:"+lock); e != nil {
 		return old, e
 	}
+	if in.ModelConfigID != "" {
+		var sourceID string
+		e = tx.QueryRow(ctx, `SELECT id FROM assistant_configs WHERE id=$1 AND verified_at=$2 FOR SHARE`, in.ModelConfigID, in.modelVerifiedAt).Scan(&sourceID)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return old, conflict()
+		}
+		if e != nil {
+			return old, e
+		}
+	}
 	if in.Default {
 		if _, e = tx.Exec(ctx, `UPDATE assistant_web_configs SET is_default=false WHERE team_id IS NOT DISTINCT FROM $1::text AND owner_id IS NOT DISTINCT FROM $2::text`, team, owner); e != nil {
 			return old, e
 		}
 	}
 	if old.ID == "" {
-		_, e = tx.Exec(ctx, `INSERT INTO assistant_web_configs(id,team_id,owner_id,name,provider,secret,is_default,verified_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, id, team, owner, in.Name, in.Provider, secret, in.Default, verified)
+		_, e = tx.Exec(ctx, `INSERT INTO assistant_web_configs(id,team_id,owner_id,name,provider,secret,is_default,verified_at,model_config_id,model_verified_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),$10)`, id, team, owner, in.Name, in.Provider, secret, in.Default, verified, in.ModelConfigID, in.modelVerifiedAt)
 	} else {
-		tag, err := tx.Exec(ctx, `UPDATE assistant_web_configs SET name=$1,provider=$2,secret=$3,is_default=$4,verified_at=$5,revision=revision+1,updated_at=now() WHERE id=$6 AND revision=$7`, in.Name, in.Provider, secret, in.Default, verified, id, in.ExpectedRevision)
+		tag, err := tx.Exec(ctx, `UPDATE assistant_web_configs SET name=$1,provider=$2,secret=$3,is_default=$4,verified_at=$5,
+			model_config_id=NULLIF($8,''),model_verified_at=$9,revision=revision+1,updated_at=now() WHERE id=$6 AND revision=$7`, in.Name, in.Provider, secret, in.Default, verified, id, in.ExpectedRevision, in.ModelConfigID, in.modelVerifiedAt)
 		e = err
 		if e == nil && tag.RowsAffected() != 1 {
 			return old, conflict()

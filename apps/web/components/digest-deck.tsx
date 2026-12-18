@@ -11,6 +11,7 @@ import {
   Focus,
   LayoutGrid,
   MessageSquareText,
+  Sparkles,
   FileText,
   ListTodo,
   CalendarDays,
@@ -29,6 +30,7 @@ import {
 } from "@/lib/activity-digest";
 import type { Meta } from "@/lib/types";
 import { Button } from "./ui/button";
+import { useAssistant } from "./assistant-provider";
 import { DigestActions } from "./digest-actions";
 import { useI18n } from "./i18n-provider";
 
@@ -114,6 +116,7 @@ export function DigestDeck({
   meta,
 }: Props) {
   const { t, date } = useI18n();
+  const ai = useAssistant();
   const [current, setCurrent] = useState("");
   const [sourceIndex, setSourceIndex] = useState(0);
   const [error, setError] = useState("");
@@ -299,6 +302,7 @@ export function DigestDeck({
     const keyboard = (e: KeyboardEvent) => {
       if (
         e.defaultPrevented ||
+        (ai.panel && e.key === "Escape") ||
         (e.target instanceof Element &&
           e.target.closest(
             '[role="dialog"], input, textarea, select, [contenteditable], .ai-side-panel',
@@ -420,6 +424,21 @@ export function DigestDeck({
             ? Math.min(sourceIndex, card.sources.length - 1)
             : 0;
           const source = card.sources[position];
+          const chatting = ai.digestChat?.card.id === card.id;
+          const chat = (
+            <Button
+              size="sm"
+              variant={top ? "outline" : "ghost"}
+              className="digest-chat"
+              aria-controls={ai.panel ? "ai-assistant-panel" : undefined}
+              title={ai.busy && !chatting ? t("请等待当前对话结束") : t("跟 AI 聊")}
+              disabled={saving || (ai.busy && !chatting)}
+              onClick={() => ai.openDigestChat({ card, source })}
+            >
+              <Sparkles size={14} />
+              {t("跟 AI 聊")}
+            </Button>
+          );
           const size =
             card.summary.length + card.next.length + card.title.length;
           const sourceTitle =
@@ -507,13 +526,16 @@ export function DigestDeck({
                   </span>
                 )}
                 {!focused && (
-                  <button
-                    disabled={saving}
-                    onClick={() => void complete(card.id, !read)}
-                  >
-                    {read ? <Undo2 size={13} /> : <Check size={14} />}
-                    {t(read ? "撤销已阅" : "标为已阅")}
-                  </button>
+                  <div className="digest-tile-actions">
+                    {chat}
+                    <button
+                      disabled={saving}
+                      onClick={() => void complete(card.id, !read)}
+                    >
+                      {read ? <Undo2 size={13} /> : <Check size={14} />}
+                      {t(read ? "撤销已阅" : "标为已阅")}
+                    </button>
+                  </div>
                 )}
               </div>
               {top && (
@@ -526,18 +548,21 @@ export function DigestDeck({
                       meta={meta}
                     />
                   )}
-                  <Button
-                    size="sm"
-                    disabled={saving}
-                    onClick={() =>
-                      read
-                        ? transition(nextTile(ids, card.id, reviewed))
-                        : void complete(card.id, true)
-                    }
-                  >
-                    <Check />
-                    {t(read ? "下一张" : "审阅完成")}
-                  </Button>
+                  <div className="digest-review-actions">
+                    {chat}
+                    <Button
+                      size="sm"
+                      disabled={saving}
+                      onClick={() =>
+                        read
+                          ? transition(nextTile(ids, card.id, reviewed))
+                          : void complete(card.id, true)
+                      }
+                    >
+                      <Check />
+                      {t(read ? "下一张" : "审阅完成")}
+                    </Button>
+                  </div>
                 </div>
               )}
             </article>

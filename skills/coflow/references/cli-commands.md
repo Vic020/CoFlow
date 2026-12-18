@@ -2,7 +2,7 @@
 
 <!-- Generated from apps/cli/commands.json. Run node scripts/sync-cli-reference.mjs. -->
 
-This table lists all 126 registered commands. See the [CLI guide](cli.md) for workflows and `coflow help COMMAND --json` for flags and examples in your installed version.
+This table lists all 144 registered commands. See the [CLI guide](cli.md) for workflows and `coflow help COMMAND --json` for flags and examples in your installed version.
 
 Commands marked Browser accept `--submit` for a tracked request or `--prepare` for a local draft. Review either in **Agent credentials → Review CLI request**. Device login and grant instead use a browser pairing code. Scope cells show the scopes declared for the command. Identity, workspace and object permissions still apply.
 
@@ -56,7 +56,7 @@ Commands marked Browser accept `--submit` for a tracked request or `--prepare` f
 | `coflow auth status` | Check the saved CLI login online and see when it expires. | read | — |
 | `coflow calendar change --id EVENT_ID --file change.json` | Edit or archive a calendar node. | write | `calendar:read`, `calendar:write` |
 | `coflow calendar create --file event.json` | Create a calendar node. | write | `calendar:read`, `calendar:write` |
-| `coflow calendar list --from 2026-11-01 --to 2026-11-08` | Read planned work and calendar nodes. | read | — |
+| `coflow calendar list --from 2026-11-01 --to 2026-11-08` | Read planned work, milestones and calendar nodes. | read | — |
 | `coflow calendar reports --from FROM --to TO` | Read progress reports by calendar date. | read | `reports:read` |
 | `coflow calendar reschedule --file input.json` | Change the planned dates for several tasks together. | write · Browser | — |
 | `coflow calendar show --id EVENT_ID` | Read the details of a calendar node. | read | `calendar:read` |
@@ -91,6 +91,24 @@ Commands marked Browser accept `--submit` for a tracked request or `--prepare` f
 | `coflow list` | Read reports and find the report IDs you need. | read | `reports:read` |
 | `coflow member remove --id ID` | Remove a member and revoke their access to the space. | write · Browser | — |
 | `coflow member role --id ID --file input.json` | Change a workspace member's role. | write · Browser | — |
+| `coflow milestone archive --id MILESTONE_ID --revision 2 --operation-id OP_ID` | Archive the milestone and retain linked records. | write | `milestones:read`, `milestones:write` |
+| `coflow milestone bind --id MILESTONE_ID --kind todo --target TODO_ID --revision 2 --operation-id OP_ID` | Link one existing source. | write | `milestones:read`, `milestones:write` |
+| `coflow milestone change --id MILESTONE_ID --file change.json` | Apply a milestone change by action. | write | `milestones:read`, `milestones:write` |
+| `coflow milestone checkin --id MILESTONE_ID --file checkin.json` | Record a dated observation, note or report. | write | `milestones:read`, `milestones:write` |
+| `coflow milestone create --file milestone.json` | Create a release, goal or campaign. | write | `milestones:read`, `milestones:write` |
+| `coflow milestone edit --id MILESTONE_ID --file edit.json` | Edit a milestone using its complete specification. | write | `milestones:read`, `milestones:write` |
+| `coflow milestone finish --id MILESTONE_ID --revision 2 --operation-id OP_ID` | Mark the milestone done without releasing software. | write | `milestones:read`, `milestones:write` |
+| `coflow milestone links --project PROJECT_ID --kind todo --id TODO_ID` | Find milestones linked to a source. | read | `milestones:read` |
+| `coflow milestone list --project PROJECT_ID --status active` | List milestones with progress, linked work and history. | read | `milestones:read` |
+| `coflow milestone move --id MILESTONE_ID --file move.json` | Reschedule a planned period and eligible tasks. | write | `milestones:read`, `milestones:write`, `todos:read`, `todos:write` |
+| `coflow milestone options --project PROJECT_ID` | Find work and evidence available for linking. | read | `milestones:read` |
+| `coflow milestone plan --id MILESTONE_ID --file plan.json` | Create the planned Todo steps for explicit dates. | write | `milestones:read`, `milestones:write`, `todos:read`, `todos:write` |
+| `coflow milestone preview --file preview.json` | Validate a milestone change without saving. | preview | `milestones:read`, `milestones:write` |
+| `coflow milestone reopen --id MILESTONE_ID --revision 2 --operation-id OP_ID` | Return a done or archived milestone to active. | write | `milestones:read`, `milestones:write` |
+| `coflow milestone restore --id MILESTONE_ID --file restore.json` | Restore a skipped period and its tasks. | write | `milestones:read`, `milestones:write`, `todos:read`, `todos:write` |
+| `coflow milestone show --id MILESTONE_ID` | Read one milestone, its revision and evidence. | read | `milestones:read` |
+| `coflow milestone skip --id MILESTONE_ID --file skip.json` | Skip a planned period and archive its untouched tasks. | write | `milestones:read`, `milestones:write`, `todos:read`, `todos:write` |
+| `coflow milestone unbind --id MILESTONE_ID --kind todo --target TODO_ID --revision 2 --operation-id OP_ID` | Remove a direct source link without deleting the record. | write | `milestones:read`, `milestones:write` |
 | `coflow report --file report.json` | Send a progress report from a JSON file. | write | `reports:write` |
 | `coflow report classify --id ID --file input.json` | Change a report's project and domains. | write · Browser | — |
 | `coflow report comment --id REPORT_ID --body TEXT` | Reply to an existing report. | write | `comments:write` |

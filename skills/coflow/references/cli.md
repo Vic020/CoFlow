@@ -77,6 +77,40 @@ To publish progress with an authorized credential, prepare a JSON object such as
 
 Use the same `source_id` for a correction or a retry of that report. Assign a fresh one for a distinct update. For Todo, Calendar and Context changes, read the current record and pass the required revision and operation ID shown in the command help. Keep the same payload and operation ID when retrying an uncertain write. A conflict means something changed in CoFlow. Read the new state, reconcile the differences and submit a revised request. Commands that accept `--file` also accept `--file -` to read a JSON object from standard input.
 
+## Recurring work and milestones
+
+`coflow todo schedule` changes one date range. When the deployed API supports [recurring tasks](todos.md#recurring-tasks), supply the schedule and repeat fields through `coflow todo create --file todo.json` or `coflow todo change --id TODO_ID --file change.json`. Check the returned task IDs and the [calendar projection](calendar.md#milestones-and-recurring-work). A project- or task-limited grant cannot create a series.
+
+To follow one occurrence, use `coflow calendar create --file event.json` or `coflow calendar change --id EVENT_ID --file change.json` on a service supporting `follow_todo_id`. Include the occurrence ID in `todo_ids` and set `follow_todo_id` to that ID. This requires `todos:read` in addition to Calendar read and write access. Verify the dates with `coflow calendar show --id EVENT_ID`.
+
+### Milestone commands
+
+Check `coflow help milestone --json` and `coflow whoami --json` for `milestones-v1` before using these commands. Request `milestones:read` explicitly. For authorized writes include `milestones:write`. A project- or task-limited Todo grant cannot access milestones. Use the [Milestone API](calendar.md#milestone-api) only under the same authorization and capability checks.
+
+```sh
+coflow milestone list --project PROJECT_ID
+coflow milestone options --project PROJECT_ID
+coflow milestone links --project PROJECT_ID --kind todo --id TODO_ID
+coflow milestone show --id MILESTONE_ID
+coflow calendar list --milestone MILESTONE_ID --from 2026-12-01 --to 2027-01-01
+```
+
+For new work, reuse existing sources and verify the requested scope. CLI files are flat JSON objects. For example, save this as `release.json` with actual values and a fresh operation ID.
+
+```json
+{"operation_id":"release-1","action":"create","spec":{"kind":"release","title":"December release","version":"1.2.0","project_id":"PROJECT_ID","start":"2026-12-01","end":"2026-12-14"}}
+```
+
+Run `coflow milestone preview --file release.json`. After verifying the preview and write authorization, run `coflow milestone create --file release.json`. A goal or campaign needs a metric and distinct baseline and target. Use `latest` for snapshots or `sum` for measured increments. For each subsequent change read the latest revision first.
+
+- `bind` and `unbind` take `--id MILESTONE_ID --kind todo --target TODO_ID --revision REV --operation-id OP`. Use `todo`, `event`, `report` or `context` with matching read permission. Removing a direct link keeps the source. Prefer this over editing the entire spec to change a single link.
+- `edit`, `checkin`, `plan`, `move`, `skip` and `restore` take `--id MILESTONE_ID --file change.json`. Include `operation_id`, `expected_revision` and the command-specific fields from help. Include matching `id` and `action` in the same file to use `preview` or the generic `change` verb. An edit needs the full spec. Omitted binding lists are retained for tokens.
+- For `checkin` provide a dated `point` with verified data. Associate an existing report once and identify the specific task occurrence if relevant. Never infer a measured value from task completion.
+- For an explicitly requested multi-step batch preview `plan.dates` and `plan.steps` before committing. Each pair creates one task, up to 120. Prefer Todo recurrence for ordinary repeated work. Moving, skipping or restoring a batch needs its `original` date and current `task_revisions`. Use the individual Todo for a single occurrence. Task writes also need `todos:read` and `todos:write`.
+- `finish`, `archive` and `reopen` require the milestone ID, revision and operation ID flags. Require completion authority and actual acceptance evidence. Finishing a release milestone neither deploys software nor completes tasks. Read back the result. Retry an uncertain write only with identical parameters. On conflict reread before deciding what remains.
+
+For a private Activity summary, use the card's chat action in the browser. Browser AI auto-approval does not authorize CLI actions or skip browser review.
+
 ## Coordinate a delivery
 
 These examples are independent operations. Replace all placeholders. Read `todo show` before each change and `todo board` before moving or completing a task. Use a fresh operation ID per logical change and keep the same arguments for an identical retry. On conflict, inspect the new task and board before deciding what still applies.

@@ -7,6 +7,39 @@ import (
 	"coflow/api/internal/identity"
 )
 
+// The empty value is the original on-demand policy. Preserve its serialized
+// form so older clients can still resume existing encrypted runs.
+func (in *ChatInput) normalizeApproval() error {
+	switch in.ApprovalMode {
+	case "ask", "":
+		in.ApprovalMode = ""
+	case "manual", "auto":
+	default:
+		return invalid("请选择有效的批准方式")
+	}
+	return nil
+}
+
+// Explicit auto mode only applies to this submitted turn. It never creates
+// a durable grant or authorizes bulk/recurring changes.
+func autoTurnAllowed(kind string, args ToolArgs) bool {
+	if args.Repeat != nil || len(args.RepeatDates) != 0 {
+		return false
+	}
+	switch kind {
+	case "propose_todo":
+		return true
+	case "propose_schedule":
+		return args.TodoID != "" && args.Schedule != nil
+	case "propose_context":
+		return args.Knowledge != nil && args.ContextID == ""
+	case "propose_milestone":
+		c := args.Milestone
+		return c != nil && c.Plan == nil && (c.Action == "create" || c.Action == "checkin")
+	}
+	return false
+}
+
 type Approval struct {
 	ConversationScope string `json:"conversation_scope"`
 	Capability        string `json:"capability"`
@@ -14,6 +47,9 @@ type Approval struct {
 }
 
 func approvalTarget(kind string, args ToolArgs) (string, string) {
+	if args.Repeat != nil {
+		return "", ""
+	}
 	switch kind {
 	case "propose_todo":
 		return kind, args.ProjectID
@@ -58,7 +94,7 @@ func (s *Service) applyApprovedActions(ctx context.Context, p identity.Principal
 		turn.Actions = []Action{}
 		return turn
 	}
-	if p.Kind != "session" || !turn.ApprovalEligible {
+	if p.Kind != "session" || !turn.ApprovalEligible || turn.ApprovalMode == "manual" {
 		return turn
 	}
 	turn.Actions = append([]Action(nil), turn.Actions...)
@@ -70,11 +106,16 @@ func (s *Service) applyApprovedActions(ctx context.Context, p identity.Principal
 		if json.Unmarshal(action.Payload, &args) != nil {
 			continue
 		}
-		_, target := approvalTarget(action.Kind, args)
-		if target == "" {
+		decision := "auto"
+		if turn.ApprovalMode == "auto" {
+			if !autoTurnAllowed(action.Kind, args) {
+				continue
+			}
+			decision = "auto-turn"
+		} else if _, target := approvalTarget(action.Kind, args); target == "" {
 			continue
 		}
-		result, err := s.confirm(ctx, p, action.ID, "auto")
+		result, err := s.confirm(ctx, p, action.ID, decision)
 		if err == nil {
 			turn.Actions[i] = result
 		}

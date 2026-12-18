@@ -13,6 +13,7 @@ import {
 } from "react";
 import {
   CalendarDays,
+  Flag,
   ChartNoAxesCombined,
   BookOpen,
   Copy,
@@ -50,6 +51,7 @@ import { Avatar, Status, ReportDetail } from "./report-detail";
 import { closeReportURL, reportLinkTarget, type ReportTarget } from "@/lib/report-preview";
 import { TimelineEntry } from "./timeline-entry";
 import { CalendarWorkspace } from "@/components/calendar-workspace";
+import { MilestoneWorkspace } from "./milestone-workspace";
 import { StatisticsWorkspace } from "./statistics-workspace";
 import { ContextWorkspace } from "./context-workspace";
 import { TodoBoard } from "@/components/todo-board";
@@ -142,6 +144,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
   const contextPage = pathname === "/context";
   const statisticsPage = pathname === "/statistics";
   const todoPage = pathname === "/todo";
+  const milestonePage = pathname === "/milestone";
   const calendarPage = pathname === "/calendar";
   const credentialsPage = pathname === "/credentials";
   const settingsPage = pathname === "/settings";
@@ -152,7 +155,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     !contextPage &&
     !statisticsPage &&
     !todoPage &&
-    !calendarPage &&
+    !calendarPage && !milestonePage &&
     !credentialsPage &&
     !settingsPage &&
     !newTeamPage;
@@ -684,7 +687,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
             !contextPage &&
             !statisticsPage &&
             !todoPage &&
-            !calendarPage &&
+            !calendarPage && !milestonePage &&
             !credentialsPage &&
             !settingsPage
               ? "nav-active"
@@ -695,7 +698,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
             !contextPage &&
             !statisticsPage &&
             !todoPage &&
-            !calendarPage &&
+            !calendarPage && !milestonePage &&
             !credentialsPage &&
             !settingsPage
               ? "page"
@@ -719,6 +722,16 @@ export function Workspace({ children }: { children: React.ReactNode }) {
           <Check size={18} />
           <span className="nav-label">Todo</span>
         </Link>
+        {!publicDemo && <Link
+          href={shared.href("/milestone")}
+          className={milestonePage ? "nav-active" : ""}
+          aria-current={milestonePage ? "page" : undefined}
+          title="Milestone" aria-label="Milestone"
+          onClick={() => setNav(false)}
+        >
+          <Flag size={18} />
+          <span className="nav-label">Milestone</span>
+        </Link>}
         <Link
           href={shared.href("/calendar")}
           className={calendarPage ? "nav-active" : ""}
@@ -886,7 +899,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                 <h1>
                   {inboxPage ? "Activity" : assistantPage
                     ? tr("AI 助手")
-                    : statisticsPage
+                    : milestonePage ? "Milestone" : statisticsPage
                       ? tr("数据统计")
                       : contextPage
                         ? "Context"
@@ -903,7 +916,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                     !contextPage &&
                     !statisticsPage &&
                     !todoPage &&
-                    !calendarPage &&
+                    !calendarPage && !milestonePage &&
                     !credentialsPage &&
                     !settingsPage && <span className="heading-dot" />}
                 </h1>
@@ -916,7 +929,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                   !contextPage &&
                   !statisticsPage &&
                   !todoPage &&
-                  !calendarPage &&
+                  !calendarPage && !milestonePage &&
                   !credentialsPage &&
                   !settingsPage && (
                     <span className="heading-caption">
@@ -925,6 +938,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                   )}
               </div>
             </div>
+            {milestonePage && <div id="ms-header-actions" className="top-actions" />}
             {inboxPage && <div id="activity-header-actions" className="top-actions activity-header-actions" />}
             {(todoPage || calendarPage) && (
               <div
@@ -944,7 +958,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
               !contextPage &&
               !statisticsPage &&
               !todoPage &&
-              !calendarPage &&
+              !calendarPage && !milestonePage &&
               !credentialsPage &&
               !settingsPage && (
                 <div className="top-actions">
@@ -996,6 +1010,8 @@ export function Workspace({ children }: { children: React.ReactNode }) {
               : <PageLoading variant="list" />
           ) : assistantPage ? (
             <AssistantWorkspace />
+          ) : milestonePage ? (
+           meta ? <MilestoneWorkspace key={`${meta.team.id}:${meta.current_user}:${meta.role}`} meta={meta}/> : <PageLoading variant="list"/>
           ) : calendarPage ? (
             meta ? (
               <Suspense fallback={<PageLoading variant="calendar" />}>

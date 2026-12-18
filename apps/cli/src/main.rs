@@ -479,6 +479,13 @@ fn business(
         "handoff read" => Some("context-v1"),
         "handoff changes" => Some("changes-v1"),
         "request status" => Some("cli-requests-v1"),
+        _ if name.starts_with("milestone ")
+            || name == "calendar list"
+                && (args.contains_key("--milestone")
+                    || arg(args, "--kind") == Some("milestone")) =>
+        {
+            Some("milestones-v1")
+        }
         _ if submit => Some("cli-requests-v1"),
         _ if !prepare && (name.starts_with("activity ") || name.starts_with("inbox ")) => {
             Some("activity-v1")
@@ -578,7 +585,10 @@ fn business(
     {
         if (review
             || name == "workspace bind"
-            || matches!(capability, Some("activity-v1" | "cli-requests-v1")))
+            || matches!(
+                capability,
+                Some("activity-v1" | "cli-requests-v1" | "milestones-v1")
+            ))
             && token.is_none()
         {
             return Err(Failure::new(
@@ -650,6 +660,7 @@ fn business(
             format!("This server does not offer {}.",capability.unwrap_or_default()),
         )
         .hint(match capability {
+            Some("milestones-v1")=>"Use a team server supporting milestones-v1 and request explicit milestone scopes.",
             Some("activity-v1")=>"Use Activity in the browser or upgrade the server. Older inbox commands support --prepare.",
             Some("cli-requests-v1")=>"Use --prepare for a local draft. Tracked requests require a server with cli-requests-v1.",
             _=>"Read the task directly with coflow todo show --id TODO_ID.",
@@ -765,7 +776,16 @@ fn business(
         }
         print(&draft);
     } else {
-        print(&api.request(method, &path, token, body.as_ref())?);
+        let response = api.request(method, &path, token, body.as_ref())?;
+        if name == "milestone show" {
+            let item = &response["items"][0];
+            if item["id"].as_str() != arg(args, "--id") {
+                return Err(Failure::new("INVALID_RESPONSE", "Unexpected milestone ID."));
+            }
+            print(item);
+        } else {
+            print(&response);
+        }
     }
     Ok(())
 }

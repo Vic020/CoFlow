@@ -23,6 +23,8 @@ const scopes: Record<string, string> = {
   "comments:write": "发表评论",
   "todos:read": "查看任务",
   "todos:write": "更新任务",
+  "milestones:read": "查看里程碑和指标",
+  "milestones:write": "管理里程碑、关联工作和进展",
   "calendar:read": "查看日程",
   "calendar:write": "更新日程",
   "context:read": "查看 Context",

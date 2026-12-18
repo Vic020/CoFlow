@@ -16,6 +16,11 @@ pub fn body(name: &str, cmd: &Command, args: &Args, review: bool) -> Result<Opti
     } else {
         arg(args, "--body").map(|text| json!({"body":text}))
     };
+    if let Some(action) = name.strip_prefix("milestone ") {
+        if cmd.method.as_deref() == Some("POST") {
+            return milestone_change(action, args, value).map(Some);
+        }
+    }
     if name == "inbox read" {
         if args.contains_key("--id") && args.contains_key("--file") {
             return Err(Failure::new("INVALID_FLAG", "Choose --id or --file."));
@@ -107,4 +112,63 @@ pub fn body(name: &str, cmd: &Command, args: &Args, review: bool) -> Result<Opti
         }
     }
     Ok(value)
+}
+
+// All verbs use the same Go change contract. Never override a conflicting
+// action or ID from a file, and never turn a preview into an implicit write.
+fn milestone_change(verb: &str, args: &Args, file: Option<Value>) -> Result<Value> {
+    let mut change = match file {
+        Some(input) => input,
+        None => {
+            json!({"operation_id":args["--operation-id"], "expected_revision": revision(args,"--revision")?})
+        }
+    };
+    let fields = change
+        .as_object_mut()
+        .ok_or_else(|| Failure::new("INVALID_PAYLOAD", "Expected a milestone change object."))?;
+    if fields.contains_key("change") || fields.contains_key("preview") {
+        return Err(Failure::new(
+            "INVALID_PAYLOAD",
+            "Use a flat change file. Run milestone preview to validate it.",
+        ));
+    }
+    let operation = fields
+        .remove("operation_id")
+        .ok_or_else(|| Failure::new("INVALID_PAYLOAD", "Provide operation_id."))?;
+    if verb != "preview" && verb != "change" {
+        if fields.get("action").is_some_and(|action| action != verb) {
+            return Err(Failure::new(
+                "INVALID_PAYLOAD",
+                "The file action conflicts with the command.",
+            ));
+        }
+        fields.insert("action".into(), json!(verb));
+    }
+    if let Some(id) = arg(args, "--id") {
+        if fields.get("id").is_some_and(|v| v != id) {
+            return Err(Failure::new(
+                "INVALID_PAYLOAD",
+                "The file id conflicts with --id.",
+            ));
+        }
+        fields.insert("id".into(), json!(id));
+    }
+    if matches!(verb, "bind" | "unbind") {
+        fields.insert(
+            "binding".into(),
+            json!({"kind":args["--kind"],"id":args["--target"]}),
+        );
+    }
+    if change["action"] != "create"
+        && (!change["id"].as_str().is_some_and(|v| !v.trim().is_empty())
+            || !change["expected_revision"]
+                .as_u64()
+                .is_some_and(|r| r > 0 && r <= 9_007_199_254_740_991))
+    {
+        return Err(Failure::new(
+            "INVALID_PAYLOAD",
+            "Provide an id and a positive expected_revision.",
+        ));
+    }
+    Ok(json!({"operation_id":operation,"preview":verb=="preview","change":change}))
 }

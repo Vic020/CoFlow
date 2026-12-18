@@ -1,4 +1,5 @@
 "use client";
+import { MilestoneLink } from "./milestone-workspace";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pencil, ExternalLink, Plus, X } from "lucide-react";
@@ -8,6 +9,9 @@ import { Button } from "./ui/button";
 import type { Meta } from "@/lib/types";
 import type { Todo } from "@/lib/todo";
 import Link from "next/link";
+import { repeatDates, taskDay, frequencies } from "@/lib/task-dates";
+import { TodoSchedule } from "./todo-schedule";
+import { publicDemo } from "@/lib/runtime";
 import { ScheduleEditor, ScheduleText } from "./schedule-editor";
 import { validSchedule, pastDeadline, civilDay } from "@/lib/calendar";
 
@@ -127,6 +131,8 @@ function DetailField({
 
 export function TodoDetailFields({
   task,
+  family = [],
+  onOpen,
   meta,
   writable,
   busy,
@@ -134,6 +140,8 @@ export function TodoDetailFields({
   onEditingChange,
 }: {
   task: Todo;
+  family?: Todo[];
+  onOpen?: (id: string) => void;
   meta: Meta;
   writable: boolean;
   busy: boolean;
@@ -191,7 +199,19 @@ export function TodoDetailFields({
       }}
       onSave={async () => {
         if (name === "schedule" && !validSchedule(values.schedule)) return;
-        if (await onSave({ [name]: values[name] })) setActive(null);
+        if (
+          name === "schedule" &&
+          values.repeat &&
+          !repeatDates(values.schedule, values.repeat).length
+        )
+          return;
+        if (
+          await onSave({
+            [name]: values[name],
+            ...(name === "schedule" ? { repeat: values.repeat } : {}),
+          })
+        )
+          setActive(null);
       }}
     >
       {editor}
@@ -211,6 +231,9 @@ export function TodoDetailFields({
           value={values.title}
           onChange={(e) => set("title", e.target.value)}
         />,
+      )}
+      {task.project_id && (
+        <MilestoneLink kind="todo" id={task.id} project={task.project_id} />
       )}
       <div className="todo-detail-properties">
         {field(
@@ -301,20 +324,81 @@ export function TodoDetailFields({
         tr("排期"),
         <>
           <ScheduleText value={task.schedule} />{" "}
+          {task.recurrence && (
+            <span className="repeat-chip">
+              ↻ {tr(frequencies[task.recurrence.rule.frequency])} · #
+              {task.recurrence.index}{" "}
+              {taskDay(task.schedule) !== task.recurrence.original &&
+                tr("原定 {day}", { day: task.recurrence.original })}
+            </span>
+          )}{" "}
           <Link
             href={`/calendar?mode=schedule&date=${task.schedule?.start_date || (task.schedule?.start_at ? civilDay(task.schedule.start_at, timeZone) : "") || task.due_date || ""}`}
           >
             {tr("在日历中查看")}
           </Link>
+          {task.recurrence && (
+            <>
+              {" · "}
+              <Link
+                href={
+                  "/calendar?mode=gantt&date=" +
+                  (taskDay(task.schedule, timeZone) || task.recurrence.original)
+                }
+              >
+                {tr("甘特")}
+              </Link>
+              {family.length > 1 && (
+                <select
+                  disabled={!!active || busy}
+                  className="repeat-switch"
+                  aria-label={tr("切换期次")}
+                  value={task.id}
+                  onChange={(e) => onOpen?.(e.target.value)}
+                >
+                  {family
+                    .sort((a, b) => a.recurrence!.index - b.recurrence!.index)
+                    .map((v) => (
+                      <option key={v.id} value={v.id}>
+                        #{v.recurrence!.index} ·{" "}
+                        {taskDay(v.schedule, timeZone) || tr("待排期")}{" "}
+                        {v.completed_at ? "✓" : ""}
+                      </option>
+                    ))}
+                </select>
+              )}
+            </>
+          )}
           {pastDeadline(task.schedule, task.due_date) && (
             <small className="calendar-risk">{tr("计划晚于截止日期")}</small>
           )}
         </>,
         <>
-          <ScheduleEditor
-            value={values.schedule}
-            onChange={(s) => set("schedule", s)}
-          />
+          {publicDemo ? (
+            <ScheduleEditor
+              value={values.schedule}
+              onChange={(s) => set("schedule", s)}
+            />
+          ) : (
+            <TodoSchedule
+              value={values}
+              allowRepeat={
+                !task.archived &&
+                !task.completed_at &&
+                (!task.recurrence ||
+                  (taskDay(task.schedule) === task.recurrence.original &&
+                    !family.some(
+                      (x) => x.recurrence!.index > task.recurrence!.index,
+                    )))
+              }
+              onChange={(schedule, repeat) =>
+                setValues({ ...values, schedule, repeat })
+              }
+            />
+          )}
+          {task.recurrence && (
+            <small>{tr("仅调整当前任务，其他期次不变")}</small>
+          )}
           {pastDeadline(values.schedule, values.due_date) && (
             <p className="calendar-risk">
               {tr("计划晚于截止日期；保存不会移动截止日期。")}

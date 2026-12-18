@@ -237,12 +237,437 @@
     "recovery": "Run coflow report show --id ID to check whether the comment was saved.",
     "details": "Use --parent COMMENT_ID to reply and --mentions USER_ID,USER_ID to notify members. Check for a saved reply before retrying."
   },
+  "milestone list": {
+    "path": "/milestones",
+    "usage": "coflow milestone list --project PROJECT_ID --status active",
+    "description": "List milestones with progress, linked work and history.",
+    "scopes": [
+      "milestones:read"
+    ],
+    "flags": [
+      "--project",
+      "--status"
+    ],
+    "required": [],
+    "effect": "read",
+    "details": "Optional filters: --project and --status active, done or archived. Related records require their own read scopes."
+  },
+  "milestone show": {
+    "path": "/milestones",
+    "usage": "coflow milestone show --id MILESTONE_ID",
+    "description": "Read one milestone, its revision and evidence.",
+    "scopes": [
+      "milestones:read"
+    ],
+    "flags": [
+      "--id"
+    ],
+    "required": [
+      "--id"
+    ],
+    "effect": "read",
+    "details": "Read before editing. The token sees only authorized sources. The audit trail lists actions, actors and dates."
+  },
+  "milestone options": {
+    "path": "/milestones/options",
+    "usage": "coflow milestone options --project PROJECT_ID",
+    "description": "Find work and evidence available for linking.",
+    "scopes": [
+      "milestones:read"
+    ],
+    "flags": [
+      "--project"
+    ],
+    "required": [
+      "--project"
+    ],
+    "effect": "read",
+    "details": "Lists readable tasks, events, recent reports and team Context. Link individual recurring Todo IDs."
+  },
+  "milestone links": {
+    "path": "/milestones/links",
+    "usage": "coflow milestone links --project PROJECT_ID --kind todo --id TODO_ID",
+    "description": "Find milestones linked to a source.",
+    "scopes": [
+      "milestones:read"
+    ],
+    "flags": [
+      "--project",
+      "--kind",
+      "--id"
+    ],
+    "required": [
+      "--project",
+      "--kind",
+      "--id"
+    ],
+    "effect": "read",
+    "details": "Use todo, event, report or context with its corresponding read scope."
+  },
+  "milestone preview": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone preview --file preview.json",
+    "description": "Validate a milestone change without saving.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write"
+    ],
+    "flags": [
+      "--file"
+    ],
+    "required": [
+      "--file"
+    ],
+    "effect": "preview",
+    "requires": [
+      "operation_id",
+      "action"
+    ],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Use a flat JSON file with operation_id and action. Include id and expected_revision for existing milestones. Preview IDs are temporary. Example: {\"operation_id\":\"release-1\",\"action\":\"create\",\"spec\":{\"kind\":\"release\",\"title\":\"Launch\",\"version\":\"1.0\",\"project_id\":\"PROJECT_ID\",\"start\":\"2026-12-01\",\"end\":\"2026-12-14\"}}"
+  },
+  "milestone create": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone create --file milestone.json",
+    "description": "Create a release, goal or campaign.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write"
+    ],
+    "flags": [
+      "--file"
+    ],
+    "required": [
+      "--file"
+    ],
+    "effect": "write",
+    "requires": [
+      "operation_id"
+    ],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Include operation_id and spec. For goal or campaign set metric, baseline, target and aggregate (latest or sum). A plan also needs Todo read/write. Example: {\"operation_id\":\"release-1\",\"action\":\"create\",\"spec\":{\"kind\":\"release\",\"title\":\"Launch\",\"version\":\"1.0\",\"project_id\":\"PROJECT_ID\",\"start\":\"2026-12-01\",\"end\":\"2026-12-14\"}}"
+  },
+  "milestone edit": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone edit --id MILESTONE_ID --file edit.json",
+    "description": "Edit a milestone using its complete specification.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write"
+    ],
+    "flags": [
+      "--id",
+      "--file"
+    ],
+    "required": [
+      "--id",
+      "--file"
+    ],
+    "effect": "write",
+    "requires": [
+      "operation_id",
+      "expected_revision"
+    ],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Include operation_id and expected_revision. Use a full spec. Keep kind and project_id unchanged. Omitted binding lists are preserved for tokens. Use bind or unbind for a single source."
+  },
+  "milestone checkin": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone checkin --id MILESTONE_ID --file checkin.json",
+    "description": "Record a dated observation, note or report.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write"
+    ],
+    "flags": [
+      "--id",
+      "--file"
+    ],
+    "required": [
+      "--id",
+      "--file"
+    ],
+    "effect": "write",
+    "requires": [
+      "operation_id",
+      "expected_revision"
+    ],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Include operation_id and expected_revision. Provide point, for example {\"date\":\"2026-12-10\",\"value\":8,\"note\":\"Measured signups\"}. Optional report_id and todo_id require source read access. Do not count a report twice."
+  },
+  "milestone plan": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone plan --id MILESTONE_ID --file plan.json",
+    "description": "Create the planned Todo steps for explicit dates.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write",
+      "todos:read",
+      "todos:write"
+    ],
+    "flags": [
+      "--id",
+      "--file"
+    ],
+    "required": [
+      "--id",
+      "--file"
+    ],
+    "effect": "write",
+    "requires": [
+      "operation_id",
+      "expected_revision"
+    ],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Include operation_id and expected_revision. Supply plan, for example {\"dates\":[\"2026-12-03\",\"2026-12-10\"],\"steps\":[{\"title\":\"Review\",\"offset\":-1},{\"title\":\"Publish\",\"offset\":0}]}. Preview before committing. Up to 120 tasks."
+  },
+  "milestone move": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone move --id MILESTONE_ID --file move.json",
+    "description": "Reschedule a planned period and eligible tasks.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write",
+      "todos:read",
+      "todos:write"
+    ],
+    "flags": [
+      "--id",
+      "--file"
+    ],
+    "required": [
+      "--id",
+      "--file"
+    ],
+    "effect": "write",
+    "requires": [
+      "operation_id",
+      "expected_revision"
+    ],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Include operation_id and expected_revision. Supply original, date and task_revisions keyed by Todo ID. Set future to true to also move later unchanged periods."
+  },
+  "milestone skip": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone skip --id MILESTONE_ID --file skip.json",
+    "description": "Skip a planned period and archive its untouched tasks.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write",
+      "todos:read",
+      "todos:write"
+    ],
+    "flags": [
+      "--id",
+      "--file"
+    ],
+    "required": [
+      "--id",
+      "--file"
+    ],
+    "effect": "write",
+    "requires": [
+      "operation_id",
+      "expected_revision"
+    ],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Include operation_id and expected_revision. Supply original and task_revisions keyed by Todo ID."
+  },
+  "milestone restore": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone restore --id MILESTONE_ID --file restore.json",
+    "description": "Restore a skipped period and its tasks.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write",
+      "todos:read",
+      "todos:write"
+    ],
+    "flags": [
+      "--id",
+      "--file"
+    ],
+    "required": [
+      "--id",
+      "--file"
+    ],
+    "effect": "write",
+    "requires": [
+      "operation_id",
+      "expected_revision"
+    ],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Include operation_id and expected_revision. Supply original and current task_revisions keyed by Todo ID."
+  },
+  "milestone change": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone change --id MILESTONE_ID --file change.json",
+    "description": "Apply a milestone change by action.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write"
+    ],
+    "flags": [
+      "--id",
+      "--file"
+    ],
+    "required": [
+      "--id",
+      "--file"
+    ],
+    "effect": "write",
+    "requires": [
+      "operation_id",
+      "expected_revision",
+      "action"
+    ],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Include operation_id and expected_revision. Supply action and the matching spec, binding, plan, point or period fields. Preview the same file with id included. Use explicit revisions."
+  },
+  "milestone bind": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone bind --id MILESTONE_ID --kind todo --target TODO_ID --revision 2 --operation-id OP_ID",
+    "description": "Link one existing source.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write"
+    ],
+    "flags": [
+      "--id",
+      "--kind",
+      "--target",
+      "--revision",
+      "--operation-id"
+    ],
+    "required": [
+      "--id",
+      "--kind",
+      "--target",
+      "--revision",
+      "--operation-id"
+    ],
+    "effect": "write",
+    "requires": [],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Use todo, event, report or context. The token also needs the source read scope."
+  },
+  "milestone unbind": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone unbind --id MILESTONE_ID --kind todo --target TODO_ID --revision 2 --operation-id OP_ID",
+    "description": "Remove a direct source link without deleting the record.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write"
+    ],
+    "flags": [
+      "--id",
+      "--kind",
+      "--target",
+      "--revision",
+      "--operation-id"
+    ],
+    "required": [
+      "--id",
+      "--kind",
+      "--target",
+      "--revision",
+      "--operation-id"
+    ],
+    "effect": "write",
+    "requires": [],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Use todo, event, report or context. The token also needs the source read scope."
+  },
+  "milestone finish": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone finish --id MILESTONE_ID --revision 2 --operation-id OP_ID",
+    "description": "Mark the milestone done without releasing software.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write"
+    ],
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id"
+    ],
+    "effect": "write",
+    "requires": [],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Use the latest milestone revision. This leaves task status unchanged."
+  },
+  "milestone reopen": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone reopen --id MILESTONE_ID --revision 2 --operation-id OP_ID",
+    "description": "Return a done or archived milestone to active.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write"
+    ],
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id"
+    ],
+    "effect": "write",
+    "requires": [],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Use the latest milestone revision. This leaves task status unchanged."
+  },
+  "milestone archive": {
+    "path": "/milestones",
+    "method": "POST",
+    "usage": "coflow milestone archive --id MILESTONE_ID --revision 2 --operation-id OP_ID",
+    "description": "Archive the milestone and retain linked records.",
+    "scopes": [
+      "milestones:read",
+      "milestones:write"
+    ],
+    "flags": [
+      "--id",
+      "--revision",
+      "--operation-id"
+    ],
+    "required": [
+      "--id",
+      "--revision",
+      "--operation-id"
+    ],
+    "effect": "write",
+    "requires": [],
+    "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
+    "details": "Use the latest milestone revision. This leaves task status unchanged."
+  },
   "calendar list": {
     "path": "/calendar/schedule",
     "usage": "coflow calendar list --from 2026-11-01 --to 2026-11-08",
-    "description": "Read planned work and calendar nodes.",
+    "description": "Read planned work, milestones and calendar nodes.",
     "scopes": [],
     "flags": [
+      "--milestone",
       "--from",
       "--to",
       "--timezone",
@@ -263,7 +688,7 @@
       "--to"
     ],
     "effect": "read",
-    "details": "The start date is included. The end date is excluded. Use YYYY-MM-DD. The default time zone is UTC. Team mode needs todos:read or calendar:read for the corresponding records. Send the same query, next_cursor and revision for the next page."
+    "details": "The start date is included. The end date is excluded. Use YYYY-MM-DD. The default time zone is UTC. Team mode uses todos:read, calendar:read and milestones:read independently. Use --milestone ID to filter the Gantt schedule by milestone. Send the same query, next_cursor and revision for the next page."
   },
   "calendar show": {
     "path": "/calendar/events/{id}",

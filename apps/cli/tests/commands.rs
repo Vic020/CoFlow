@@ -140,7 +140,7 @@ fn command_registry_help_and_typo_contract() {
     let data = value(command(&home).args(["help", "--json"]).output().unwrap());
     assert_eq!(data["version"], env!("CARGO_PKG_VERSION"));
     let entries = data["commands"].as_array().unwrap();
-    assert_eq!(entries.len(), 126);
+    assert_eq!(entries.len(), 144);
     let item = entries
         .iter()
         .find(|entry| entry["name"] == "catalog merge")
@@ -582,4 +582,115 @@ fn todo_actions_preserve_concurrency_and_assignment_fields() {
         assert_eq!(body["board_revision"], 7);
     }
     worker.join().unwrap();
+}
+
+#[test]
+fn milestone_commands_preserve_action_revision_and_preview_boundary() {
+    let home = TempDir::new().unwrap();
+    let (server, thread) = serve(16, |req| match req.path.as_str() {
+        "/api/v1/health" => (200, json!({"mode":"team"})),
+        "/api/v1/meta" => {
+            auth(&req);
+            let mut m = meta();
+            m["agent_capabilities"] = json!(["milestones-v1"]);
+            m["scopes"] = json!(["milestones:read", "milestones:write", "todos:read"]);
+            (200, m)
+        }
+        "/api/v1/milestones?id=ms-1" => {
+            auth(&req);
+            (200, json!({"items":[{"id":"ms-1","revision":2}]}))
+        }
+        "/api/v1/milestones" => {
+            auth(&req);
+            assert_eq!(req.method, "POST");
+            (200, serde_json::from_str(&req.body).unwrap())
+        }
+        _ => panic!("Unexpected request {}", req.path),
+    });
+    let show = value(invoke(
+        &home,
+        &server,
+        &["milestone", "show", "--id", "ms-1"],
+        true,
+        "",
+    ));
+    assert_eq!(show["revision"], 2);
+    let file = r#"{"action":"checkin","operation_id":"op","id":"ms-1","expected_revision":2,"point":{"date":"2026-12-01","value":0}}"#;
+    let preview = value(invoke(
+        &home,
+        &server,
+        &["milestone", "preview", "--file", "-"],
+        true,
+        file,
+    ));
+    let saved = value(invoke(
+        &home,
+        &server,
+        &["milestone", "checkin", "--id", "ms-1", "--file", "-"],
+        true,
+        file,
+    ));
+    assert_eq!(preview["preview"], true);
+    assert_eq!(saved["preview"], false);
+    assert_eq!(preview["change"], saved["change"]);
+    assert_eq!(saved["change"]["point"]["value"], 0);
+    assert_eq!(saved["operation_id"], "op");
+    let bound = value(invoke(
+        &home,
+        &server,
+        &[
+            "milestone",
+            "bind",
+            "--id",
+            "ms-1",
+            "--kind",
+            "todo",
+            "--target",
+            "t",
+            "--revision",
+            "3",
+            "--operation-id",
+            "op2",
+        ],
+        true,
+        "",
+    ));
+    assert_eq!(
+        bound["change"],
+        json!({"action":"bind","binding":{"kind":"todo","id":"t"},"id":"ms-1","expected_revision":3})
+    );
+    for verb in ["create", "edit"] {
+        let mut args = vec!["milestone", verb, "--file", "-"];
+        if verb == "edit" {
+            args.extend(["--id", "ms-1"])
+        }
+        error(
+            invoke(&home, &server, &args, true, file),
+            2,
+            "INVALID_PAYLOAD",
+        );
+    }
+    thread.join().unwrap();
+}
+
+#[test]
+fn milestone_preview_never_posts_to_an_older_server() {
+    let home = TempDir::new().unwrap();
+    let (server, thread) = serve(2, |req| match req.path.as_str() {
+        "/api/v1/health" => (200, json!({"mode":"team"})),
+        "/api/v1/meta" => (200, meta()),
+        _ => panic!("Unexpected write"),
+    });
+    error(
+        invoke(
+            &home,
+            &server,
+            &["milestone", "preview", "--file", "-"],
+            true,
+            r#"{"operation_id":"op","action":"create"}"#,
+        ),
+        1,
+        "CAPABILITY_UNAVAILABLE",
+    );
+    thread.join().unwrap();
 }

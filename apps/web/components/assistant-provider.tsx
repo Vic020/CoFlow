@@ -1,4 +1,5 @@
 "use client";
+import { digestChatContext, type DigestChat } from "@/lib/activity-digest";
 import { chatFailureMessage } from "@/lib/assistant";
 import {
   createContext,
@@ -35,6 +36,7 @@ import {
   type AITurn,
   type AIAction,
   type AIActionDecision,
+  type AIApprovalMode,
   type AIConversation,
   type AITemplate,
   type AIPendingRequest,
@@ -50,6 +52,10 @@ type State = ReturnType<typeof useAIOperations> & {
   events: ChatProgress[];
   streamed: string;
   streaming: boolean;
+  approvalMode: AIApprovalMode;
+  setApprovalMode: (mode: AIApprovalMode) => void;
+  approvalLocked: boolean;
+  retryModeChanged: boolean;
   webEnabled: boolean;
   webConfigs: WebConfig[];
   webReady: boolean;
@@ -93,7 +99,17 @@ type State = ReturnType<typeof useAIOperations> & {
   conversations: AIConversation[];
   openConversation: (id: string) => Promise<void>;
   newConversation: () => void;
+  digestChat: DigestChat | null;
+  openDigestChat: (chat: DigestChat) => void;
+  detachDigest: () => void;
 };
+// Older requests omit approval_mode. External tools and templates already
+// required individual confirmation, so they can still be resumed as-is.
+function requestApprovalMode(pending: AIPendingRequest): AIApprovalMode {
+  if (pending.template_id || pending.web_enabled || pending.mcp_ids?.length)
+    return "manual";
+  return pending.approval_mode || "ask";
+}
 const Context = createContext<State | null>(null);
 export function useAssistant() {
   const v = useContext(Context);
@@ -141,6 +157,13 @@ function AssistantScope({ children }: { children: ReactNode }) {
   const [progress, setProgress] = useState<ChatProgress | null>(null);
   const [streamed, setStreamed] = useState(""),
     [streaming, setStreaming] = useState(true);
+  const [selectedApproval, updateApproval] = useState<AIApprovalMode>("ask");
+  // Shortcuts can start a new chat and send before the next render.
+  const approval = useRef<AIApprovalMode>("ask");
+  function setApprovalMode(mode: AIApprovalMode) {
+    approval.current = mode;
+    updateApproval(mode);
+  }
   const [webEnabled, setWebEnabled] = useState(false);
   const [webConfigs, setWebConfigs] = useState<WebConfig[]>([]),
     [webConfigID, updateWebConfig] = useState(""),
@@ -161,6 +184,18 @@ function AssistantScope({ children }: { children: ReactNode }) {
 
   useEffect(() => setWebEnabled(false), [configID]);
   const drafts = useRef<Record<string, string>>({});
+  const [digestChat, updateDigestChat] = useState<DigestChat | null>(null);
+  // Other modules can start a new conversation and send in the same event.
+  const activeDigest = useRef<DigestChat | null>(null);
+  function setDigestChat(chat: DigestChat | null) {
+    activeDigest.current = chat;
+    updateDigestChat(chat);
+  }
+  const digestThreads = useRef(new Map<string, string>());
+  const opening = useRef(0);
+  function draftKey() {
+    return id.current || (digestChat ? "digest:" + digestChat.card.id : "");
+  }
   const [current, setCurrent] = useState<AIConversation | null>(null);
   const [template, updateTemplate] = useState<AITemplate | null>(null),
     [parameters, setParameters] = useState<Record<string, string>>({}),
@@ -178,6 +213,10 @@ function AssistantScope({ children }: { children: ReactNode }) {
   const alive = useRef(true);
   const sending = useRef(false);
   const background = auth.mode === "team" && !publicDemo;
+  // Never persist automatic approval in storage or the user's saved grants.
+  const approvalLocked =
+    !background || !!template || webEnabled || mcpIDs.length > 0;
+  const approvalMode = approvalLocked ? "manual" : selectedApproval;
   const stopping = useRef(false);
   const remote = useRef("");
   const observed = useRef(false);
@@ -248,8 +287,11 @@ function AssistantScope({ children }: { children: ReactNode }) {
   }, [pathname, panel, manager, refresh, refreshWeb]);
   function newConversation() {
     if (sending.current) return;
+    opening.current++;
+    setDigestChat(null);
     setWebEnabled(false);
-    drafts.current[id.current] = input;
+    setApprovalMode("ask");
+    drafts.current[draftKey()] = input;
     setInput(drafts.current[""] || "");
     setCurrent(null);
     updateTemplate(null);
@@ -261,11 +303,31 @@ function AssistantScope({ children }: { children: ReactNode }) {
     retry.current = null;
     setError("");
   }
+  function openDigestChat(chat: DigestChat) {
+    setPanel(true);
+    if (sending.current) return;
+    observed.current = true;
+    opening.current++;
+    if (digestChat?.card.id === chat.card.id && !current?.archived_at) {
+      setDigestChat(chat);
+      return;
+    }
+    const thread = digestThreads.current.get(chat.card.id);
+    if (thread && !(thread === current?.id && current.archived_at)) {
+      void openConversation(thread, undefined, chat);
+      return;
+    }
+    newConversation();
+    setMCPIDs([]);
+    setDigestChat(chat);
+    setInput(drafts.current["digest:" + chat.card.id] || "");
+  }
   function setConfig(next: string) {
     if (sending.current) return;
     selected.current = next;
     updateConfig(next);
-    newConversation();
+    // Selecting the first verified model must not discard an unsent review.
+    if (!digestChat || id.current) newConversation();
     void request("/assistant/preference", {
       method: "PATCH",
       body: JSON.stringify({ config_id: next }),
@@ -308,8 +370,9 @@ function AssistantScope({ children }: { children: ReactNode }) {
       active = false;
     };
   }, [ready, background, input]);
-  async function openConversation(next: string, live?: AssistantTask) {
-    if (sending.current) return;
+  async function openConversation(next: string, live?: AssistantTask, review?: DigestChat) {
+    if (sending.current || (live && activeDigest.current)) return;
+    const ticket = ++opening.current;
     setError("");
     try {
       const read = () =>
@@ -318,7 +381,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
           { cache: "no-store" },
         );
       let c = await read();
-      if (!alive.current || sending.current || (live && id.current)) return;
+      if (ticket !== opening.current || !alive.current || sending.current || (live && id.current)) return;
       let run = live;
       if (background && !run) {
         const data = await request<{ items: AssistantTask[] }>(
@@ -343,18 +406,20 @@ function AssistantScope({ children }: { children: ReactNode }) {
         )
           c.unanswered = run.pending;
       }
-      if (!alive.current || sending.current || (live && id.current)) return;
+      if (ticket !== opening.current || !alive.current || sending.current || (live && id.current)) return;
       if (
         run?.status === "completed" &&
         !c.turns?.some((turn) => turn.request_id === run?.id)
       ) {
         // The worker may have committed between the two reads.
         c = await read();
-        if (!alive.current || sending.current || (live && id.current)) return;
+        if (ticket !== opening.current || !alive.current || sending.current || (live && id.current)) return;
       }
-      drafts.current[id.current] = input;
+      drafts.current[draftKey()] = input;
       setInput(drafts.current[c.id] || "");
+      setDigestChat(review || null);
       setCurrent(c);
+      setApprovalMode("ask");
       setWebEnabled(c.unanswered?.web_enabled || false);
       if (c.unanswered?.web_config_id) {
         selectedWeb.current = c.unanswered.web_config_id;
@@ -386,6 +451,14 @@ function AssistantScope({ children }: { children: ReactNode }) {
         else setError(run.error || "任务已暂停，可继续");
       }
     } catch (e) {
+      if (ticket !== opening.current) return;
+      if (review) {
+        digestThreads.current.delete(review.card.id);
+        newConversation();
+        setMCPIDs([]);
+        setDigestChat(review);
+        setInput(drafts.current["digest:" + review.card.id] || "");
+      }
       setError((e as Error).message);
     }
   }
@@ -400,6 +473,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
       openSettings("personal");
       return;
     }
+    opening.current++;
     sending.current = true;
     stopping.current = false;
     remote.current = "";
@@ -413,17 +487,24 @@ function AssistantScope({ children }: { children: ReactNode }) {
     const { signal } = controller.current;
     const page = pathname.replace(/\/$/, "");
     const prior = retry.current;
+    const review = !useTemplate && !attached ? activeDigest.current : null;
+    const mode = useTemplate || approvalLocked ? "manual" : approval.current;
     const current =
       prior &&
       prior.message === message &&
       (attached ||
-        (prior.web_enabled === (!useTemplate && webEnabled && !publicDemo) &&
+        (requestApprovalMode(prior) === mode &&
+          (!review || (prior.context?.digest_card === review.card.id &&
+            prior.context?.digest_source === (review.source?.id || ""))) &&
+          (prior.mcp_ids || []).join(",") === mcpIDs.join(",") &&
+          prior.web_enabled === (!useTemplate && webEnabled && !publicDemo) &&
           prior.web_config_id === (webEnabled ? selectedWeb.current : "") &&
           prior.config_id === selected.current &&
           prior.conversation_id === id.current))
         ? prior
         : {
             message,
+            approval_mode: mode,
             request_id: crypto.randomUUID(),
             config_id: selected.current,
             conversation_id: id.current,
@@ -435,9 +516,10 @@ function AssistantScope({ children }: { children: ReactNode }) {
             web_enabled: !useTemplate && webEnabled && !publicDemo,
             web_config_id:
               !useTemplate && webEnabled ? selectedWeb.current : "",
-            context: {
+            context: review ? { ...digestChatContext(review), timezone: timeZone } : {
               page: pathname,
               knowledge: params.get("context") || "",
+              milestone: (page === "/milestone" ? params.get("id") : params.get("milestone")) || "",
               project:
                 useTemplate?.parameters.project ||
                 useTemplate?.parameters.project_id ||
@@ -472,6 +554,10 @@ function AssistantScope({ children }: { children: ReactNode }) {
         if (!alive.current) return;
         current.conversation_id = conversation.id;
         id.current = conversation.id;
+        if (review) {
+          digestThreads.current.set(review.card.id, conversation.id);
+          delete drafts.current["digest:" + review.card.id];
+        }
         setCurrent(conversation);
         setConversations((xs) => [
           conversation,
@@ -590,7 +676,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
       if (alive.current)
         setError(
           (e as Error).name === "AbortError"
-            ? "已停止生成；业务操作仍需确认"
+            ? "已停止生成，请核对动作卡的执行状态"
             : (e as Error).message,
         );
     } finally {
@@ -675,6 +761,11 @@ function AssistantScope({ children }: { children: ReactNode }) {
     streamed,
     streaming,
     setStreaming,
+    approvalMode,
+    setApprovalMode,
+    approvalLocked,
+    retryModeChanged:
+      !!retry.current && requestApprovalMode(retry.current) !== approvalMode,
     webEnabled,
     webConfigs,
     webReady,
@@ -684,7 +775,10 @@ function AssistantScope({ children }: { children: ReactNode }) {
     setWebConfig,
     refreshWeb,
     openWebSettings,
-    setWebEnabled,
+    setWebEnabled: (enabled) => {
+      if (enabled && approval.current === "auto") setApprovalMode("ask");
+      setWebEnabled(enabled);
+    },
     input,
     setInput,
     current,
@@ -693,7 +787,10 @@ function AssistantScope({ children }: { children: ReactNode }) {
     setTemplate,
     startTemplate,
     mcpIDs,
-    setMCPIDs,
+    setMCPIDs: (ids) => {
+      if (ids.length && approval.current === "auto") setApprovalMode("ask");
+      setMCPIDs(ids);
+    },
     manager,
     setManager,
     configs,
@@ -717,6 +814,14 @@ function AssistantScope({ children }: { children: ReactNode }) {
     conversations,
     openConversation,
     newConversation,
+    digestChat,
+    openDigestChat,
+    detachDigest: () => {
+      if (sending.current) return;
+      if (!id.current && digestChat) delete drafts.current[draftKey()];
+      setDigestChat(null);
+      retry.current = null;
+    },
   };
   return (
     <Context.Provider value={value}>

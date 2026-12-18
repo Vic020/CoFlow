@@ -15,6 +15,7 @@ import { ContentSkeleton, LoadingStatus } from "./ui/loading-status";
 import { SearchPicker, TimezonePicker } from "./timezone-picker";
 import { publicDemo } from "@/lib/runtime";
 
+import { MilestoneData } from "./milestone-workspace";
 export function StatisticsWorkspace({ meta }: { meta: Meta }) {
   const { t, date, timeZone, locale } = useI18n(),
     shared = useSharedFilters(),
@@ -98,6 +99,7 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
   );
   return (
     <section className="statistics-workspace" aria-busy={busy}>
+      {search.get("milestone")&&validCivilDay(from)&&validCivilDay(to)&&<MilestoneData id={search.get("milestone")!} project={shared.filters.project} from={from} to={to}/>}
       <div className="statistics-toolbar">
         <div className="segmented">
           {[7, 30].map((days) => (

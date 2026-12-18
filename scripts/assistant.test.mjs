@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import { answerPlugins } from "../apps/web/lib/assistant-markdown.ts";
-import { defaultAIConfig, safeAssistantLink } from '../apps/web/lib/assistant.ts';
+import { defaultAIConfig, reusableDeepSeekConfigs, safeAssistantLink, webConfigLabel } from '../apps/web/lib/assistant.ts';
 import { publicDemoRequest } from '../apps/web/lib/public-demo.ts';
 const config=(id,scope,is_default,verified_at='2026-11-06')=>({id,scope,is_default,verified_at});
 test('assistant configuration preference never chooses an unverified key',()=>{
@@ -12,9 +12,19 @@ test('assistant configuration preference never chooses an unverified key',()=>{
  assert.equal(defaultAIConfig([config('shared','team',true,null),config('personal','personal',true)]).id,'personal');
  assert.equal(defaultAIConfig([config('shared','team',true,null)]),undefined);
 });
+test('web setup offers only editable official DeepSeek keys in the selected scope',()=>{
+ const source={...config('a','team',false),provider:'deepseek',editable:true,base_url:'https://api.deepseek.com'};
+ const models=[source,{...source,id:'b',is_default:true,base_url:'https://api.deepseek.com/v1/'},
+  {...source,id:'p',scope:'personal'},{...source,id:'c',editable:false},{...source,id:'d',verified_at:null},
+  {...source,id:'e',provider:'compatible'},{...source,id:'f',base_url:'https://api.deepseek.com.example.test'}];
+ assert.deepEqual(reusableDeepSeekConfigs(models,'team').map(c=>c.id),['b','a']);
+ assert.deepEqual(reusableDeepSeekConfigs(models,'personal').map(c=>c.id),['p']);
+ assert.equal(webConfigLabel({provider:'deepseek',name:'DeepSeek'}),'DeepSeek');
+ assert.equal(webConfigLabel({provider:'deepseek',name:'Research'}),'Research · DeepSeek');
+});
 test('assistant only navigates generated object links',()=>{
- for(const url of ['/?report=abc','/todo?todo=abc','/calendar?event=synthetic-event','/calendar?mode=schedule&date=2026-11-06'])assert.equal(safeAssistantLink(url),true);
- for(const url of ['https://external.example/','//external.example','javascript:alert(1)','/settings','/todo?todo=x&token=secret','/?report=<script>','/calendar?event=x&token=secret'])assert.equal(safeAssistantLink(url),false);
+ for(const url of ['/?report=abc','/todo?todo=abc','/milestone?filters=1&id=abc','/calendar?event=synthetic-event','/calendar?mode=schedule&date=2026-11-06'])assert.equal(safeAssistantLink(url),true);
+ for(const url of ['https://external.example/','//external.example','javascript:alert(1)','/settings','/todo?todo=x&token=secret','/milestone?filters=1&id=x&new=campaign','/milestone?filters=1&id=x#bad','/?report=<script>','/calendar?event=x&token=secret'])assert.equal(safeAssistantLink(url),false);
 });
 test('offline assistant prepares, edits and confirms synthetic work without calling providers',async()=>{
  const configs=await publicDemoRequest('/assistant/configs');assert.equal(configs.items[0].model,'Synthetic');

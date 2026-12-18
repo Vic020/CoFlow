@@ -54,6 +54,7 @@ func (s *Schedule) Validate(point bool) error {
 }
 
 type CalendarQuery struct {
+	Milestone                                                                                         string
 	TaskStatus                                                                                        string
 	Archived                                                                                          bool
 	From, To, Timezone, Day, Project, Domain, Member, Agent, Model, Status, Kind, Q, Cursor, Revision string
@@ -82,10 +83,10 @@ func civilBoundary(day time.Time, loc *time.Location) time.Time {
 }
 
 func ParseCalendarQuery(v url.Values) (CalendarQuery, error) {
-	q := CalendarQuery{From: v.Get("from"), To: v.Get("to"), Timezone: v.Get("timezone"), Day: v.Get("day"), Project: v.Get("project"), Domain: v.Get("domain"), Member: v.Get("member"), Agent: v.Get("agent"), Model: v.Get("model"), Status: v.Get("status"), Kind: v.Get("kind"), Q: v.Get("q"), Cursor: v.Get("cursor"), Revision: v.Get("revision"), Unscheduled: v.Get("unscheduled") == "true", Limit: 100}
+	q := CalendarQuery{Milestone: v.Get("milestone"), From: v.Get("from"), To: v.Get("to"), Timezone: v.Get("timezone"), Day: v.Get("day"), Project: v.Get("project"), Domain: v.Get("domain"), Member: v.Get("member"), Agent: v.Get("agent"), Model: v.Get("model"), Status: v.Get("status"), Kind: v.Get("kind"), Q: v.Get("q"), Cursor: v.Get("cursor"), Revision: v.Get("revision"), Unscheduled: v.Get("unscheduled") == "true", Limit: 100}
 	q.TaskStatus = v.Get("task_status")
 	q.Archived = v.Get("archived") == "true"
-	if q.TaskStatus != "" && q.TaskStatus != "open" && q.TaskStatus != "completed" || q.Kind != "" && q.Kind != "todo" && q.Kind != "phase" && q.Kind != "big_day" && q.Kind != "version" {
+	if q.TaskStatus != "" && q.TaskStatus != "open" && q.TaskStatus != "completed" || q.Kind != "" && q.Kind != "todo" && q.Kind != "phase" && q.Kind != "big_day" && q.Kind != "version" && q.Kind != "milestone" {
 		return q, identity.Invalid("日历筛选无效")
 	}
 	if q.Timezone == "" {
@@ -133,7 +134,9 @@ func (s *Schedule) Overlaps(q CalendarQuery) bool {
 	if s.Kind == "date-range" {
 		return s.StartDate < q.To && s.EndDate >= q.From
 	}
-	if !q.End.After(q.Start) { return false }
+	if !q.End.After(q.Start) {
+		return false
+	}
 	a, e := time.Parse(time.RFC3339, s.StartAt)
 	b, f := time.Parse(time.RFC3339, s.EndAt)
 	return e == nil && f == nil && a.Before(q.End) && (b.After(q.Start) || a.Equal(b) && !a.Before(q.Start))

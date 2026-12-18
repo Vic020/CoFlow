@@ -491,7 +491,7 @@ func validateTokenScopes(scopes []string) ([]string, error) {
 	for _, scope := range scopes {
 		switch scope {
 		case "reports:read", "reports:write", "comments:write", "todos:read", "todos:write",
-			"calendar:read", "calendar:write", "context:read", "context:write", "activity:read", "activity:write":
+			"milestones:read", "milestones:write", "calendar:read", "calendar:write", "context:read", "context:write", "activity:read", "activity:write":
 		default:
 			return nil, Invalid("无效的凭证权限")
 		}
@@ -500,8 +500,11 @@ func validateTokenScopes(scopes []string) ([]string, error) {
 			seen[scope] = true
 		}
 	}
-	if !seen["reports:read"] && !seen["todos:read"] && !seen["calendar:read"] && !seen["context:read"] {
-		return nil, Invalid("凭证需要读取简报、任务、日历或 Context 的权限")
+	if !seen["reports:read"] && !seen["todos:read"] && !seen["calendar:read"] && !seen["context:read"] && !seen["milestones:read"] {
+		return nil, Invalid("凭证需要读取简报、任务、里程碑、日历或 Context 的权限")
+	}
+	if seen["milestones:write"] && !seen["milestones:read"] {
+		return nil, Invalid("里程碑写入需要读取权限")
 	}
 	if seen["activity:write"] && !seen["activity:read"] {
 		return nil, Invalid("动态写入需要动态读取权限")

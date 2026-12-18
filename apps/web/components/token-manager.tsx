@@ -30,6 +30,7 @@ type Token = {
 const permissionModules = [
   { label: "Timeline 简报", detail: "发布、更新简报", read: "reports:read", write: "reports:write" },
   { label: "Todo 任务", detail: "新建、更新、归档任务", read: "todos:read", write: "todos:write", writeNeedsRead: true },
+  { label: "Milestone 里程碑", detail: "制定计划、关联工作、记录指标和进展", read: "milestones:read", write: "milestones:write", writeNeedsRead: true },
   { label: "Calendar 日历", detail: "新建、更新、归档日历节点", read: "calendar:read", write: "calendar:write", writeNeedsRead: true },
   { label: "Context 知识", detail: "新建、更新、归档知识", read: "context:read", write: "context:write", writeNeedsRead: true },
   { label: "评论与协作", detail: "发表评论、处理协作请求", read: null, write: "comments:write" },
@@ -290,7 +291,7 @@ export function TokenManager() {
             </tbody>
           </table>
           <p id="credential-scope-help" className="credential-scope-help">
-            {tr("请至少选择简报、任务、日历或 Context 中的一项读取权限。动态只显示已授权的来源。删除操作只能通过网页执行。")}
+            {tr("请至少选择简报、任务、里程碑、日历或 Context 中的一项读取权限。关联工作需要对应模块的读取权限，批量排期需要任务读写权限。")}
           </p>
         </fieldset>
         <Button type="submit" disabled={busy || !name.trim() || !hasReadScope}>

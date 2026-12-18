@@ -1,6 +1,8 @@
 # CoFlow 版本工作计划
 
-当前版本为 **0.8.0**，见 [0.8.0 发布说明](releases/v0.8.0.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
+当前版本为 **0.8.1**，见 [0.8.1 发布说明](releases/v0.8.1.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
+
+[0.8.1](releases/v0.8.1.md) 增加里程碑、周期任务和对应的 Agent API 与 CLI。0.9 的远程 MCP OAuth 和团队 AI 用量预算仍在计划中。
 
 [GitHub Projects 产品路线图](https://github.com/users/Vic020/projects/1)
 
@@ -32,7 +34,9 @@
 | [0.9 · MCP 授权与团队 AI 预算](https://github.com/Vic020/CoFlow/milestone/6) | 12/28–01/03 [远程 MCP OAuth 连接与撤销](https://github.com/Vic020/CoFlow/issues/10) | 01/04–01/10 [团队 AI 共用配置用量预算](https://github.com/Vic020/CoFlow/issues/11) | 2027-01-10 |
 | [0.10 · Data 知识指标与导出](https://github.com/Vic020/CoFlow/milestone/7) | 01/11–01/17 [Context 复核和有效性指标](https://github.com/Vic020/CoFlow/issues/12) | 01/18–01/24 [按当前筛选导出 CSV](https://github.com/Vic020/CoFlow/issues/13) | 2027-01-24 |
 
-[跨版本专项验收](https://github.com/Vic020/CoFlow/milestone/1)保留三项开放工作。真实模型与联网服务、不同工具与成员的协作、异地网络与容量测试分别等待对应的账号、授权或测试环境就绪，再单独排期。已交付的版本不重复占用开发甘特。
+[跨版本专项验收](https://github.com/Vic020/CoFlow/milestone/1)保留两项开放工作。[跨工具、跨成员交接和远程 MCP](https://github.com/Vic020/CoFlow/issues/2)与[异地网络、跨设备和容量恢复](https://github.com/Vic020/CoFlow/issues/3)待环境就绪后分别安排。已交付版本不重复占用开发甘特。
+
+2026-12-15 调整[真实服务验收范围](https://github.com/Vic020/CoFlow/issues/1)。保留已有 DeepSeek 实测结果。GLM、OpenAI／Codex API 和独立联网服务的真实账户验证不再安排，也不作为发布条件。协议契约测试和真实调用的覆盖范围分别见[验证记录](VERIFICATION.md)。
 
 ## 0.2 · Todo 协同交付
 
@@ -210,18 +214,18 @@ AI 使用与网页相同的业务接口，支持增删改查（CRUD），实际�
 
 ### 国内外服务商与协议适配
 
-- 0.4 首批验收必须覆盖 **DeepSeek、智谱 GLM、OpenAI（含账户实际可调用的 Codex 模型）**，同时规划通义千问、Kimi、豆包、Anthropic Claude、Google Gemini 等常见服务。各家按独立适配及验收清单推进，标明“已验证／兼容配置／待适配”，不将仅能保存 Base URL 的服务标为完整支持。
+- DeepSeek、智谱 GLM、OpenAI／Codex 的协议支持、模拟测试和真实账户实测分别记录。通义千问、Kimi、豆包、Anthropic Claude、Google Gemini 等服务按实际适配进度标明能力。
 - 适配层区分 Chat Completions、OpenAI Responses、Anthropic Messages 与 Gemini 原生等协议，统一到 CoFlow 内部消息、流式事件和工具执行结果；兼容端点保留自定义模型能力。不要求所有服务共用一种请求格式。
 - Codex 在这里指通过 OpenAI 官方 API 使用账户可调用的相关模型，按模型要求选择协议；不把 Codex 应用／CLI 的登录态、ChatGPT 订阅或 Agent Token 当成通用 API Key，也不承诺模型具备平台外代码执行能力。
-- 按服务商、协议与模型验证流式输出、工具调用、多轮上下文、取消、超时、限流和错误恢复；不能调用工具的模型明确作为仅对话配置，不伪造执行结果。切换模型不改变 Go 业务权限、确认和审计边界。
-- 模型与能力由配置及验证选择，不在业务模块硬编码版本；上线时复核官方接口和账户可用范围，不在规划中冻结价格、配额或最新模型名称。
+- 通过模拟服务回归流式输出、工具调用、多轮上下文、取消、超时、限流和错误恢复。仅对话配置不执行工具。切换模型保留 Go 业务权限、确认和审计边界。
+- 模型与能力由配置及验证选择。业务模块不硬编码模型版本，适配协议变更时复核官方接口。
 - 接口依据：[DeepSeek 工具调用](https://api-docs.deepseek.com/guides/tool_calls/)、[智谱开放文档](https://docs.bigmodel.cn/)、[OpenAI Codex 模型与 Responses 说明](https://developers.openai.com/api/docs/models/gpt-5-codex)。这些是适配依据，不代表 CoFlow 当前已经实现支持。
 
 ### 实施顺序
 
 1. **统一工具协议**：基于 0.1–0.3 的 Go 接口建立跨模块工具目录、权限检查、参数校验、幂等、确认和审计机制。
 2. **配置与首次使用**：团队／个人配置、权限与密钥保护、连接验证、默认选择和未配置引导；先建立服务商与协议适配边界。
-3. **多服务商对话闭环**：优先完成 DeepSeek、GLM、OpenAI／Codex 验收，再扩展其他常见服务；打通流式对话、上下文、工具调用、执行结果和对象回链，覆盖任务与日历场景。
+3. **对话与工具调用**。覆盖任务与日历场景，串联流式对话、上下文、工具调用、执行结果和对象回链。
 4. **全模块与验收**：补齐简报、协作、分类和设置操作，验证批量修改、冲突、部分失败、撤销及手机交互。
 
 ### 验收标准
@@ -233,7 +237,7 @@ AI 使用与网页相同的业务接口，支持增删改查（CRUD），实际�
 - 团队／个人配置可分别维护和选择，密钥与用量按归属隔离；没有可用共用配置时，有个人配置则使用明确选定的个人默认，否则先完成个人配置再开始对话。无配置不发送模型请求。
 - 团队配置停用、无权使用或额度不足时明确反馈，不能静默消费个人 Key；切换服务商须明确告知上下文接收方。
 - Key 不出现在响应、对话上下文、公开日志或导出内容；切换、删除配置与错误恢复有效。
-- DeepSeek、GLM、OpenAI／Codex 的适配清单分别验收；流式、工具调用、多轮、取消、超时、限流与模型错误均明确反馈。仅对话模型不能执行写入。
+- 按协议检查流式、工具调用、多轮、取消、超时、限流与模型错误的反馈。仅对话模型不能执行写入。
 - 独立助手页、模块内右侧面板和手机全屏可继续同一会话；配置来源和当前团队清晰，跨团队上下文隔离。
 
 ## 0.4.x 协作闭环（0.4.1 起随源码发布）
@@ -245,7 +249,7 @@ AI 使用与网页相同的业务接口，支持增删改查（CRUD），实际�
 | P0 | 助手任务推进 | 0.4.1 起提供：移动、完成、重开、转派、评论确认卡；复用原 Todo 修订／幂等／权限，新增接续与推进模板，不改旧模板版本 |
 | P0 | Agent 增量反馈 | 0.4.1 起提供：能力发现、模块权限过滤的变化游标；事务提交与读取串行、分页可恢复，不消耗网页未读状态 |
 | P0 | 跨会话接续 | 0.4.1 起提供：指定项目／任务的有限事实与近期反馈；明确摘录、截断、权限缺失及原对象来源，外部 Skill 与内置助手共用 |
-| P0 | 真实工具验收 | 已验证 DeepSeek 只读统计、日历查询、流式暂停与恢复、多轮追问、排期、简报和知识草稿，以及同一成员两个 Codex 会话的接续。详见[验证记录](VERIFICATION.md)。其余[服务商与联网场景](https://github.com/Vic020/CoFlow/issues/1)、[跨工具与跨成员协作](https://github.com/Vic020/CoFlow/issues/2)继续单独验收 |
+| P0 | 工具与成员接续 | 已验证同一成员两个 Codex 会话的接续，详见[验证记录](VERIFICATION.md)。[不同工具、不同成员和远程 MCP 的接续](https://github.com/Vic020/CoFlow/issues/2)仍需实测 |
 | P1 | 验收与交接 | 0.4.1 起提供：可选验收标准／单验收人，提交、撤回、通过／退回及证据历史；通过后完成，阻止其他完成路径绕过，详见 [任务验收](TODO_ACCEPTANCE.md) |
 | P1 | 轻量阻塞依赖 | 0.5.0：前置任务、等待成员、解除条件、循环检测及完成保护，不自动排程，见 [Context 与协作](CONTEXT.md) |
 | P1 | 持续委托记录 | 0.5.0：任务／项目、成员、编辑／推进／评论／排期、有效期和撤销；逐次复核原权限，不含提醒／分配／外部 Agent 执行，见 [Context 与协作](CONTEXT.md) |

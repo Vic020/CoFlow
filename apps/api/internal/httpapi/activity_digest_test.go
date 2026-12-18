@@ -368,3 +368,81 @@ func TestActivityDigestPersonalPolicyAndRevocation(t *testing.T) {
 		t.Fatal("late result after revocation", calls, progress())
 	}
 }
+
+func TestActivityDigestCardChat(t *testing.T) {
+	owner, guest, repo := assistantFixture(t, "", nil)
+	ctx := t.Context()
+	config := configureAI(owner, "team")
+	me := owner.call("GET", "/api/v1/auth/me", nil, 200)
+	p := identity.Principal{Kind: "session", TeamID: me["current_team"].(string), UserID: me["user"].(map[string]any)["id"].(string)}
+	from := time.Now().Add(-time.Hour)
+	for _, name := range []string{"Launch design", "Launch schedule"} {
+		owner.call("POST", "/api/v1/reports", map[string]any{"title": name, "body": "Do not copy this excerpt", "source_id": store.ID()}, 200)
+	}
+	to := time.Now()
+	work := workspace.Service{Pool: repo.Pool()}
+	events, err := work.ActivityBetween(ctx, p, from, to)
+	if err != nil || len(events) != 2 {
+		t.Fatal("expected two report events", err, len(events))
+	}
+	card := assistant.DigestCard{ID: store.ID(), Title: "Launch review", Summary: "Progress so far", Next: "Check tasks", SourceIDs: []string{events[0].ID, events[1].ID}}
+	section := assistant.DigestSection{From: from, To: to, Updated: to, Count: 2, Cards: []assistant.DigestCard{card, {ID: store.ID(), Title: "Unrelated summary", SourceIDs: []string{events[0].ID}}}}
+	write := func() {
+		t.Helper()
+		if _, err := repo.Pool().Exec(ctx, `INSERT INTO activity_digests(team_id,owner_id,sections) VALUES($1,$2,$3) ON CONFLICT(team_id,owner_id) DO UPDATE SET sections=excluded.sections`, p.TeamID, p.UserID, map[string]assistant.DigestSection{"timeline": section}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	calls := 0
+	selected := events[1].ID
+	client := &http.Client{Transport: modelTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		var body struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		msg := body.Messages[len(body.Messages)-1].Content
+		for _, want := range []string{card.Title, card.Summary, card.Next, events[0].ReportID, events[1].ReportID, `"selected_source_id":"` + selected + `"`, "Check evidence"} {
+			if !strings.Contains(msg, want) {
+				t.Fatalf("missing card reference %s", want)
+			}
+		}
+		if strings.Contains(msg, "Unrelated summary") || strings.Contains(msg, "Do not copy this excerpt") {
+			t.Fatal("sent unrelated or raw data")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"Reviewed"}}]}`))}, nil
+	})}
+	owner.h = NewWithConfig(repo, Config{Identity: identity.New(repo.Pool()), AIEncryptionKey: base64.StdEncoding.EncodeToString(make([]byte, 32)), AIClient: client})
+	guest.h = owner.h
+	const chat = "/api/v1/assistant/chat"
+	ref := map[string]any{"digest_card": card.ID, "digest_source": selected}
+	input := map[string]any{"config_id": config, "request_id": store.ID(), "message": "Check evidence", "context": ref}
+	guest.call("POST", chat, input, 400)
+	result := owner.call("POST", chat, input, 200)
+	input["conversation_id"] = result["conversation_id"]
+	if result["turn"].(map[string]any)["user"] != "Check evidence" {
+		t.Fatal("personal evidence leaked into message history")
+	}
+	selected = events[0].ID
+	ref["digest_source"] = selected
+	owner.call("POST", chat, input, 409)
+	input["request_id"] = store.ID()
+	owner.call("POST", chat, input, 200)
+	input["request_id"] = store.ID()
+	ref["digest_source"] = "foreign"
+	owner.call("POST", chat, input, 400)
+	ref["digest_source"] = selected
+	section.Cards[0].SourceIDs = append(card.SourceIDs, "missing")
+	write()
+	input["request_id"] = store.ID()
+	owner.call("POST", chat, input, 400)
+	b := owner.call("GET", "/api/v1/assistant/activity-digest", nil, 200)
+	if calls != 2 || len(b["reviewed"].([]any)) != 0 {
+		t.Fatal("unexpected billing or review mutation", calls)
+	}
+}

@@ -51,9 +51,27 @@ Group repeated mentions of the same work into one task, while keeping genuinely 
 
 Example: a project update says an API fix is in progress, deployment is planned next, and a UI change has passed acceptance. Reconcile three work items in the team's doing, pending and completed stages. A later report about more tests for the same API fix links the existing API task instead of creating a fourth task.
 
+### Recurring tasks
+
+Use this workflow only for explicitly requested repetitions. Read the project tasks and [Calendar schedule](calendar.md#bounded-reads) first. Reuse matching occurrences, including completed ones. Check archived matches before adding replacements. For one ongoing task across reporting days, continue linking the same task.
+
+1. Verify the deployed `TodoInput.repeat` schema, full task write permission and the first open task's schedule. A limited grant cannot create a series. Confirm the requested dates and count before writing. Use `POST /todos` for new work or `PATCH /todos/{id}` with `action: "edit"` and a fresh revision for an existing task.
+2. Include a first schedule and a bounded repeat rule. For example, these fields give four Tuesday and Thursday occurrences on December 1, 3, 8 and 10. Include the normal source and operation identifiers for the chosen write.
+
+```json
+{
+  "schedule": {"kind": "date-range", "start_date": "2026-12-01", "end_date": "2026-12-01"},
+  "repeat": {"frequency": "weekly", "weekdays": [2, 4], "until": "2026-12-10"}
+}
+```
+
+3. Use 2–120 occurrences including the first, with an inclusive end within ten years. The first date must match. Weekly and biweekly rules count Sunday as 0 and start weeks on Monday. Monthly rules skip missing dates. For `custom` use sorted unique `additional_dates` after the first date. Keep timed work in the planning time zone.
+4. Read the resulting tasks back by `recurrence.series_id`. Match `index` and `original` against the requested dates, then verify each current schedule. Later tasks start in the first open column. Their initial deadlines shift with the original date offset. Changing one occurrence later preserves its deadline and original identity. Only the open, unmoved last occurrence can extend a series.
+5. Link the specific task ID in `todo_ids` when reporting. Each occurrence has its own status, evidence, review and history. Existing reports and milestone bindings do not automatically extend to new occurrences. If dates are missing, reconcile before retrying.
+
 ### Supported writes
 
-POST `/todos` with `title`, `column_id`, stable `source_id`, and unique `operation_id`; optional fields are body, assignee_id, project_id, domains, priority, due_date, links (at most 20 HTTP(S) links), agent and model. Optional report_ids may reference at most 20 accessible reports and require reports:read. Creation is deduplicated by team/member/source_id. Retries use exactly the same body and operation_id; a new task uses a new source_id. Keep the returned stable task ID.
+POST `/todos` with `title`, `column_id`, stable `source_id`, and unique `operation_id`; optional fields are body, assignee_id, project_id, domains, priority, due_date, schedule, repeat (when supported), links (at most 20 HTTP(S) links), agent and model. Optional report_ids may reference at most 20 accessible reports and require reports:read. Creation is deduplicated by team/member/source_id. Retries use exactly the same body and operation_id; a new task uses a new source_id. Keep the returned stable task ID.
 
 PATCH `/todos/<id>` with `operation_id`, `expected_revision`, `action` and necessary fields. Edit action `edit` supports partial fields; omitted fields remain unchanged. For a move use action `move`, `column_id` and `board_revision`, plus at most one `before_id` or `after_id` anchor from the destination column. Without an anchor append at the end. Filtered views never justify submitting an entire reordered column.
 

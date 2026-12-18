@@ -1,6 +1,7 @@
 "use client";
 
 import * as Select from "@radix-ui/react-select";
+import { useId } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -15,10 +16,11 @@ export function SelectMenu({
   label: string;
   value: string;
   onChange: (value: string) => void;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; description?: string }[];
   className?: string;
   disabled?: boolean;
 }) {
+  const detailID = useId();
   const index = options.findIndex((option) => option.value === value);
   return (
     <Select.Root
@@ -53,8 +55,16 @@ export function SelectMenu({
                 key={option.value}
                 value={String(i)}
                 className="choice-option"
+                aria-describedby={option.description ? `${detailID}-${i}` : undefined}
               >
-                <Select.ItemText>{option.label}</Select.ItemText>
+                {option.description ? (
+                  <span className="choice-detail">
+                    <Select.ItemText>{option.label}</Select.ItemText>
+                    <small id={`${detailID}-${i}`}>{option.description}</small>
+                  </span>
+                ) : (
+                  <Select.ItemText>{option.label}</Select.ItemText>
+                )}
                 <Select.ItemIndicator>
                   <Check size={14} />
                 </Select.ItemIndicator>

@@ -1,5 +1,10 @@
 "use client";
+import { loadTodoPages } from "@/lib/todo-loader";
+import { taskDay, taskLabel } from "@/lib/task-dates";
 import { createPortal } from "react-dom";
+import { Fragment } from "react";
+import { MilestoneLink } from "./milestone-workspace";
+import { publicDemo } from "@/lib/runtime";
 import { RememberContext } from "./context-workspace";
 import {
   PageLoading,
@@ -38,6 +43,7 @@ import { TimezonePicker } from "./timezone-picker";
 import { ScheduleEditor, ScheduleText } from "./schedule-editor";
 import {
   calendarPresentation,
+  ganttLanes,
   calendarReportHref,
   quickCalendarSchedule,
   addDays,
@@ -81,6 +87,7 @@ const emptySchedule: SchedulePage = {
   capabilities: {},
 };
 const labels: Record<string, string> = {
+  milestone: "Milestone",
   todo: "任务",
   phase: "项目阶段",
   big_day: "Big Day",
@@ -195,7 +202,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
       "q",
       ...(mode === "reports"
         ? ["agent", "model", "status"]
-        : ["kind", "task_status", "archived"]),
+        : ["kind", "task_status", "archived", "milestone"]),
     ])
       if (search.get(key)) q.set(key, search.get(key)!);
     for (const key of ["project", "domain", "member"] as const)
@@ -384,6 +391,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
     if (eventId) navigate({ event: "" });
   }
   async function open(item: CalendarItem) {
+    if(item.source==="milestone"){router.push(shared.href("/milestone?id="+item.id));return;}
     setError("");
     try {
       if (item.source === "todo") {
@@ -524,7 +532,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
       : reports.items;
   const dayItems = schedule.items.filter((item) => onDay(item, selected, zone));
   const groupBy = search.get("group") === "domain" ? "domain" : "project";
-  const ganttRows = schedule.items
+  const ganttRows = ganttLanes(schedule.items
     .flatMap((item) => {
       const groups =
         groupBy === "domain"
@@ -541,7 +549,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
       (a, b) =>
         a.group.localeCompare(b.group, locale) ||
         a.item.kind.localeCompare(b.item.kind),
-    );
+    ),days,zone);
   const dayLabel = (
     d: string,
     options: Intl.DateTimeFormatOptions = { dateStyle: "medium" },
@@ -551,15 +559,16 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
     meta.role === "admin" ||
     creator === meta.current_user ||
     assignee === meta.current_user;
-  function chip(item: CalendarItem, resize = false, contextDay?: string) {
+  function chip(item: CalendarItem, resize = false, contextDay?: string, compact=false) {
+    const label=[item.title,item.occurrence&&"#"+item.occurrence,taskDay(item.schedule,zone),...(item.milestones||[]).map(x=>x.title)].filter(Boolean).join(" · ");
     return (
       <div
         key={item.key}
-        className={`calendar-entry calendar-kind-${item.kind}${item.completed ? " is-completed" : ""}`}
+        className={`calendar-entry${compact?" gantt-occurrence":""} calendar-kind-${item.kind}${item.completed ? " is-completed" : ""}`}
         draggable={
           !busy &&
           search.get("archived") !== "true" &&
-          canEdit(item.creator_id, item.member_id) &&
+          !item.follow_todo_id && item.source!=="milestone" && canEdit(item.creator_id, item.member_id) &&
           !!item.schedule &&
           item.schedule.kind !== "time-range"
         }
@@ -570,20 +579,21 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
           drag.current = null;
         }}
       >
-        <button onClick={() => void open(item)} title={item.title}>
+        <button onClick={() => void open(item)} title={label} aria-label={compact?label:undefined}>
           {contextDay && item.due_date === contextDay && (
             <span className="calendar-deadline-label">{tr("截止日期")} - </span>
           )}
+          {!resize&&item.milestones?.filter(m=>!item.title.startsWith(m.title+" · ")).map(m=><span key={m.id} className="ms-cal-tag">{m.title} · </span>)}
           {item.completed && <span aria-label={tr("已完成")}>✓ </span>}
           {item.blocked && (
             <span className="context-warning" title={tr("等待解除阻塞")}>
               !{" "}
             </span>
           )}
-          {item.title}
+          {compact?item.occurrence:item.title}
         </button>
         {resize &&
-          canEdit(item.creator_id, item.member_id) &&
+          !item.follow_todo_id && item.source!=="milestone" && canEdit(item.creator_id, item.member_id) &&
           search.get("archived") !== "true" &&
           item.schedule?.kind === "date-range" &&
           item.kind !== "big_day" &&
@@ -618,6 +628,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
               onClick={() =>
                 navigate({
                   mode: v,
+                  ...(v === "progress" ? {milestone:""} : {}),
                   view: v === "gantt" ? "" : view === "gantt" ? "month" : view,
                   ...((v === "progress") !== (primaryTab === "progress")
                     ? {
@@ -637,6 +648,9 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
             </button>
           ))}
         </div>
+        {mode==="schedule"&&search.get("milestone")&&<Button size="sm" variant="outline" onClick={()=>navigate({milestone:""})}>
+          {schedule.items.find(x=>x.source==="milestone")?.title||"Milestone"}<X size={14}/>
+        </Button>}
         <div className="calendar-navigation">
           <Button
             variant="ghost"
@@ -729,6 +743,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
             <RefreshCw size={16} />
           </Button>
           <LoadingStatus active={loading && contentReady} />
+          {mode==="schedule"&&!publicDemo&&<Button variant="outline" size="sm" asChild><Link href={shared.href("/todo?repeat="+selected)}>{tr("周期任务")}</Link></Button>}
           {mode === "schedule" && (
             <Button
               className="calendar-new-event"
@@ -851,6 +866,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
               onClick={() =>
                 navigate({
                   q: "",
+                  milestone: "",
                   agent: "",
                   model: "",
                   status: "",
@@ -920,17 +936,12 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
                     ))}
                   </div>
                 </div>
-                {ganttRows.map(({ item, group }) => {
-                  const occupied = days
-                    .map((d, i) =>
-                      onDay({ schedule: item.schedule }, d, zone) ? i : -1,
-                    )
-                    .filter((i) => i >= 0);
+                {ganttRows.map(({ item, group, members }) => {
                   return (
                     <div className="gantt-row" key={`${group}:${item.key}`}>
                       <div className="gantt-label">
                         <small>
-                          {group} · {tr(labels[item.kind] || item.kind)}
+                          {group} · {tr(labels[item.kind] || item.kind)} {Array.from(new Map(members.flatMap(x=>(x.milestones||[]).map(v=>[v.id,v] as const))).values()).map(m=><Link key={m.id} href={shared.href("/milestone?id="+m.id)}> · {m.title}</Link>)}
                         </small>
                         <button onClick={() => void open(item)}>
                           {item.blocked && (
@@ -941,7 +952,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
                               !{" "}
                             </span>
                           )}
-                          {item.title}
+                          {item.series_step ? item.series_step+" · "+tr("{n} 期",{n:members.length}) : item.title}
                         </button>
                       </div>
                       <div
@@ -962,6 +973,9 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
                             }}
                           />
                         ))}
+                        {members.map(item=>{
+                          const occupied = days.map((d,i)=>onDay({ schedule:item.schedule },d,zone)?i:-1).filter(i=>i>=0);
+                          return <Fragment key={item.key}>
                         {item.due_date && days.includes(item.due_date) && (
                           <button
                             className="gantt-deadline"
@@ -984,9 +998,10 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
                               gridRow: 1,
                             }}
                           >
-                            {chip(item, true)}
+                            {chip(item, true, undefined,!!item.occurrence&&occupied.length===1)}
                           </div>
                         )}
+                        </Fragment>})}
                       </div>
                     </div>
                   );
@@ -1246,7 +1261,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
         }}
       >
         <DialogContent className="info-dialog calendar-dialog">
-          <DialogTitle className="modal-title">{task?.title}</DialogTitle>
+          <DialogTitle className="modal-title">{task&&taskLabel(task,zone)}</DialogTitle>
           <DialogDescription className="modal-description">
             {tr("调整计划时间，任务进度保持独立。")}
           </DialogDescription>
@@ -1305,6 +1320,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
             </form>
           ) : (
             <div className="calendar-event-detail">
+            {task?.project_id&&<MilestoneLink kind="todo" project={task.project_id} id={task.id}/>}
               <p>
                 <ScheduleText value={task?.schedule} />
               </p>
@@ -1401,7 +1417,8 @@ function CalendarEventDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const { t: tr, date } = useI18n();
+  const { t: tr, date,timeZone } = useI18n();
+  const shared = useSharedFilters();
   const initial: CalendarEvent =
     value === "new"
       ? {
@@ -1409,7 +1426,7 @@ function CalendarEventDialog({
           source_id: crypto.randomUUID(),
           creator_id: meta.current_user,
           assignee_id: "",
-          project_id: "",
+          project_id: shared.filters.project,
           domains: [],
           kind: "phase",
           title: "",
@@ -1447,10 +1464,8 @@ function CalendarEventDialog({
   const [choices, setChoices] = useState<Todo[]>([]);
   async function findTasks() {
     try {
-      const p = await request<{ items: Todo[] }>(
-        `/todos?limit=20&q=${encodeURIComponent(query)}`,
-      );
-      setChoices(p.items);
+      const tasks = await loadTodoPages(request,{project:draft.project_id,q:query});
+      setChoices(tasks.sort((a,b)=>Number(taskDay(b.schedule,timeZone)===day)-Number(taskDay(a.schedule,timeZone)===day)));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -1492,6 +1507,7 @@ function CalendarEventDialog({
         assignee_id,
         domains,
         todo_ids,
+        follow_todo_id,
         report_ids,
         links,
       } = draft;
@@ -1504,6 +1520,7 @@ function CalendarEventDialog({
         assignee_id,
         domains,
         todo_ids,
+        follow_todo_id,
         report_ids,
         links,
       };
@@ -1516,6 +1533,7 @@ function CalendarEventDialog({
             ),
           )
         : { ...fields, source_id: draft.source_id };
+      if(initial.follow_todo_id&&!draft.follow_todo_id) patch.schedule=draft.schedule;
       await request(`/calendar/events${initial.id ? `/${initial.id}` : ""}`, {
         method: initial.id ? "PATCH" : "POST",
         body: JSON.stringify({
@@ -1548,6 +1566,7 @@ function CalendarEventDialog({
         <DialogDescription className="modal-description">
           {tr("阶段和节点记录计划，交付证据保留在 Todo 与 Timeline。")}
         </DialogDescription>
+        {!initial.id&&!publicDemo&&<Link className="ms-link" href={shared.href("/todo?repeat="+(initial.schedule?.start_date||day))}>{tr("创建周期任务")} ↗</Link>}
         {initial.id && (
           <RememberContext
             meta={meta}
@@ -1639,7 +1658,7 @@ function CalendarEventDialog({
                     }}
                   >
                     {Object.entries(labels)
-                      .filter(([key]) => key !== "todo")
+                      .filter(([key]) => key !== "todo" && key !== "milestone")
                       .map(([key, label]) => (
                         <option key={key} value={key}>
                           {tr(label)}
@@ -1651,7 +1670,7 @@ function CalendarEventDialog({
                   {tr("项目")}
                   <select
                     value={draft.project_id}
-                    onChange={(e) => set("project_id", e.target.value)}
+                    onChange={(e) => {set("project_id", e.target.value);set("follow_todo_id","");setChoices([])}}
                   >
                     <option value="">{tr("未归属")}</option>
                     {meta.projects
@@ -1687,11 +1706,14 @@ function CalendarEventDialog({
                     {tr(initialWarning)}
                   </p>
                 )}
-              <ScheduleEditor
+              {draft.follow_todo_id?<div className="ms-summary">
+                {tr("跟随任务排期")} · <ScheduleText value={draft.schedule}/> {" "}
+                <button className="ms-link" type="button" onClick={()=>set("follow_todo_id","")}>{tr("解除跟随")}</button>
+              </div>:<ScheduleEditor
                 value={draft.schedule}
                 point={draft.kind !== "phase"}
                 onChange={(s) => set("schedule", s!)}
-              />
+              />}
               <label>
                 {tr("描述")}
                 <textarea
@@ -1737,23 +1759,27 @@ function CalendarEventDialog({
                     {tr("搜索")}
                   </Button>
                 </div>
-                {choices.map((todo) => (
+                <div className="event-task-choices">{choices.map((todo) => (
                   <label className="calendar-check" key={todo.id}>
                     <input
                       type="checkbox"
                       checked={draft.todo_ids.includes(todo.id)}
-                      onChange={(e) =>
-                        set(
-                          "todo_ids",
-                          e.target.checked
-                            ? [...draft.todo_ids, todo.id]
-                            : draft.todo_ids.filter((id) => id !== todo.id),
-                        )
-                      }
+                      onChange={(e) =>{
+                        if(!e.target.checked&&draft.follow_todo_id===todo.id)set("follow_todo_id","");
+                        set("todo_ids",e.target.checked?[...draft.todo_ids,todo.id]:draft.todo_ids.filter(id=>id!==todo.id))
+                      }}
                     />
-                    {todo.title}
+                    {taskLabel(todo,timeZone)}
                   </label>
-                ))}
+                ))}</div>
+                {choices.filter(t=>t.schedule&&t.recurrence&&t.project_id===draft.project_id&&draft.todo_ids.includes(t.id)).map(t=><label key={t.id} className="calendar-check">
+                  <input type="checkbox" checked={t.id===draft.follow_todo_id} onChange={e=>{
+                    if(!e.target.checked){set("follow_todo_id","");return}
+                    const s={...t.schedule!};
+                    if(draft.kind!=="phase"){if(s.kind==="date-range")s.end_date=s.start_date;else s.end_at=s.start_at}
+                    setDraft({...draft,schedule:s,follow_todo_id:t.id});
+                  }}/>{tr("跟随任务排期")} · {taskLabel(t,timeZone)}
+                </label>)}
                 {draft.todo_ids
                   .filter((id) => !choices.some((c) => c.id === id))
                   .map((id) => (
@@ -1761,12 +1787,10 @@ function CalendarEventDialog({
                       <input
                         type="checkbox"
                         checked
-                        onChange={() =>
-                          set(
-                            "todo_ids",
-                            draft.todo_ids.filter((x) => x !== id),
-                          )
-                        }
+                        onChange={() =>{
+                          if(draft.follow_todo_id===id)set("follow_todo_id","");
+                          set("todo_ids",draft.todo_ids.filter(x=>x!==id))
+                        }}
                       />
                       <Link href={`/todo?todo=${id}`}>
                         {tr("查看关联任务")}
@@ -1835,6 +1859,7 @@ function CalendarEventDialog({
           </form>
         ) : (
           <div className="calendar-event-detail">
+            {initial.project_id&&<MilestoneLink kind="event" project={initial.project_id} id={initial.id}/>}
             <p>
               {tr(labels[initial.kind])} ·{" "}
               <ScheduleText value={initial.schedule} />
@@ -1844,9 +1869,10 @@ function CalendarEventDialog({
               {meta.members.find((m) => m.id === initial.assignee_id)?.name ||
                 tr("未分配")}
             </p>
+            {initial.follow_todo_id&&<Link href={"/todo?todo="+initial.follow_todo_id}>{tr(initial.follow_paused?"本期未排期，已暂停跟随":"跟随任务排期")} ↗</Link>}
             <Markdown allowImages>{initial.body}</Markdown>
             <div className="calendar-related">
-              {(initial.todo_ids || []).map((id) => (
+              {(initial.todo_ids || []).filter(id=>id!==initial.follow_todo_id).map((id) => (
                 <Link key={id} href={`/todo?todo=${id}`}>
                   {tr("查看关联任务")}
                 </Link>

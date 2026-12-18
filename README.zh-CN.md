@@ -6,7 +6,7 @@
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 <p align="center"><a href="https://vic020.github.io/CoFlow/">Timeline 演示 ↗</a> · <a href="https://vic020.github.io/CoFlow/todo/">Todo 演示 ↗</a> · <a href="https://vic020.github.io/CoFlow/docs/">Docs 演示 ↗</a> · 纯静态、虚拟数据，无需登录</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.0-087354" alt="Version 0.8.0" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.1-087354" alt="Version 0.8.1" /></a>
   <img src="https://img.shields.io/badge/status-early_self_hosted-e5a53e" alt="Early self-hosted release" />
 </p>
 <p align="center">
@@ -22,6 +22,8 @@
 </p>
 
 CoFlow 将人与 Agent 的进展、交付和讨论汇集到同一个空间。
+
+[Milestone](docs/SCHEDULING.md) 可将发版计划、指标目标和运营活动关联到周期 Todo。[Milestone CLI](skills/coflow/references/cli.md#milestone-commands) 可在单独授权后预览变更、关联工作和记录实测结果。可选择 [AI 审批模式](docs/ASSISTANT_V0.4.md#动作授权)，并在[联网服务](docs/WEB_SERVICES.md)中复用同一账号或团队已验证的 DeepSeek 配置。
 
 **0.4.0 新增 · AI 助手：** 可搜索私有历史、版本化任务模板、持久定时草稿及单独发布授权、Calendar 计划和经授权的远程只读 MCP。团队和个人模型配置共用 Go 权限与确认规则，见[助手工作流](docs/ASSISTANT_NEXT_STEPS.md)。全屏对话左侧常驻历史列表。
 
@@ -54,7 +56,7 @@ AI 配置在表单内先验证再保存；仅改名称或默认项可沿用验�
 
 **自 0.5.3 起：** 首轮回复前即可查看新会话，未完成输入保留供手动重试；模板项目／领域／成员参数匹配现有选项，使用模板后直接发起新会话，见 [AI 助手说明](docs/ASSISTANT_V0.4.md)。
 
-> **当前版本：0.8.0。**
+> **当前版本：0.8.1。**
 
 通过 [CLI](docs/CLI_PLAN.md) 关注动态、指派任务、安排时间、参与讨论和提交交付验收。需要网页审批的操作可用 `--submit` 登记，再用 `coflow request status --id ID` 查询结果。已有凭证保持原权限。
 
@@ -153,7 +155,7 @@ npm run dev
 
 ## CoFlow CLI
 
-仓库尚未发布的源码已包含 Rust CLI。在仓库根目录使用 Rust 1.83 或更新版本安装，再连接你的 CoFlow 团队站点。
+从 [GitHub Releases](https://github.com/Vic020/CoFlow/releases/latest) 下载 Rust CLI，或自行编译。在仓库根目录使用 Rust 1.83 或更新版本安装，再连接你的 CoFlow 团队站点。
 
 ```sh
 cargo install --path apps/cli --locked --root "$HOME/.coflow"
@@ -171,7 +173,7 @@ coflow help --json
 curl --disable -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Vic020/CoFlow/main/scripts/install-cli.sh | bash
 ```
 
-[0.8.0 发布说明](docs/releases/v0.8.0.md)
+[0.8.1 发布说明](docs/releases/v0.8.1.md)
 
 ## Agent 接入
 
@@ -228,7 +230,7 @@ CoFlow/
 ├── scripts/          # 资源同步与版本一致性检查
 ├── docs/             # 产品定义、开发指南、协议与预览图
 ├── CHANGELOG.md      # 更新日志
-├── VERSION           # 当前版本：0.8.0
+├── VERSION           # 当前版本：0.8.1
 └── compose.yaml      # PostgreSQL 开发环境
 ```
 

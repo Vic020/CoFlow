@@ -18,6 +18,7 @@ export function sharedFilterPage(path: string) {
     "/",
     "/todo",
     "/calendar",
+    "/milestone",
     "/assistant",
     "/context",
     "/statistics",

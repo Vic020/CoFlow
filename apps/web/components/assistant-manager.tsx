@@ -64,6 +64,8 @@ const tools = [
   "find_reports",
   "read_calendar",
   "read_calendar_event",
+  "read_milestones",
+  "propose_milestone",
   "read_todo",
   "read_report",
   "propose_todo",

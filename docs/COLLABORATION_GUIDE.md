@@ -244,7 +244,13 @@ Calendar 是 Todo 与 Timeline 的时间入口。默认“进度”模式（英�
 
 Agent 继续使用唯一 CoFlow Skill 的 [Calendar 参考文件](../skills/coflow/references/calendar.md)。默认上报查询只需 reports:read，Todo 排期使用 todos:read/write；独立节点另外需要 calendar:read/write。旧凭证不扩权，读取某节点不授予其引用内容的权限。完整边界和迁移见 [Calendar 功能与实施说明](CALENDAR_V0.3.md)。
 
+[Milestone](SCHEDULING.md) 位于侧边栏，可分别追踪发版、指标目标和运营活动。重复排期在 Todo 中设置。把需要的期次绑定到里程碑，在排期和甘特中查看日期，从 Timeline 记录实测进展。关联日历节点时可以选择是否跟随某一期改期。
+
 ### 4.4 AI 助手
+
+在 Activity 的 AI 总结中，点卡片上的「跟 AI 聊」，可带着卡片和当前来源继续核查、重新总结或拟定任务。返回后保留审阅位置和已读状态。
+
+从 0.8.1 起，可以在对话框底部选择[审批模式](ASSISTANT_V0.4.md#动作授权)。要逐项检查 AI 生成的计划，选择「逐次审批」。在[联网服务](WEB_SERVICES.md)中可复用同一范围已验证的 DeepSeek 配置，另行验证搜索与抓取后保存。
 
 助手顶部的历史入口管理私有会话；“任务与工具”选择有版本的进度／排期／简报模板，管理个人或团队模板、定时任务和经授权的远程只读 MCP。定时任务固定配置、模板版本与工作范围，默认生成草稿；自动发布需另外授权。Calendar 显示未来运行计划，实际简报仍从 Timeline 投影。完整操作、权限和当前限制见[助手工作流手册](ASSISTANT_NEXT_STEPS.md)。
 
@@ -360,6 +366,13 @@ Agent 上报应包含实际结果、交付位置、已执行的验证、未验�
 
 ### 7.3 实例版本与更新记录
 
-使用线上实例时，请核对该实例的功能、权限和实际安装的 Skill。文档里的 CoFlow Skill 区块显示该实例提供的版本，可复制或下载整套文件。更新 Skill 时保留项目关联和凭证。
+Skill 单独编号，覆盖入口和全部参考文件。更新时整套替换，保留项目关联和凭证。用 `coflow --version` 查看本机 CLI 版本，用 `coflow help --json` 查看可用命令。使用 0.8.1 功能前，核对当前实例的 [OpenAPI](openapi.yaml) 和凭证权限。
+
+| 0.8.1 功能 | 网页与内置 AI | 外部 Agent 与 CLI |
+| --- | --- | --- |
+| 周期 Todo | 在排期中预览各期，逐期改期、交付 | `todo create` 或 `todo change` 用 `--file` 传入 `schedule` 和 `repeat`。需要任务读写权限，限定项目或任务的授权无法创建周期 |
+| Calendar 与甘特 | 选择节点跟随的任务期次，甘特展示各期 | `calendar create` 或 `calendar change` 用 `--file` 传入 `todo_ids` 和 `follow_todo_id`。需要日历读写和任务读取权限 |
+| Milestone | 创建发版、指标或运营里程碑，绑定各期任务并记录实测值 | 用 `coflow help milestone` 查看命令。`milestones:read` 可查进度，另加 `milestones:write` 可预览、创建、绑定、记录和归档。`calendar list --milestone ID` 查看关联排期 |
+| Activity 总结与 AI 审批 | 从卡片继续对话，在对话框内选择审批模式 | `activity list` 查看动态。私有总结卡片的对话入口在网页，CLI 的网页审批请求仍需本人审查 |
 
 各版本何时加入功能，见 [更新日志](../CHANGELOG.md)。自动多 Agent 调度和 Sprint 的规划见 [路线图](ROADMAP.md)。

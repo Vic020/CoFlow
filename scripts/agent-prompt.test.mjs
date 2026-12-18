@@ -17,6 +17,9 @@ test("capability profiles require both reads and writes and do not infer comment
   assert.equal(credentialCapabilities([...reports, ...todos]).comments, false);
   assert.equal(credentialCapabilities(["reports:write", "todos:write"]).collaboration, false);
   assert.equal(credentialCapabilities(["todos:read"]).readOnly, true);
+  assert.equal(credentialCapabilities(["milestones:read"]).milestones, false);
+  assert.equal(credentialCapabilities(["milestones:read", "milestones:write"]).milestones, true);
+  assert.equal(credentialCapabilities(["milestones:read", "milestones:write"]).todos, false);
   assert.equal(credentialCapabilities(["calendar:read"]).calendar, false);
   assert.equal(credentialCapabilities(["calendar:read", "calendar:write"]).calendar, true);
   assert.equal(credentialCapabilities(["calendar:read", "calendar:write"]).reports, false);

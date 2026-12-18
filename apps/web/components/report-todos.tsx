@@ -1,4 +1,5 @@
 "use client";
+import { taskLabel } from "@/lib/task-dates";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -23,7 +24,7 @@ export function ReportTodos({
   meta: Meta;
   onChange: () => void;
 }) {
-  const { t: tr, locale } = useI18n();
+  const { timeZone, t: tr, locale } = useI18n();
   const [creationSource, setCreationSource] = useState(() =>
     crypto.randomUUID(),
   );
@@ -75,7 +76,7 @@ export function ReportTodos({
             <Circle size={14} />
           )}
           <span>
-            {t.title}
+            {taskLabel(t,timeZone)}
             <small>
               {tr(t.archived ? "已归档" : t.completed_at ? "已完成" : "未完成")}
             </small>

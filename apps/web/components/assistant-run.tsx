@@ -12,6 +12,8 @@ const labels: Record<string, string> = {
   find_reports: "搜索简报",
   read_handoff: "查看交接信息",
   read_changes: "查询变化",
+  read_milestones: "查询里程碑",
+  propose_milestone: "拟定里程碑变更",
   read_calendar: "查询日历",
   read_calendar_event: "读取日历节点",
   read_todo: "读取任务",

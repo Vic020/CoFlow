@@ -6,6 +6,16 @@ import { CoFlowLogo } from "./coflow-logo";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
 
+// The section ID follows the guide's Markdown heading anchors.
+export function ModuleSupportLink() {
+  const { t } = useI18n();
+  return (
+    <Link href="/docs#73-实例版本与更新记录" className="text-primary underline underline-offset-4">
+      {t("网页、AI 与 CLI 功能对照")}
+    </Link>
+  );
+}
+
 export function DocsHeader({ page }: { page: "docs" | "cli" }) {
   const { t } = useI18n();
   return (

@@ -14,7 +14,11 @@ import {
 } from "./ui/dialog";
 import { request } from "@/lib/types";
 import { publicDemo } from "@/lib/runtime";
-import { webProviders, type WebConfig } from "@/lib/assistant";
+import {
+  reusableDeepSeekConfigs,
+  webProviders,
+  type WebConfig,
+} from "@/lib/assistant";
 
 export function WebSettings({ scope }: { scope: "personal" | "team" }) {
   const ai = useAssistant(),
@@ -31,12 +35,9 @@ export function WebSettings({ scope }: { scope: "personal" | "team" }) {
   const editable = scope === "personal" || auth.me?.role === "admin";
   return (
     <div className="ai-settings web-settings">
-      <p className="muted">
-        {t("独立于对话模型，搜索和抓取使用所选服务的密钥。")}
-      </p>
       {publicDemo ? (
         <p className="muted">{t("演示不连接外部联网服务")}</p>
-      ) : !ai.webReady ? (
+      ) : !ai.webReady || !ai.ready ? (
         <ContentSkeleton />
       ) : ai.webError ? (
         <p role="alert" className="error-text">
@@ -66,38 +67,47 @@ export function WebSettings({ scope }: { scope: "personal" | "team" }) {
       ) : (
         <>
           <div className="ai-config-list">
-            {configs.map((c) => (
-              <div className="ai-config-row" key={c.id}>
-                <div>
-                  <strong>{c.name}</strong>
-                  <small>
-                    {webProviders.find((p) => p.id === c.provider)?.name} ·{" "}
-                    {t(c.verified_at ? "已验证" : "待验证")}
-                    {c.is_default ? ` · ${t("默认")}` : ""}
-                  </small>
-                </div>
-                {c.editable && (
-                  <div className="ai-row-actions">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      aria-label={t("编辑配置")}
-                      onClick={() => setEditing(c)}
-                    >
-                      <Pencil size={14} />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      aria-label={t("删除配置")}
-                      onClick={() => setRemove(c)}
-                    >
-                      <Trash2 size={14} />
-                    </Button>
+            {configs.map((c) => {
+              const provider =
+                webProviders.find((p) => p.id === c.provider)?.name ||
+                c.provider;
+              return (
+                <div className="ai-config-row" key={c.id}>
+                  <div>
+                    <strong>{c.name}</strong>
+                    <small>
+                      {c.model_config_id
+                        ? t("复用 DeepSeek 密钥") + " · "
+                        : provider !== c.name
+                          ? provider + " · "
+                          : null}
+                      {t(c.verified_at ? "已验证" : "待验证")}
+                      {c.is_default ? ` · ${t("默认")}` : ""}
+                    </small>
                   </div>
-                )}
-              </div>
-            ))}
+                  {c.editable && (
+                    <div className="ai-row-actions">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t("编辑配置")}
+                        onClick={() => setEditing(c)}
+                      >
+                        <Pencil size={14} />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t("删除配置")}
+                        onClick={() => setRemove(c)}
+                      >
+                        <Trash2 size={14} />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
           {!configs.length && <p className="muted">{t("尚无联网配置")}</p>}
           {editable && (
@@ -180,14 +190,35 @@ function WebForm({
   onDone: () => void;
 }) {
   const { t } = useI18n();
+  const ai = useAssistant();
+  const models = reusableDeepSeekConfigs(ai.configs, scope);
+  const personalOnly =
+    scope === "team" &&
+    !models.length &&
+    reusableDeepSeekConfigs(ai.configs, "personal").length > 0;
   const [name, setName] = useState(config?.name || ""),
-    [provider, setProvider] = useState(config?.provider || "tavily"),
+    [provider, setProvider] = useState(
+      config?.provider || (models.length || personalOnly ? "deepseek" : "tavily"),
+    ),
+    [modelID, setModelID] = useState(
+      config ? config.model_config_id || "" : models[0]?.id || "",
+    ),
     [key, setKey] = useState(""),
     [defaultValue, setDefault] = useState(config?.is_default ?? true),
     [checking, setChecking] = useState(false),
     [saving, setSaving] = useState(false),
     [error, setError] = useState("");
-  const fingerprint = JSON.stringify([provider, key.trim()]);
+  const model = models.find((m) => m.id === modelID);
+  const service = webProviders.find((p) => p.id === provider);
+  const canKeepKey =
+    config && !config.model_config_id && config.provider === provider;
+  const canVerify = modelID ? !!model : !!key.trim() || canKeepKey;
+  const fingerprint = JSON.stringify([
+    provider,
+    key.trim(),
+    modelID,
+    model?.verified_at,
+  ]);
   const latest = useRef(fingerprint);
   latest.current = fingerprint;
   const [proof, setProof] = useState<{
@@ -215,13 +246,16 @@ function WebForm({
     return () => clearTimeout(timer);
   }, [proof]);
   const verified =
-    proof?.fingerprint === fingerprint && proof.expires > Date.now();
+    canVerify &&
+    proof?.fingerprint === fingerprint &&
+    proof.expires > Date.now();
   const body = () => ({
     id: config?.id,
     scope,
     name,
     provider,
-    api_key: key,
+    model_config_id: modelID || undefined,
+    api_key: modelID ? undefined : key,
     expected_revision: config?.revision,
     is_default: defaultValue,
   });
@@ -279,8 +313,17 @@ function WebForm({
             <select
               value={provider}
               onChange={(e) => {
-                setProvider(e.target.value);
+                const next = e.target.value;
+                setProvider(next);
+                setModelID(
+                  next !== "deepseek"
+                    ? ""
+                    : config?.provider === next
+                      ? config.model_config_id || ""
+                      : models[0]?.id || "",
+                );
                 setKey("");
+                setError("");
               }}
             >
               {webProviders.map((p) => (
@@ -290,35 +333,69 @@ function WebForm({
               ))}
             </select>
           </label>
-          <label>
-            {t("名称")}
-            <input
-              required
-              maxLength={100}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
+          {provider === "deepseek" && (models.length > 0 || modelID) && (
+            <label>
+              {t("密钥来源")}
+              <select
+                value={modelID}
+                onChange={(e) => {
+                  setModelID(e.target.value);
+                  setKey("");
+                  setError("");
+                }}
+              >
+                {modelID && !model && (
+                  <option disabled value={modelID}>
+                    {t("原配置不可用，请重新选择")}
+                  </option>
+                )}
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {t("复用")} · {m.name} · {m.model}
+                  </option>
+                ))}
+                <option value="">{t("单独填写 API Key")}</option>
+              </select>
+            </label>
+          )}
+          {!modelID && (
+            <label>
+              {scope === "team" ? t("团队 API Key") : "API Key"}
+              <input
+                type="password"
+                autoComplete="new-password"
+                maxLength={4096}
+                value={key}
+                placeholder={canKeepKey ? t("留空保留已有密钥") : undefined}
+                onChange={(e) => setKey(e.target.value)}
+              />
+            </label>
+          )}
         </div>
-        <small className="muted">
-          {webProviders.find((p) => p.id === provider)?.url}
-        </small>
-        <label>
-          API Key
+        <div className="web-service-info">
+          <small className="muted">{service?.url}</small>
+          {personalOnly && provider === "deepseek" && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => ai.openWebSettings("personal")}
+            >
+              {t("前往个人设置复用 DeepSeek")}
+            </Button>
+          )}
+        </div>
+        <details className="web-config-name" open={!!config}>
+          <summary>{t("自定义名称（选填）")}</summary>
           <input
-            type="password"
-            autoComplete="new-password"
-            maxLength={4096}
-            value={key}
-            placeholder={
-              config && provider === config.provider
-                ? t("留空保留已有密钥")
-                : undefined
-            }
-            onChange={(e) => setKey(e.target.value)}
+            aria-label={t("名称")}
+            maxLength={100}
+            placeholder={model?.name || service?.name}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
           />
-        </label>
-        <label className="ai-check">
+        </details>
+        <label className="ai-checkbox">
           <input
             type="checkbox"
             checked={defaultValue}
@@ -339,13 +416,7 @@ function WebForm({
         <Button
           type="button"
           variant="outline"
-          disabled={
-            checking ||
-            saving ||
-            !!verified ||
-            !name.trim() ||
-            (!key.trim() && !config)
-          }
+          disabled={checking || saving || !!verified || !canVerify}
           onClick={async () => {
             const snapshot = fingerprint;
             setChecking(true);
@@ -383,10 +454,7 @@ function WebForm({
           ) : null}
           {t(checking ? "验证中…" : verified ? "已验证" : "验证")}
         </Button>
-        <Button
-          type="submit"
-          disabled={!verified || checking || saving || !name.trim()}
-        >
+        <Button type="submit" disabled={!verified || checking || saving}>
           {saving && <Loader2 size={14} className="animate-spin" />}
           {t("保存配置")}
         </Button>

@@ -31,6 +31,9 @@ import { TodoAgentAccess, TodoAPIAccess } from "./todo-agent-access";
 import { RememberContext } from "./context-workspace";
 import { TodoCollaboration, DelegationManager } from "./todo-collaboration";
 import { TodoReviewPanel, reviewLabels } from "./todo-review";
+import { TodoSchedule } from "./todo-schedule";
+import { taskDay, repeatDates, weekly, taskLabel } from "@/lib/task-dates";
+import { validCivilDay, validSchedule } from "@/lib/calendar";
 import { TodoDetailFields } from "./todo-detail-fields";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import {
@@ -65,6 +68,15 @@ function ManualTaskPanel({
   );
 }
 
+function syncTodoLink(id: string | null) {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("todo") === id) return;
+  if (id) url.searchParams.set("todo", id);
+  else url.searchParams.delete("todo");
+  url.searchParams.delete("comment");
+  window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+}
+
 export function TodoBoard({ meta }: { meta: Meta }) {
   const [headerTarget, setHeaderTarget] = useState<HTMLElement | null>(null);
   useEffect(() => {
@@ -95,6 +107,7 @@ export function TodoBoard({ meta }: { meta: Meta }) {
       id: string;
     } | null>(null),
     [notice, setNotice] = useState("");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [creationTab, setCreationTab] = useState("manual");
   const [fieldEditing, setFieldEditing] = useState(false),
     [reviewEditing, setReviewEditing] = useState(false);
@@ -109,6 +122,7 @@ export function TodoBoard({ meta }: { meta: Meta }) {
     return () => clearTimeout(timer);
   }, [copiedTarget]);
   const [reports, setReports] = useState<Report[]>([]);
+  const detailRequest = useRef(0);
   const version = useRef(0),
     mounted = useRef(true),
     pending = useRef({
@@ -120,6 +134,7 @@ export function TodoBoard({ meta }: { meta: Meta }) {
     meta.members.find((m) => m.id === id)?.name || tr("已离开成员");
   const columnName = (c: TodoColumn) =>
     defaultColumnName(c) ? tr(c.name) : c.name;
+  const selectedColumn = board?.columns.find((c) => c.id === selected?.column_id);
   const canWrite = (t: Todo) =>
     admin ||
     t.creator_id === meta.current_user ||
@@ -170,10 +185,12 @@ export function TodoBoard({ meta }: { meta: Meta }) {
     if (id) void open(id);
   }, []);
   async function open(id: string) {
+    const current = ++detailRequest.current;
     setError("");
     try {
       const t = await request<Todo>(`/todos/${id}`);
-      if (!mounted.current) return;
+      if (!mounted.current || current !== detailRequest.current) return;
+      syncTodoLink(t.id);
       setSelected(t);
       setDraft(structuredClone(t));
       setCreationTab("manual");
@@ -181,9 +198,9 @@ export function TodoBoard({ meta }: { meta: Meta }) {
       const rs = await request<{
         items: Report[];
       }>("/reports");
-      if (mounted.current) setReports(rs.items);
+      if (mounted.current && current === detailRequest.current) setReports(rs.items);
     } catch (e) {
-      if (mounted.current) setError((e as Error).message);
+      if (mounted.current && current === detailRequest.current) setError((e as Error).message);
     }
   }
   function operation(payload: unknown) {
@@ -247,6 +264,13 @@ export function TodoBoard({ meta }: { meta: Meta }) {
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!draft || busy) return;
+    if (
+      !validSchedule(draft.schedule) ||
+      (draft.repeat && !repeatDates(draft.schedule, draft.repeat).length)
+    ) {
+      setError(tr("请检查排期与重复规则"));
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -259,6 +283,8 @@ export function TodoBoard({ meta }: { meta: Meta }) {
         domains: draft.domains,
         priority: draft.priority,
         due_date: draft.due_date,
+        schedule: draft.schedule,
+        repeat: draft.repeat,
         links: draft.links,
         source_id: draft.source_id,
         action: "edit",
@@ -327,9 +353,38 @@ export function TodoBoard({ meta }: { meta: Meta }) {
       if (mounted.current) setBusy(false);
     }
   }
-  function create(col: string) {
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!board || opened.current || publicDemo) return;
+    const params = new URLSearchParams(window.location.search);
+    const day = params.get("repeat") || "";
+    if (!validCivilDay(day) || params.has("todo")) return;
+    const col = board.columns.find((c) => !c.archived && !c.done);
+    if (!col) return;
+    opened.current = true;
+    create(col.id, day);
+    params.delete("repeat");
+    window.history.replaceState(
+      window.history.state,
+      "",
+      window.location.pathname + "?" + params,
+    );
+  }, [board]);
+  function create(col: string, day?: string) {
+    detailRequest.current++;
+    syncTodoLink(null);
     const t = {
       ...emptyTodo(col),
+      ...(day
+        ? {
+            schedule: {
+              kind: "date-range" as const,
+              start_date: day,
+              end_date: day,
+            },
+            repeat: weekly(day),
+          }
+        : {}),
       source_id: crypto.randomUUID(),
       project_id: project,
       domains: domain ? [domain] : [],
@@ -551,6 +606,19 @@ export function TodoBoard({ meta }: { meta: Meta }) {
             .filter((c) => !c.archived)
             .map((c) => {
               const cards = tasks.filter((t) => t.column_id === c.id);
+              const series = new Map<string, Todo[]>();
+              for (const task of cards) {
+                if (!task.recurrence) continue;
+                const id = task.recurrence.series_id;
+                if (!series.has(id)) series.set(id, []);
+                series.get(id)!.push(task);
+              }
+              const visible = cards.filter(
+                (t) =>
+                  !t.recurrence ||
+                  expanded[t.recurrence.series_id] ||
+                  series.get(t.recurrence.series_id)?.[0] === t,
+              );
               return (
                 <section
                   key={c.id}
@@ -634,12 +702,12 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                     )}
                   </header>
                   <div className="todo-cards">
-                    {cards.map((t) => (
+                    {visible.map((t) => (
                       <article
                         key={t.id}
                         className={`todo-card priority-${t.priority}`}
                         tabIndex={canWrite(t) ? 0 : undefined}
-                        aria-label={t.title}
+                        aria-label={taskLabel(t, timeZone)}
                         aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
                         title={tr("聚焦卡片后，Alt 加左右方向键移动列")}
                         onKeyDown={(e) => {
@@ -694,6 +762,12 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                           onClick={() => void open(t.id)}
                         >
                           <strong>{t.title}</strong>
+                          {t.recurrence && (
+                            <small className="repeat-chip">
+                              ↻ #{t.recurrence.index} ·{" "}
+                              {taskDay(t.schedule, timeZone) || tr("待排期")}
+                            </small>
+                          )}
                           <span className="todo-card-meta">
                             {t.assignee_id ? (
                               <span>{name(t.assignee_id)}</span>
@@ -791,6 +865,25 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                             </button>
                           </div>
                         )}
+                        {t.recurrence &&
+                          series.get(t.recurrence.series_id)![0] === t &&
+                          series.get(t.recurrence.series_id)!.length > 1 && (
+                            <button
+                              className="repeat-toggle"
+                              aria-expanded={!!expanded[t.recurrence.series_id]}
+                              onClick={() => {
+                                const id = t.recurrence!.series_id;
+                                setExpanded((x) => ({ ...x, [id]: !x[id] }));
+                              }}
+                            >
+                              {expanded[t.recurrence.series_id]
+                                ? tr("收起期次")
+                                : tr("展开本列 {n} 期", {
+                                    n: series.get(t.recurrence.series_id)!
+                                      .length,
+                                  })}
+                            </button>
+                          )}
                       </article>
                     ))}
                     {!cards.length && (
@@ -811,6 +904,8 @@ export function TodoBoard({ meta }: { meta: Meta }) {
         open={!!draft}
         onOpenChange={(open) => {
           if (!open) {
+            detailRequest.current++;
+            syncTodoLink(null);
             setDraft(null);
             setSelected(null);
             setError("");
@@ -823,9 +918,18 @@ export function TodoBoard({ meta }: { meta: Meta }) {
           className={`info-dialog report-hub-dialog ${draft?.id ? "todo-detail-dialog" : "todo-create-dialog"}`}
           onOpenAutoFocus={(event) => {
             const query = new URLSearchParams(window.location.search);
-            if (selected && query.get("todo") === selected.id && query.get("comment")) {
-              const comment = document.getElementById("todo-comment-" + query.get("comment"));
-              if (comment) { event.preventDefault(); comment.focus(); }
+            if (
+              selected &&
+              query.get("todo") === selected.id &&
+              query.get("comment")
+            ) {
+              const comment = document.getElementById(
+                "todo-comment-" + query.get("comment"),
+              );
+              if (comment) {
+                event.preventDefault();
+                comment.focus();
+              }
             }
           }}
           onEscapeKeyDown={(event) => {
@@ -863,20 +967,27 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                 {selected && (
                   <>
                     <div className="todo-detail-status">
-                      <span>
-                        {board?.columns.find((c) => c.id === selected.column_id)
-                          ? columnName(
-                              board.columns.find(
-                                (c) => c.id === selected.column_id,
-                              )!,
-                            )
-                          : "—"}
+                      <span data-done={selectedColumn?.done}>
+                        {selectedColumn?.done && <Check size={14} aria-hidden="true" />}
+                        {selectedColumn ? columnName(selectedColumn) : "—"}
                       </span>
                       {selected.archived && <span>{tr("已归档")}</span>}
-                    {meta.mode !== "local-demo" && <TodoFollow key={selected.id} id={selected.id} />}
+                      {meta.mode !== "local-demo" && (
+                        <TodoFollow key={selected.id} id={selected.id} />
+                      )}
                     </div>
                     <TodoDetailFields
                       task={selected}
+                      family={
+                        selected.recurrence
+                          ? tasks.filter(
+                              (t) =>
+                                t.recurrence?.series_id ===
+                                selected.recurrence?.series_id,
+                            )
+                          : []
+                      }
+                      onOpen={open}
                       meta={meta}
                       writable={
                         canWrite(selected) &&
@@ -1002,6 +1113,17 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                         />
                       </label>
                     </div>
+                    {!publicDemo && (
+                      <fieldset className="todo-date-box">
+                        <legend>{tr("排期")}</legend>
+                        <TodoSchedule
+                          value={draft}
+                          onChange={(schedule, repeat) =>
+                            setDraft({ ...draft, schedule, repeat })
+                          }
+                        />
+                      </fieldset>
+                    )}
                     <fieldset>
                       <legend>{tr("领域")}</legend>
                       <div className="todo-domains">
@@ -1240,8 +1362,13 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                     </div>
                     {tab === "discussion" ? (
                       <section>
-                        {selected.comments.map((c) => (
-                          <article className="todo-comment" id={`todo-comment-${c.id}`} tabIndex={-1} key={c.id}>
+                        {(selected.comments ?? []).map((c) => (
+                          <article
+                            className="todo-comment"
+                            id={`todo-comment-${c.id}`}
+                            tabIndex={-1}
+                            key={c.id}
+                          >
                             <small>
                               {name(c.author_id)} ·{" "}
                               {date(c.created_at, {

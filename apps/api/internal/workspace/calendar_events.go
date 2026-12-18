@@ -16,26 +16,28 @@ import (
 )
 
 type CalendarEvent struct {
-	ID         string       `json:"id"`
-	SourceID   string       `json:"source_id"`
-	CreatorID  string       `json:"creator_id"`
-	AssigneeID string       `json:"assignee_id"`
-	ProjectID  string       `json:"project_id"`
-	Domains    []string     `json:"domains"`
-	Kind       string       `json:"kind"`
-	Title      string       `json:"title"`
-	Body       string       `json:"body"`
-	Schedule   *Schedule    `json:"schedule"`
-	TodoIDs    []string     `json:"todo_ids"`
-	ReportIDs  []string     `json:"report_ids"`
-	Links      []store.Link `json:"links"`
-	Agent      string       `json:"agent"`
-	Model      string       `json:"model"`
-	Revision   int          `json:"revision"`
-	Archived   bool         `json:"archived"`
-	CreatedAt  time.Time    `json:"created_at"`
-	UpdatedAt  time.Time    `json:"updated_at"`
-	History    []TodoEvent  `json:"history"`
+	FollowTodo   string       `json:"follow_todo_id,omitempty"`
+	FollowPaused bool         `json:"follow_paused,omitempty"`
+	ID           string       `json:"id"`
+	SourceID     string       `json:"source_id"`
+	CreatorID    string       `json:"creator_id"`
+	AssigneeID   string       `json:"assignee_id"`
+	ProjectID    string       `json:"project_id"`
+	Domains      []string     `json:"domains"`
+	Kind         string       `json:"kind"`
+	Title        string       `json:"title"`
+	Body         string       `json:"body"`
+	Schedule     *Schedule    `json:"schedule"`
+	TodoIDs      []string     `json:"todo_ids"`
+	ReportIDs    []string     `json:"report_ids"`
+	Links        []store.Link `json:"links"`
+	Agent        string       `json:"agent"`
+	Model        string       `json:"model"`
+	Revision     int          `json:"revision"`
+	Archived     bool         `json:"archived"`
+	CreatedAt    time.Time    `json:"created_at"`
+	UpdatedAt    time.Time    `json:"updated_at"`
+	History      []TodoEvent  `json:"history"`
 }
 type CalendarEventInput struct {
 	CalendarEvent
@@ -86,7 +88,39 @@ func eventSnapshot(v CalendarEvent) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
 }
+
+// A linked event derives its displayed time from exactly one occurrence.
+// Historical event snapshots retain their stored dates. Clearing a Todo's
+// schedule pauses the projection until it is rescheduled or unlinked.
+func (v *CalendarEvent) follow(b *TodoBoard) {
+	if v.FollowTodo == "" || v.Archived {
+		return
+	}
+	t := b.task(v.FollowTodo)
+	if t == nil || t.ProjectID != v.ProjectID || t.Schedule == nil || t.Archived || t.Recurrence == nil {
+		v.FollowPaused = true
+		return
+	}
+	s := *t.Schedule
+	if v.Kind != "phase" {
+		s.EndDate = s.StartDate
+		s.EndAt = s.StartAt
+	}
+	v.Schedule = &s
+	v.FollowPaused = false
+}
+
 func (s *Service) safeEvent(ctx context.Context, tx pgx.Tx, b *TodoBoard, p identity.Principal, v CalendarEvent) (CalendarEvent, error) {
+	if v.FollowTodo != "" && p.Can("todos:read") {
+		if tx != nil {
+			var err error
+			b, err = loadTodoBoard(ctx, tx, p.TeamID)
+			if err != nil {
+				return v, err
+			}
+		}
+		v.follow(b)
+	}
 	v.TodoIDs = append([]string{}, v.TodoIDs...)
 	v.ReportIDs = append([]string{}, v.ReportIDs...)
 	v.History = append([]TodoEvent{}, v.History...)
@@ -95,6 +129,8 @@ func (s *Service) safeEvent(ctx context.Context, tx pgx.Tx, b *TodoBoard, p iden
 		x.Domains = append([]string{}, x.Domains...)
 		if !p.Can("todos:read") {
 			x.TodoIDs = []string{}
+			x.FollowTodo = ""
+			x.FollowPaused = false
 		}
 		if !p.Can("reports:read") {
 			x.ReportIDs = []string{}
@@ -153,6 +189,48 @@ func validateCalendarEvent(ctx context.Context, tx pgx.Tx, b *TodoBoard, p ident
 	if v.Kind != "phase" && v.Kind != "big_day" && v.Kind != "version" {
 		return identity.Invalid("日历事件类型无效")
 	}
+	v.FollowPaused = false
+	if old != nil && old.FollowTodo != "" && !p.Can("todos:read") {
+		return identity.Denied("需要 todos:read 权限")
+	}
+	if old != nil && old.FollowTodo != "" && v.FollowTodo == "" {
+		if _, changed := in.Fields["schedule"]; !changed {
+			if tx != nil {
+				var err error
+				b, err = loadTodoBoard(ctx, tx, p.TeamID)
+				if err != nil {
+					return err
+				}
+			}
+			prior := *old
+			prior.follow(b)
+			v.Schedule = prior.Schedule
+		}
+	}
+	if v.FollowTodo != "" {
+		if !p.Can("todos:read") {
+			return identity.Denied("需要 todos:read 权限")
+		}
+		if !stringIn(v.TodoIDs, v.FollowTodo) {
+			return identity.Invalid("请关联对应的周期任务")
+		}
+		if tx != nil {
+			var err error
+			b, err = loadTodoBoard(ctx, tx, p.TeamID)
+			if err != nil {
+				return err
+			}
+		}
+		if old != nil && old.FollowTodo == v.FollowTodo && old.Kind == v.Kind {
+			if _, ok := in.Fields["schedule"]; ok {
+				return identity.Invalid("请先解除跟随，或在任务中改期")
+			}
+		}
+		v.follow(b)
+		if v.FollowPaused {
+			return identity.Invalid("请选择同项目中已排期的周期任务")
+		}
+	}
 	if v.Schedule == nil {
 		return identity.Invalid("请设置排期")
 	}
@@ -203,7 +281,7 @@ func validateCalendarEvent(ctx context.Context, tx pgx.Tx, b *TodoBoard, p ident
 			return identity.Denied("需要 todos:read 权限")
 		}
 		tasks := b
-		if tx != nil {
+		if tasks == nil && tx != nil {
 			var e error
 			tasks, e = loadTodoBoard(ctx, tx, p.TeamID)
 			if e != nil {
@@ -310,7 +388,7 @@ func (s *Service) ChangeCalendarEvent(ctx context.Context, p identity.Principal,
 					raw, _ := json.Marshal(v)
 					var fields map[string]json.RawMessage
 					_ = json.Unmarshal(raw, &fields)
-					for _, k := range []string{"title", "body", "kind", "schedule", "assignee_id", "project_id", "domains", "todo_ids", "report_ids", "links", "agent", "model"} {
+					for _, k := range []string{"title", "body", "kind", "schedule", "assignee_id", "project_id", "domains", "todo_ids", "follow_todo_id", "report_ids", "links", "agent", "model"} {
 						if x, ok := in.Fields[k]; ok {
 							fields[k] = x
 						}
@@ -444,20 +522,25 @@ func reclassifyCalendarEvents(ctx context.Context, tx pgx.Tx, p identity.Princip
 }
 
 type CalendarItem struct {
-	Blocked   bool      `json:"blocked"`
-	CreatorID string    `json:"creator_id"`
-	ID        string    `json:"id"`
-	Key       string    `json:"key"`
-	Source    string    `json:"source"`
-	Kind      string    `json:"kind"`
-	Title     string    `json:"title"`
-	ProjectID string    `json:"project_id"`
-	Domains   []string  `json:"domains"`
-	MemberID  string    `json:"member_id"`
-	Schedule  *Schedule `json:"schedule"`
-	DueDate   string    `json:"due_date,omitempty"`
-	Completed bool      `json:"completed"`
-	Revision  int       `json:"revision"`
+	Occurrence int            `json:"occurrence,omitempty"`
+	FollowTodo string         `json:"follow_todo_id,omitempty"`
+	SeriesID   string         `json:"series_id,omitempty"`
+	SeriesStep string         `json:"series_step,omitempty"`
+	Milestones []MilestoneRef `json:"milestones,omitempty"`
+	Blocked    bool           `json:"blocked"`
+	CreatorID  string         `json:"creator_id"`
+	ID         string         `json:"id"`
+	Key        string         `json:"key"`
+	Source     string         `json:"source"`
+	Kind       string         `json:"kind"`
+	Title      string         `json:"title"`
+	ProjectID  string         `json:"project_id"`
+	Domains    []string       `json:"domains"`
+	MemberID   string         `json:"member_id"`
+	Schedule   *Schedule      `json:"schedule"`
+	DueDate    string         `json:"due_date,omitempty"`
+	Completed  bool           `json:"completed"`
+	Revision   int            `json:"revision"`
 }
 type CalendarSchedulePage struct {
 	Items        []CalendarItem  `json:"items"`
@@ -468,13 +551,16 @@ type CalendarSchedulePage struct {
 }
 
 func (s *Service) CalendarSchedule(ctx context.Context, p identity.Principal, q CalendarQuery) (CalendarSchedulePage, error) {
-	out := CalendarSchedulePage{Items: []CalendarItem{}, Capabilities: map[string]bool{"todos": p.Can("todos:read"), "events": p.Can("calendar:read"), "reports": p.Can("reports:read")}}
-	if !out.Capabilities["todos"] && !out.Capabilities["events"] || q.Unscheduled && !out.Capabilities["todos"] {
+	out := CalendarSchedulePage{Items: []CalendarItem{}, Capabilities: map[string]bool{"todos": p.Can("todos:read"), "events": p.Can("calendar:read"), "reports": p.Can("reports:read"), "milestones": milestoneAccess(p)}}
+	if (q.Milestone != "" || q.Kind == "milestone") && !milestoneAccess(p) {
+		return out, identity.Denied("需要里程碑读取权限")
+	}
+	if !out.Capabilities["todos"] && !out.Capabilities["events"] && !out.Capabilities["milestones"] || q.Unscheduled && !out.Capabilities["todos"] {
 		return out, identity.Denied("需要任务或日历读取权限")
 	}
 	xs := []CalendarItem{}
 	e := s.eventTransaction(ctx, p, func(tx pgx.Tx, board *TodoBoard) error {
-		if board == nil && out.Capabilities["todos"] {
+		if board == nil && (out.Capabilities["todos"] || out.Capabilities["milestones"]) {
 			var err error
 			board, err = loadTodoBoard(ctx, tx, p.TeamID)
 			if err != nil {
@@ -494,7 +580,18 @@ func (s *Service) CalendarSchedule(ctx context.Context, p identity.Principal, q 
 				if !match {
 					continue
 				}
-				xs = append(xs, CalendarItem{Blocked: blocked(board, t), CreatorID: t.CreatorID, ID: t.ID, Key: "todo:" + t.ID, Source: "todo", Kind: "todo", Title: t.Title, ProjectID: t.ProjectID, Domains: t.Domains, MemberID: t.AssigneeID, Schedule: t.Schedule, DueDate: t.DueDate, Completed: t.CompletedAt != nil, Revision: t.Revision})
+				series, title := "", ""
+				occurrence := 0
+				if t.Recurrence != nil {
+					series, title = t.Recurrence.SeriesID, t.Title
+					if strings.HasPrefix(t.SourceID, "milestone:") {
+						if prefix, _, ok := strings.Cut(title, " · #"); ok {
+							title = prefix
+						}
+					}
+					occurrence = t.Recurrence.Index
+				}
+				xs = append(xs, CalendarItem{Occurrence: occurrence, SeriesID: series, SeriesStep: title, Blocked: blocked(board, t), CreatorID: t.CreatorID, ID: t.ID, Key: "todo:" + t.ID, Source: "todo", Kind: "todo", Title: t.Title, ProjectID: t.ProjectID, Domains: t.Domains, MemberID: t.AssigneeID, Schedule: t.Schedule, DueDate: t.DueDate, Completed: t.CompletedAt != nil, Revision: t.Revision})
 			}
 		}
 		if out.Capabilities["events"] && !q.Unscheduled && q.Kind != "todo" {
@@ -502,7 +599,7 @@ func (s *Service) CalendarSchedule(ctx context.Context, p identity.Principal, q 
 			if tx == nil {
 				events = append(events, board.CalendarEvents...)
 			} else {
-				rows, e := tx.Query(ctx, `SELECT document FROM calendar_events WHERE team_id=$1 AND ((start_date<$3::date AND end_date>=$2::date) OR (start_at<$5 AND (end_at>$4 OR start_at=end_at AND start_at>=$4)))`, p.TeamID, q.From, q.To, q.Start, q.End)
+				rows, e := tx.Query(ctx, `SELECT document FROM calendar_events WHERE team_id=$1 AND ((document->>'follow_todo_id')<>'' OR (start_date<$3::date AND end_date>=$2::date) OR (start_at<$5 AND (end_at>$4 OR start_at=end_at AND start_at>=$4)))`, p.TeamID, q.From, q.To, q.Start, q.End)
 				if e != nil {
 					return e
 				}
@@ -525,10 +622,47 @@ func (s *Service) CalendarSchedule(ctx context.Context, p identity.Principal, q 
 				}
 			}
 			for _, v := range events {
-				if v.Archived != q.Archived || !v.Schedule.Overlaps(q) {
+				if out.Capabilities["todos"] {
+					v.follow(board)
+				} else {
+					v.FollowTodo = ""
+				}
+				if v.FollowPaused || v.Archived != q.Archived || !v.Schedule.Overlaps(q) {
 					continue
 				}
-				xs = append(xs, CalendarItem{CreatorID: v.CreatorID, ID: v.ID, Key: "event:" + v.ID, Source: "event", Kind: v.Kind, Title: v.Title, ProjectID: v.ProjectID, Domains: v.Domains, MemberID: v.AssigneeID, Schedule: v.Schedule, Revision: v.Revision})
+				xs = append(xs, CalendarItem{FollowTodo: v.FollowTodo, CreatorID: v.CreatorID, ID: v.ID, Key: "event:" + v.ID, Source: "event", Kind: v.Kind, Title: v.Title, ProjectID: v.ProjectID, Domains: v.Domains, MemberID: v.AssigneeID, Schedule: v.Schedule, Revision: v.Revision})
+			}
+		}
+		if board != nil && milestoneAccess(p) {
+			bound := map[string][]MilestoneRef{}
+
+			for _, m := range board.Milestones {
+				if (m.Status == "archived") != q.Archived {
+					continue
+				}
+				ref := MilestoneRef{ID: m.ID, Title: m.label()}
+
+				for _, id := range m.taskIDs() {
+					bound["todo:"+id] = append(bound["todo:"+id], ref)
+				}
+				for _, id := range m.Events {
+					bound["event:"+id] = append(bound["event:"+id], ref)
+				}
+				span := &Schedule{Kind: "date-range", StartDate: m.Start, EndDate: m.End}
+				if !q.Unscheduled && span.Overlaps(q) {
+					xs = append(xs, CalendarItem{ID: m.ID, Key: "milestone:" + m.ID, Kind: "milestone", Source: "milestone", Title: m.label(), Domains: m.domains(), ProjectID: m.Project, CreatorID: m.Creator, MemberID: m.Owner, Completed: m.Status == "done", Schedule: span, Revision: m.Revision})
+				}
+			}
+			for i := range xs {
+				xs[i].Milestones = bound[xs[i].Key]
+				if xs[i].FollowTodo != "" {
+					for _, m := range bound["todo:"+xs[i].FollowTodo] {
+						if !msIncludes(xs[i].Milestones, m.ID) {
+							xs[i].Milestones = append(xs[i].Milestones, m)
+						}
+					}
+				}
+
 			}
 		}
 		return nil
@@ -538,6 +672,9 @@ func (s *Service) CalendarSchedule(ctx context.Context, p identity.Principal, q 
 	}
 	filtered := []CalendarItem{}
 	for _, v := range xs {
+		if q.Milestone != "" && !(v.Source == "milestone" && v.ID == q.Milestone) && !msIncludes(v.Milestones, q.Milestone) {
+			continue
+		}
 		if q.Project != "" && v.ProjectID != q.Project || q.Domain != "" && !stringIn(v.Domains, q.Domain) || q.Member != "" && v.MemberID != q.Member || q.Kind != "" && v.Kind != q.Kind || !strings.Contains(strings.ToLower(v.Title), strings.ToLower(q.Q)) {
 			continue
 		}

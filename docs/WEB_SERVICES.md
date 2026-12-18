@@ -1,12 +1,14 @@
-# 独立联网服务（0.4.3）
+# 联网服务
 
-联网服务与对话模型分开配置。已验证、支持工具调用的模型可使用所选联网服务，无须同厂商；不自动复用模型密钥，也不要求 DeepSeek 模型。当前实现使用各厂商的官方 API，不支持自定义代理地址、自托管端点、整站爬取或浏览器操作。
+联网服务与对话模型分开选择。已验证、支持工具调用的模型可搭配任一已验证联网服务。0.8.1 支持在同一范围内复用 DeepSeek 密钥。当前实现使用各厂商的官方 API，不支持自定义代理地址、自托管端点、整站爬取或浏览器操作。
 
 ## 入口与使用
 
 - **个人：** 左下角账号菜单 → 个人 AI 设定 → 联网服务。配置和默认项属于账号，跨本人空间可用，其他成员／管理员不可读取、编辑或使用。
 - **团队：** 空间设置 → 联网服务。管理员管理，当前团队成员可用；其他空间不可使用。
-- 每条配置选择服务商、名称、API Key 和默认项。点击验证会实际发送一次公开搜索和一次 `https://example.com/` 抓取，可能计费；失败不保存密钥。成功后验证按钮禁用，保存复用十分钟内绑定账号／团队、配置修订、供应商和密钥的凭据，不重复请求。名称／默认项可沿用既有验证；换供应商须重新填 Key，换 Key 须重新验证。
+- **添加配置**时，若当前范围内有已验证的 DeepSeek 官方模型配置，表单优先选中其中的默认项。可在「密钥来源」切换配置或单独填写 API Key。个人密钥只在个人设置中可选，团队配置只能关联同一团队的模型。如果仅有个人配置，从团队表单点「前往个人设置复用 DeepSeek」，再点「添加联网配置」。自定义网关不可复用。
+- **名称选填**，用来区分同一服务商的多套配置。留空时取所选 AI 配置名，独立密钥取服务商名。既有独立密钥不会自动改用模型密钥。
+- **验证后保存**。打开表单和选择来源不会调用供应商。点击「验证」会发起一次公开搜索和一次 `https://example.com/` 抓取，可能计费。十分钟内保存同一连接不重复请求。只改名称或默认项可沿用验证。更换服务商、密钥或密钥来源后须重新验证。
 - 聊天工具栏的“联网”默认关闭。开启后选择本轮使用的已验证配置；没有配置时直接打开个人联网设置。团队默认优先于个人默认，没有默认则选择可用配置；显式选择失效不会自动消费其他 Key。选择只留在当前界面会话内存，新对话、打开历史、切换模型／空间恢复关闭。
 - 开启联网是对本轮公开资料查询的许可；供应商收到模型生成的搜索词或经校验的网址，不自动收到整个会话／团队正文。搜索和抓取使用同一条所选联网配置，失败不偷偷换服务商。
 
@@ -15,7 +17,7 @@
 | 供应商 | 搜索 | 获取单页正文 | 适配方式与官方依据 |
 | --- | --- | --- | --- |
 | Tavily | `/search` | `/extract` | Bearer；基础搜索、最多 5 条，不请求生成答案／原始全文；单 URL Markdown 提取。[Search](https://docs.tavily.com/documentation/api-reference/endpoint/search)、[Extract](https://docs.tavily.com/documentation/api-reference/endpoint/extract) |
-| DeepSeek | `/v1/tools/search` | `/v1/tools/fetch` | Bearer；搜索 5 条、不批量抓全文；独立保存联网 Key，可自行填写与模型相同的 Key。[官方指南](https://api-docs.deepseek.com/guides/search/) |
+| DeepSeek | `/v1/tools/search` | `/v1/tools/fetch` | Bearer；搜索 5 条、不批量抓全文；支持独立密钥或复用同范围的模型配置。[官方指南](https://api-docs.deepseek.com/guides/search/) |
 | Exa | `/search` | `/contents` | `x-api-key`；auto 搜索及 highlights，单 URL text 正文。[Search](https://exa.ai/docs/reference/search)、[Contents](https://exa.ai/docs/reference/get-contents) |
 | Firecrawl | `/v2/search` | `/v2/scrape` | Bearer；仅 web 搜索、单页 Markdown，不启用 crawl／browser。[Search](https://docs.firecrawl.dev/api-reference/endpoint/search)、[Scrape](https://docs.firecrawl.dev/api-reference/endpoint/scrape) |
 
@@ -31,6 +33,6 @@
 
 ## 存储与升级
 
-迁移 016 新增 `assistant_web_configs`，在迁移 015 的账号级模型配置之后执行。个人记录仅关联用户，团队记录仅关联团队；默认项由事务锁和唯一索引约束。Key 使用原加密主密钥和 `web:` 独立关联域加密，不写入浏览器持久化存储、历史或 API 元数据。
+迁移 016 新增 `assistant_web_configs`，在迁移 015 的账号级模型配置之后执行。个人记录仅关联用户，团队记录仅关联团队；默认项由事务锁和唯一索引约束。独立 Key 使用原加密主密钥和 `web:` 独立关联域加密，不写入浏览器持久化存储、历史或 API 元数据。
 
-旧版 DeepSeek 模型记录不自动复制、消费或撤销。升级后先在联网服务中单独填写／验证；历史来源继续可读。备份数据库并保留原 `COFLOW_AI_ENCRYPTION_KEY`，不要只回退旧程序来操作已升级的个人配置。应用和 Skill 版本本次保持不变。
+迁移 029 为复用配置记录模型 ID 和来源验证时间，服务端按需读取密钥。浏览器不会收到源密钥，数据库也不保存第二份。模型换密钥、重新验证或删除后，原联网配置会显示「待验证」。编辑时选择可用来源并验证，或改用独立密钥。历史来源继续可读。升级前备份数据库并保留原 `COFLOW_AI_ENCRYPTION_KEY`。

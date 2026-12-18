@@ -23,6 +23,7 @@ import { ReportStar } from "./report-star";
 import { ReportCompose } from "./report-compose";
 import { ClassificationEditor } from "./catalog-manager";
 import { CollaborationPanel, ReportHistory } from "./collaboration-panel";
+import { MilestoneLink } from "./milestone-workspace";
 import { publicDemo } from "@/lib/runtime";
 import type { ReportTarget } from "@/lib/report-preview";
 import {
@@ -516,6 +517,7 @@ export function ReportDetail({
         </div>
         {hasSidebar && (
           <aside id="report-related" className="report-related reader-aside">
+            {!publicDemo&&r.project_id&&<MilestoneLink kind="report" id={r.id} project={r.project_id} at={r.created_at}/>}
             {r.links.length > 0 && (
               <section className="detail-links">
                 <h3>

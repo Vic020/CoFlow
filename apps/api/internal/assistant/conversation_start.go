@@ -10,6 +10,9 @@ import (
 // model request. Model results and action drafts still commit atomically in Chat.
 func (s *Service) BeginConversation(ctx context.Context, p identity.Principal, in ChatInput) (Conversation, error) {
 	var empty Conversation
+	if err := in.normalizeApproval(); err != nil {
+		return empty, err
+	}
 	message := strings.TrimSpace(in.Message)
 	if message == "" || len(message) > 6000 || in.RequestID == "" || len(in.RequestID) > 120 {
 		return empty, invalid("请输入简短的请求")
@@ -69,11 +72,11 @@ func (s *Service) BeginConversation(ctx context.Context, p identity.Principal, i
 	if c.ConfigID != config.ID || c.ArchivedAt != nil {
 		return empty, conflict()
 	}
-	if c.Unanswered != nil && (c.Unanswered.RequestID != in.RequestID || c.Unanswered.Message != message) {
+	if c.Unanswered != nil && (c.Unanswered.RequestID != in.RequestID || c.Unanswered.Message != message || c.Unanswered.ApprovalMode != in.ApprovalMode) {
 		return empty, conflict()
 	}
 	for _, turn := range c.Turns {
-		if turn.RequestID == in.RequestID && turn.User != message {
+		if turn.RequestID == in.RequestID && (turn.User != message || turn.ApprovalMode != in.ApprovalMode) {
 			return empty, conflict()
 		}
 	}

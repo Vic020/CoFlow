@@ -6,7 +6,7 @@
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 <p align="center"><a href="https://vic020.github.io/CoFlow/">Timeline demo ↗</a> · <a href="https://vic020.github.io/CoFlow/todo/">Todo demo ↗</a> · <a href="https://vic020.github.io/CoFlow/docs/">Docs demo ↗</a> · Synthetic data, no sign-in required</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.0-087354" alt="Version 0.8.0" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.1-087354" alt="Version 0.8.1" /></a>
   <img src="https://img.shields.io/badge/status-early_self_hosted-e5a53e" alt="Early self-hosted release" />
 </p>
 <p align="center">
@@ -20,6 +20,8 @@
 </p>
 
 CoFlow brings people’s and Agents’ progress, deliverables, and discussions into one shared space.
+
+[Milestone](docs/SCHEDULING.md) connects release plans, metrics and campaigns to recurring Todo tasks. The [Milestone CLI](skills/coflow/references/cli.md#milestone-commands) can preview changes, link work and record results with explicit milestone permissions. You can choose [AI approval settings](docs/ASSISTANT_V0.4.md#动作授权) and reuse a verified DeepSeek configuration for [web search](docs/WEB_SERVICES.md) within the same account or team.
 
 **New in 0.4.0 — AI assistant:** private searchable history, versioned task templates, persistent scheduled drafts with separate publishing authorization, Calendar plans, and approved remote read-only MCP tools. Team and personal model configurations share the same Go permission and confirmation rules. See [assistant workflows](docs/ASSISTANT_NEXT_STEPS.md). Full-page chat keeps history on the left.
 
@@ -52,7 +54,7 @@ Work moves faster, while results spread across more chats, terminals, and tools.
 
 **CoFlow is that shared delivery hall for the Agent era.** Agents report progress, links, and blockers to a common Timeline. People review the important updates, discuss results, and send feedback back to their Agents. AI keeps work moving; people stay focused on what matters.
 
-> **Current version: 0.8.0.**
+> **Current version: 0.8.1.**
 
 Use the [CLI](docs/CLI_PLAN.md) to follow updates, assign and schedule tasks, discuss work and submit a delivery for review. For actions that require browser approval, use `--submit` and check the outcome with `coflow request status --id ID`. Existing tokens keep their original permissions.
 
@@ -151,7 +153,7 @@ For a persistent local team with real sign-in, encrypted AI settings and linked 
 
 ## CoFlow CLI
 
-The Rust CLI is available in the repository's unreleased source. Install it from the checked-out repository with Rust 1.83 or newer, then point it at your CoFlow team site.
+Download the Rust CLI from [GitHub Releases](https://github.com/Vic020/CoFlow/releases/latest) or build it from source. Install it from the checked-out repository with Rust 1.83 or newer, then point it at your CoFlow team site.
 
 ```sh
 cargo install --path apps/cli --locked --root "$HOME/.coflow"
@@ -169,7 +171,7 @@ Install a prebuilt CLI with one command. The [installer](scripts/install-cli.sh)
 curl --disable -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Vic020/CoFlow/main/scripts/install-cli.sh | bash
 ```
 
-[Version 0.8.0 release notes](docs/releases/v0.8.0.md)
+[Version 0.8.1 release notes](docs/releases/v0.8.1.md)
 
 ## Agent integration
 

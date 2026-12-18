@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"slices"
@@ -116,16 +117,18 @@ func (s *Service) Digest(ctx context.Context, p identity.Principal, session stri
 	if err != nil {
 		return b, err
 	}
-	if len(b.Sections) == 0 {
-		return b, nil
-	}
+	return b, s.resolveDigestSources(ctx, p, b.Sections)
+}
+
+// Display and follow-up chat must resolve sources with the same visibility rules.
+func (s *Service) resolveDigestSources(ctx context.Context, p identity.Principal, sections map[string]DigestSection) error {
 	// Resolve references under today's access rules. If one disappears, do not
 	// return any generated text that could have been based on it.
 	from, to := time.Now(), time.Time{}
 	var modules []string
-	for module, part := range b.Sections {
+	for module, part := range sections {
 		part.Generation = ""
-		b.Sections[module] = part
+		sections[module] = part
 		if len(part.Cards) == 0 {
 			continue
 		}
@@ -138,13 +141,13 @@ func (s *Service) Digest(ctx context.Context, p identity.Principal, session stri
 		}
 	}
 	if len(modules) == 0 {
-		return b, nil
+		return nil
 	}
 	evidence, err := s.digestEvidence(ctx, p, from, to, modules)
 	if err != nil {
-		return b, err
+		return err
 	}
-	for module, part := range b.Sections {
+	for module, part := range sections {
 		index := map[string]workspace.ActivityItem{}
 		for _, item := range evidence[module] {
 			index[item.ID] = item
@@ -165,9 +168,64 @@ func (s *Service) Digest(ctx context.Context, p identity.Principal, session stri
 			cards = append(cards, card)
 		}
 		part.Cards = cards
-		b.Sections[module] = part
+		sections[module] = part
 	}
-	return b, nil
+	return nil
+}
+
+// Only IDs travel with a chat request. Resolve the owner's card at execution
+// time, including after queueing, and keep raw evidence out of chat history.
+func (s *Service) digestChatEvidence(ctx context.Context, p identity.Principal, in ChatInput) (string, error) {
+	unavailable := invalid("总结卡片或来源已变化，请刷新总结后重试")
+	if p.Kind != "session" || in.JobMode || in.ContextAuto != nil || in.Context.DigestCard == "" {
+		return "", unavailable
+	}
+	var sections map[string]DigestSection
+	err := s.Pool.QueryRow(ctx, `SELECT sections FROM activity_digests WHERE team_id=$1 AND owner_id=$2`, p.TeamID, p.UserID).Scan(&sections)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", unavailable
+	}
+	if err != nil {
+		return "", err
+	}
+	for module, part := range sections {
+		for _, card := range part.Cards {
+			if card.ID != in.Context.DigestCard {
+				continue
+			}
+			part.Cards = []DigestCard{card}
+			selected := map[string]DigestSection{module: part}
+			if err := s.resolveDigestSources(ctx, p, selected); err != nil {
+				return "", err
+			}
+			if len(selected[module].Cards) == 0 {
+				return "", unavailable
+			}
+			card = selected[module].Cards[0]
+			found := in.Context.DigestSource == ""
+			for i := range card.Sources {
+				source := &card.Sources[i]
+				source.Title = briefText(workspace.BriefingText(source.Title), 160)
+				if source.ID == in.Context.DigestSource {
+					found = true
+				}
+			}
+			if !found {
+				return "", unavailable
+			}
+			// Excerpts are intentionally omitted by ActivityItem. The model
+			// can retrieve current originals through the regular read tools.
+			card.Title = workspace.BriefingText(card.Title)
+			card.Summary = workspace.BriefingText(card.Summary)
+			card.Next = workspace.BriefingText(card.Next)
+			data, err := json.Marshal(map[string]any{
+				"module": module, "from": part.From, "to": part.To, "updated": part.Updated,
+				"selected_source_id": in.Context.DigestSource, "card": card,
+			})
+			return string(data), err
+		}
+	}
+	return "", unavailable
 }
 
 func (s *Service) digestConfig(ctx context.Context, p identity.Principal, id string, revision int) (Config, string, error) {

@@ -11,6 +11,7 @@ export type AIConfig = {
   verified_at: string | null;
   editable: boolean;
 };
+export type AIApprovalMode = "ask" | "manual" | "auto";
 export type AIActionDecision =
   | "confirm"
   | "retry"
@@ -26,6 +27,7 @@ export type AIAction = {
   kind: string;
   title: string;
   payload: {
+    milestone?: import("./milestone").Change;
     knowledge?: import("./context").ContextEntry;
     context_id?: string;
     board_revision?: number;
@@ -38,6 +40,7 @@ export type AIAction = {
     original_assignee_name?: string;
     project_name?: string;
     column_name?: string;
+    repeat_dates?: string[];
     original_schedule?: import("./calendar").Schedule;
     title?: string;
     body?: string;
@@ -46,7 +49,7 @@ export type AIAction = {
     schedule?: import("./calendar").Schedule;
   };
   state: "pending" | "done" | "failed" | "cancelled";
-  result?: { id?: string; error?: string; approval_mode?: "saved" };
+  result?: { id?: string; error?: string; approval_mode?: "saved" | "auto" };
 };
 type ChatFailure = {
   code: string;
@@ -74,6 +77,7 @@ export function chatFailureMessage(code?: string): string {
   }
 }
 export type AITurn = {
+  approval_mode?: AIApprovalMode;
   run?: import("./assistant-stream").ChatProgress[];
   previous?: { message: string; failure?: ChatFailure };
   model_retries?: number;
@@ -92,6 +96,7 @@ export type AITurn = {
   links: { title: string; url: string }[];
 };
 export type AIPendingRequest = {
+  approval_mode?: AIApprovalMode;
   message: string;
   request_id: string;
   config_id: string;
@@ -169,7 +174,15 @@ export function safeAssistantLink(url: string) {
   if (url.startsWith("/calendar?") && url.length < 3000) {
     const parsed = new URL(url, "https://coflow.invalid");
     const params = parsed.searchParams;
-    const allowed = ["mode", "date", "timezone", "filters", "project", "domain", "member"];
+    const allowed = [
+      "mode",
+      "date",
+      "timezone",
+      "filters",
+      "project",
+      "domain",
+      "member",
+    ];
     if (params.get("mode") === "schedule")
       return (
         parsed.pathname === "/calendar" &&
@@ -205,7 +218,7 @@ export function safeAssistantLink(url: string) {
       )
     );
   }
-  return /^\/(?:\?(?:report)=[a-zA-Z0-9_-]+|todo\?todo=[a-zA-Z0-9_-]+|context\?context=[a-zA-Z0-9_-]+|calendar\?event=[a-zA-Z0-9_-]+)$/.test(
+  return /^\/(?:\?(?:report)=[a-zA-Z0-9_-]+|todo\?todo=[a-zA-Z0-9_-]+|milestone\?filters=1&id=[a-zA-Z0-9_-]+|context\?context=[a-zA-Z0-9_-]+|calendar\?event=[a-zA-Z0-9_-]+)$/.test(
     url,
   );
 }
@@ -321,7 +334,24 @@ export function templateParameterLabel(
   );
 }
 
+export function reusableDeepSeekConfigs(
+  configs: AIConfig[],
+  scope: AIConfig["scope"],
+) {
+  return configs
+    .filter(
+      (c) =>
+        c.scope === scope &&
+        c.editable &&
+        c.verified_at &&
+        c.provider === "deepseek" &&
+        /^https:\/\/api\.deepseek\.com(?:\/v1)?\/?$/.test(c.base_url),
+    )
+    .sort((a, b) => Number(b.is_default) - Number(a.is_default));
+}
+
 export type WebConfig = {
+  model_config_id?: string;
   id: string;
   name: string;
   scope: "team" | "personal";
@@ -341,6 +371,11 @@ export const webProviders = [
   { id: "exa", name: "Exa", url: "https://api.exa.ai" },
   { id: "firecrawl", name: "Firecrawl", url: "https://api.firecrawl.dev/v2" },
 ];
+export function webConfigLabel(c: WebConfig) {
+  const provider =
+    webProviders.find((p) => p.id === c.provider)?.name || c.provider;
+  return c.name === provider ? provider : `${c.name} · ${provider}`;
+}
 export function defaultWebConfig(configs: WebConfig[]) {
   const ready = configs.filter((c) => c.verified_at);
   return (

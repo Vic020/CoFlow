@@ -8,6 +8,8 @@
 
 [0.8](https://github.com/Vic020/CoFlow/milestone/5) 支持[查询 Activity 和管理关注](https://github.com/Vic020/CoFlow/issues/8)，并允许原提交人从终端[查询网页审批状态和结果](https://github.com/Vic020/CoFlow/issues/9)。升级及权限要求见 [0.8.0 发布说明](releases/v0.8.0.md)。
 
+0.8.1 加入 [Milestone 命令](SCHEDULING.md#用-cli-管理里程碑)，覆盖目标、版本、运营活动、来源关联、指标与排期。请以 `milestones-v1` 能力和实际授权为准。
+
 ## 身份与授权
 
 | 使用方式 | 登录与权限 |

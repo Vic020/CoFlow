@@ -10,6 +10,8 @@ export type Schedule = {
   timezone?: string;
 };
 export type CalendarEvent = {
+  follow_todo_id?:string;
+  follow_paused?:boolean;
   id: string;
   source_id: string;
   creator_id: string;
@@ -31,12 +33,50 @@ export type CalendarEvent = {
   updated_at: string;
   history: TodoEvent[];
 };
+// Keep each recurrence independently clickable and draggable. Split lanes
+// when a manual move would obscure another occurrence or its deadline.
+export function ganttLanes(
+  rows: { group: string; item: CalendarItem }[],
+  days: string[],
+  zone: string,
+) {
+  type Lane = {
+    group: string;
+    item: CalendarItem;
+    members: CalendarItem[];
+    occupied: Set<string>;
+  };
+  const lanes: Lane[] = [];
+  const groups = new Map<string, Lane[]>();
+  for (const { item, group } of rows) {
+    const key = JSON.stringify([group, item.series_id, item.series_step]);
+    const slots = days.filter((day) => onDay(item, day, zone));
+    const candidates = groups.get(key) || [];
+    let lane = item.series_id
+      ? candidates.find((l) => slots.every((d) => !l.occupied.has(d)))
+      : undefined;
+    if (!lane) {
+      lane = { group, item, members: [], occupied: new Set() };
+      lanes.push(lane);
+      if (item.series_id) groups.set(key, [...candidates, lane]);
+    }
+    lane.members.push(item);
+    for (const day of slots) lane.occupied.add(day);
+  }
+  return lanes;
+}
+
 export type CalendarItem = {
+  follow_todo_id?:string;
   blocked?: boolean;
   creator_id: string;
   id: string;
   key: string;
-  source: "todo" | "event";
+  source: "todo" | "event" | "milestone";
+  milestones?: { id: string; title: string }[];
+  series_id?: string;
+  occurrence?: number;
+  series_step?: string;
   kind: string;
   title: string;
   project_id: string;

@@ -29,43 +29,47 @@ type Action struct {
 	Result    any             `json:"result,omitempty"`
 }
 type ToolArgs struct {
-	Agent                string                  `json:"agent"`
-	Model                string                  `json:"model"`
-	Metric               string                  `json:"metric"`
-	GroupBy              string                  `json:"group_by"`
-	Group                string                  `json:"group"`
-	EventID              string                  `json:"event_id"`
-	ContextState         string                  `json:"state"`
-	ContextID            string                  `json:"context_id"`
-	Knowledge            *workspace.ContextEntry `json:"knowledge,omitempty"`
-	ChangeAction         string                  `json:"change_action"`
-	BoardRevision        int                     `json:"board_revision"`
-	AssigneeID           string                  `json:"assignee_id"`
-	AssigneeName         string                  `json:"assignee_name,omitempty"`
-	OriginalAssigneeName string                  `json:"original_assignee_name,omitempty"`
-	OriginalAssigneeID   string                  `json:"original_assignee_id,omitempty"`
-	OriginalColumnName   string                  `json:"original_column_name,omitempty"`
-	Domain               string                  `json:"domain"`
-	MemberID             string                  `json:"member_id"`
-	ReportID             string                  `json:"report_id"`
-	Revision             string                  `json:"revision"`
-	ProjectName          string                  `json:"project_name,omitempty"`
-	ColumnName           string                  `json:"column_name,omitempty"`
-	OriginalSchedule     *workspace.Schedule     `json:"original_schedule,omitempty"`
-	ProjectID            string                  `json:"project_id"`
-	Q                    string                  `json:"q"`
-	Offset               int                     `json:"offset"`
-	From                 string                  `json:"from"`
-	To                   string                  `json:"to"`
-	Timezone             string                  `json:"timezone"`
-	Cursor               string                  `json:"cursor"`
-	Title                string                  `json:"title"`
-	Body                 string                  `json:"body"`
-	ColumnID             string                  `json:"column_id"`
-	TodoID               string                  `json:"todo_id"`
-	ExpectedRevision     int                     `json:"expected_revision"`
-	Schedule             *workspace.Schedule     `json:"schedule"`
-	TodoIDs              []string                `json:"todo_ids"`
+	Repeat               *workspace.RepeatRule      `json:"repeat,omitempty"`
+	RepeatDates          []string                   `json:"repeat_dates,omitempty"`
+	MilestoneID          string                     `json:"milestone_id,omitempty"`
+	Milestone            *workspace.MilestoneChange `json:"milestone,omitempty"`
+	Agent                string                     `json:"agent"`
+	Model                string                     `json:"model"`
+	Metric               string                     `json:"metric"`
+	GroupBy              string                     `json:"group_by"`
+	Group                string                     `json:"group"`
+	EventID              string                     `json:"event_id"`
+	ContextState         string                     `json:"state"`
+	ContextID            string                     `json:"context_id"`
+	Knowledge            *workspace.ContextEntry    `json:"knowledge,omitempty"`
+	ChangeAction         string                     `json:"change_action"`
+	BoardRevision        int                        `json:"board_revision"`
+	AssigneeID           string                     `json:"assignee_id"`
+	AssigneeName         string                     `json:"assignee_name,omitempty"`
+	OriginalAssigneeName string                     `json:"original_assignee_name,omitempty"`
+	OriginalAssigneeID   string                     `json:"original_assignee_id,omitempty"`
+	OriginalColumnName   string                     `json:"original_column_name,omitempty"`
+	Domain               string                     `json:"domain"`
+	MemberID             string                     `json:"member_id"`
+	ReportID             string                     `json:"report_id"`
+	Revision             string                     `json:"revision"`
+	ProjectName          string                     `json:"project_name,omitempty"`
+	ColumnName           string                     `json:"column_name,omitempty"`
+	OriginalSchedule     *workspace.Schedule        `json:"original_schedule,omitempty"`
+	ProjectID            string                     `json:"project_id"`
+	Q                    string                     `json:"q"`
+	Offset               int                        `json:"offset"`
+	From                 string                     `json:"from"`
+	To                   string                     `json:"to"`
+	Timezone             string                     `json:"timezone"`
+	Cursor               string                     `json:"cursor"`
+	Title                string                     `json:"title"`
+	Body                 string                     `json:"body"`
+	ColumnID             string                     `json:"column_id"`
+	TodoID               string                     `json:"todo_id"`
+	ExpectedRevision     int                        `json:"expected_revision"`
+	Schedule             *workspace.Schedule        `json:"schedule"`
+	TodoIDs              []string                   `json:"todo_ids"`
 }
 
 // Echo the effective scope after page defaults and extraction restrictions.
@@ -82,6 +86,8 @@ type statisticsPage struct {
 func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a ToolArgs) (any, *Action, []Link, error) {
 	links := []Link{}
 	switch name {
+	case "read_milestones", "propose_milestone":
+		return s.milestoneTool(ctx, p, name, a)
 	case "read_statistics":
 		v, e := s.Workspace.Statistics(ctx, p, workspace.StatisticsQuery{CalendarQuery: workspace.CalendarQuery{From: a.From, To: a.To, Timezone: a.Timezone, Project: a.ProjectID, Domain: a.Domain, Member: a.MemberID, Agent: a.Agent, Model: a.Model}, Metric: a.Metric, GroupBy: a.GroupBy, Group: a.Group, Offset: a.Offset, Revision: a.Revision})
 		q := url.Values{"from": {a.From}, "to": {a.To}, "timezone": {a.Timezone}, "filters": {"1"}, "project": {a.ProjectID}, "domain": {a.Domain}, "member": {a.MemberID}, "metric": {a.Metric}, "group_by": {a.GroupBy}, "group": {a.Group}, "agent": {a.Agent}, "model": {a.Model}}
@@ -281,7 +287,7 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 		return map[string]any{"report": r, "discussion_truncated": truncated}, nil, []Link{{r.Title, "/?report=" + url.QueryEscape(r.ID)}}, nil
 	case "propose_todo", "propose_schedule", "propose_report", "propose_task_change", "propose_context":
 		if name == "propose_schedule" {
-			a = ToolArgs{TodoID: a.TodoID, ExpectedRevision: a.ExpectedRevision, Schedule: a.Schedule}
+			a = ToolArgs{TodoID: a.TodoID, ExpectedRevision: a.ExpectedRevision, Schedule: a.Schedule, Repeat: a.Repeat}
 			if a.Schedule != nil {
 				// Models often echo the calendar query's timezone. Civil dates
 				// have no zone. Keep mixed date/timestamp inputs invalid.
@@ -309,6 +315,16 @@ func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a
 		}
 		if e := s.validateAction(ctx, p, name, a); e != nil {
 			return nil, nil, nil, e
+		}
+		a.RepeatDates = nil
+		if a.Repeat != nil && (name == "propose_todo" || name == "propose_schedule") {
+			dates, e := a.Repeat.Dates(a.Schedule)
+			if e != nil {
+				return nil, nil, nil, e
+			}
+			a.RepeatDates = dates
+		} else {
+			a.Repeat = nil
 		}
 		title := a.Title
 		if name == "propose_context" {
@@ -585,6 +601,9 @@ func (s *Service) validateAction(ctx context.Context, p identity.Principal, name
 		if !admin(p) && t.CreatorID != p.UserID && t.AssigneeID != p.UserID && !has(t.AllowedActions, "schedule") {
 			return identity.Denied("无权修改此任务")
 		}
+		if a.Repeat != nil && (t.CompletedAt != nil || (!admin(p) && t.CreatorID != p.UserID && t.AssigneeID != p.UserID)) {
+			return invalid("请选择可编辑的未完成任务")
+		}
 		if t.Review != nil && t.Review.State == "approved" {
 			return invalid("请先重新打开任务，再修改已验收内容")
 		}
@@ -609,6 +628,9 @@ func (s *Service) validateAction(ctx context.Context, p identity.Principal, name
 		}
 	}
 	if name == "propose_todo" {
+		if e := a.Schedule.Validate(false); e != nil {
+			return e
+		}
 		b, e := s.Workspace.TodoBoard(ctx, p)
 		if e != nil {
 			return e
@@ -632,6 +654,12 @@ func (s *Service) validateAction(ctx context.Context, p identity.Principal, name
 }
 func (s *Service) execute(ctx context.Context, p identity.Principal, id, kind string, a ToolArgs, peers []workspace.AssistantMove) (any, error) {
 	p.SourceAgent = "CoFlow Assistant"
+	if kind == "propose_milestone" {
+		if a.Milestone == nil {
+			return nil, invalid("请填写里程碑信息")
+		}
+		return s.Workspace.ChangeMilestone(ctx, p, "assistant:"+id, *a.Milestone, false)
+	}
 	if kind != "propose_schedule" && kind != "propose_task_change" && kind != "propose_context" {
 		if e := s.validateAction(ctx, p, kind, a); e != nil {
 			return nil, e
@@ -669,11 +697,15 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, id, kind st
 		}
 		return s.Workspace.ChangeTodoFromAssistant(ctx, p, a.TodoID, in)
 	case "propose_todo":
-		return s.Workspace.ChangeTodo(ctx, p, "", workspace.TodoInput{Todo: workspace.Todo{Title: a.Title, Body: a.Body, ColumnID: a.ColumnID, ProjectID: a.ProjectID, SourceID: "assistant:" + id, Agent: "CoFlow Assistant"}, OperationID: "assistant:" + id})
+		return s.Workspace.ChangeTodo(ctx, p, "", workspace.TodoInput{Repeat: a.Repeat, Todo: workspace.Todo{Schedule: a.Schedule, Title: a.Title, Body: a.Body, ColumnID: a.ColumnID, ProjectID: a.ProjectID, SourceID: "assistant:" + id, Agent: "CoFlow Assistant"}, OperationID: "assistant:" + id})
 	case "propose_schedule":
 		// Let the existing service apply object ownership, revision, schedule validation and history atomically.
 		var in workspace.TodoInput
-		b, _ := json.Marshal(map[string]any{"action": "edit", "schedule": a.Schedule, "expected_revision": a.ExpectedRevision, "operation_id": "assistant:" + id})
+		payload := map[string]any{"action": "edit", "schedule": a.Schedule, "expected_revision": a.ExpectedRevision, "operation_id": "assistant:" + id}
+		if a.Repeat != nil {
+			payload["repeat"] = a.Repeat
+		}
+		b, _ := json.Marshal(payload)
 		if e := json.Unmarshal(b, &in); e != nil {
 			return nil, e
 		}

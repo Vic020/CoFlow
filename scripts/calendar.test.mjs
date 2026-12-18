@@ -6,12 +6,198 @@ import {
   calendarDateSelection,
   quickCalendarSchedule,
   calendarDays,
+  ganttLanes,
   civilDay,
   onDay,
   validSchedule,
   wallTimeCandidates,
 } from "../apps/web/lib/calendar.ts";
+import { planDates, repeatDates } from "../apps/web/lib/task-dates.ts";
+import {
+  boardStats,
+  metricProgress,
+  totals,
+  trend,
+} from "../apps/web/lib/milestone.ts";
 import { publicDemoRequest } from "../apps/web/lib/public-demo.ts";
+
+test("Todo previews respect the first slot, local time, inclusive ends and the batch bound", () => {
+  const schedule = {
+    kind: "date-range",
+    start_date: "2026-12-18",
+    end_date: "2026-12-18",
+  };
+  assert.deepEqual(
+    repeatDates(schedule, {
+      frequency: "custom",
+      until: "2026-12-30",
+      additional_dates: ["2026-12-23", "2026-12-30"],
+    }),
+    ["2026-12-18", "2026-12-23", "2026-12-30"],
+  );
+  assert.deepEqual(
+    repeatDates(schedule, {
+      frequency: "weekly",
+      weekdays: [1],
+      until: "2027-01-04",
+    }),
+    [],
+  );
+  assert.deepEqual(
+    repeatDates(schedule, { frequency: "daily", until: "2027-12-18" }),
+    [],
+  );
+  assert.deepEqual(
+    repeatDates(
+      {
+        kind: "time-range",
+        timezone: "Asia/Shanghai",
+        start_at: "2026-12-17T17:00:00Z",
+        end_at: "2026-12-17T18:00:00Z",
+      },
+      { frequency: "weekly", until: "2026-12-25" },
+    ),
+    ["2026-12-18", "2026-12-25"],
+  );
+});
+test("recurrence uses inclusive civil dates and preserves skipped month ends", () => {
+  assert.deepEqual(
+    planDates("2026-12-14", "2026-12-25", "weekly", [2, 5], ""),
+    ["2026-12-15", "2026-12-18", "2026-12-22", "2026-12-25"],
+  );
+  assert.deepEqual(planDates("2026-12-18", "2027-01-01", "biweekly", [5], ""), [
+    "2026-12-18",
+    "2027-01-01",
+  ]);
+  assert.deepEqual(planDates("2028-01-31", "2028-03-31", "monthly", [], ""), [
+    "2028-01-31",
+    "2028-03-31",
+  ]);
+  assert.deepEqual(planDates("2028-02-25", "2028-02-29", "workday", [], ""), [
+    "2028-02-25",
+    "2028-02-28",
+    "2028-02-29",
+  ]);
+  assert.deepEqual(
+    planDates(
+      "2026-12-14",
+      "2026-12-31",
+      "custom",
+      [],
+      "2026-12-15，2026-12-14 2026-12-15",
+    ),
+    ["2026-12-14", "2026-12-15"],
+  );
+});
+test("Gantt groups only the same step and series and keeps collisions accessible", () => {
+  const row = (day, series = "a", step = "Publish") => ({
+    group: "Project",
+    item: {
+      series_id: series,
+      series_step: step,
+      schedule: { kind: "date-range", start_date: day, end_date: day },
+    },
+  });
+  const a = "2026-12-14",
+    b = "2026-12-15";
+  const rows = ganttLanes(
+    [
+      row(a),
+      row(b),
+      row(b),
+      row(a, "b"),
+      row(a, "a", "Prepare"),
+      row(a, ""),
+      row(b, ""),
+    ],
+    [a, b],
+    "UTC",
+  );
+  assert.deepEqual(
+    rows.map((r) => r.members.length),
+    [2, 1, 1, 1, 1, 1],
+  );
+});
+test("period review counts preparation in its occurrence and separates effort from measured progress", () => {
+  const m = {
+    periods: [{ date: "2026-12-14", tasks: ["prep"] }],
+    todos: [
+      { id: "prep", schedule: { start_date: "2026-12-13" }, done: true },
+      { id: "x", archived: true },
+    ],
+    metric: "Followers",
+    aggregate: "sum",
+    baseline: 20,
+    target: 30,
+    current: 25,
+    points: [{ date: "2026-12-14", value: 5 }],
+    reports: [],
+  };
+  assert.deepEqual(totals(m), { done: 1, total: 1, ratio: 0.5 });
+  const rows = trend(m, "2026-12-14", "2026-12-27", 7, "UTC");
+  assert.deepEqual(
+    rows.map((r) => [r.amount, r.points, r.total, r.done]),
+    [
+      [25, 1, 1, 1],
+      [25, 0, 0, 0],
+    ],
+  );
+  m.aggregate = "latest";
+  m.points.push({ date: "2026-12-21", value: 0 });
+  assert.equal(trend(m, "2026-12-21", "2026-12-27", 7, "UTC")[0].amount, 0);
+});
+
+test("Milestone cards separate baseline, measured values, task completion and scheduling", () => {
+  const goal = {
+    metric: "Coverage",
+    baseline: 60,
+    target: 100,
+    current: 60,
+    points: [],
+    todos: [
+      { id: "shared", schedule: { start_date: "2026-12-20" } },
+      { id: "old", done: true, archived: true },
+    ],
+  };
+  assert.deepEqual(metricProgress(goal), {
+    measured: false,
+    absolute: true,
+    ratio: 0.6,
+    gap: 40,
+    reached: false,
+  });
+  const decrease = {
+    ...goal,
+    baseline: 8,
+    target: 0,
+    current: 2,
+    points: [{ value: 2 }],
+  };
+  assert.equal(metricProgress(decrease).ratio, 0.75);
+  assert.equal(metricProgress(decrease).gap, 2);
+  assert.equal(
+    metricProgress({ ...decrease, current: 0, points: [{ value: 0 }] }).reached,
+    true,
+  );
+  const over = { ...goal, current: 120, points: [{ value: 120 }] };
+  assert.equal(metricProgress(over).ratio, 1.2);
+  assert.deepEqual(
+    boardStats([
+      goal,
+      decrease,
+      over,
+      { metric: "", todos: [{ id: "closed", done: true }] },
+    ]),
+    { goals: 3, reached: 1, tasks: 2, done: 1, scheduled: 1 },
+  );
+  assert.deepEqual(boardStats([]), {
+    goals: 0,
+    reached: 0,
+    tasks: 0,
+    done: 0,
+    scheduled: 0,
+  });
+});
 
 test("civil month/week ranges and leap/year boundaries", () => {
   assert.equal(addDays("2028-02-28", 1), "2028-02-29");
