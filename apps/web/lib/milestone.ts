@@ -55,6 +55,7 @@ export type Change = {
   spec?: Spec;
   plan?: Plan;
   point?: Point;
+  points?: Point[];
   original?: string;
   date?: string;
   future?: boolean;

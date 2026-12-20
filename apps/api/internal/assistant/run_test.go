@@ -1,6 +1,9 @@
 package assistant
 
 import (
+	"coflow/api/internal/identity"
+	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -23,5 +26,24 @@ func TestSourceWindowAccountsForEncodedSize(t *testing.T) {
 	c, d := sourceWindow(b, rows)
 	if a != 0 || b != 1 || c != 1 || d != 3 {
 		t.Fatal("incorrect page boundaries", a, b, c, d)
+	}
+}
+
+func TestRunDiagnosticCategories(t *testing.T) {
+	for err, want := range map[error]string{
+		errors.New("模型服务返回 HTTP 429，private"): "http_429",
+		errors.New("模型工具参数无效"):                "invalid_response",
+		errors.New("模型域名不可达"):                 "network",
+		errors.New("private"):                 "unknown",
+		context.DeadlineExceeded:              "timeout",
+	} {
+		if got := runFailure(context.Background(), err, nil).Code; got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+	for status, want := range map[int]string{400: "invalid_input", 403: "forbidden", 404: "not_found", 409: "conflict", 429: "rate_limit", 500: "unknown"} {
+		if got := toolErrorCode(&identity.Error{Status: status, Message: "private"}); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
 	}
 }

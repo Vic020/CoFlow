@@ -51,6 +51,10 @@ func (c MilestoneChange) authorize(p identity.Principal) error {
 	if !milestoneAccess(p) || !p.Can("milestones:write") {
 		return identity.Denied("需要里程碑读写权限")
 	}
+	if (c.Point != nil || c.Points != nil) != (c.Action == "checkin") ||
+		c.Points != nil && (c.Point != nil || len(c.Points) == 0 || len(c.Points) > MaxMilestonePoints) {
+		return identity.Invalid("里程碑操作无效")
+	}
 	if (c.Binding != nil) != (c.Action == "bind" || c.Action == "unbind") {
 		return identity.Invalid("里程碑操作无效")
 	}
@@ -63,9 +67,13 @@ func (c MilestoneChange) authorize(p identity.Principal) error {
 			continue
 		}
 		if c.Binding != nil && c.Binding.Kind == kind ||
-			c.Spec != nil && len(*c.Spec.links(kind)) > 0 ||
-			c.Point != nil && (kind == "todo" && c.Point.Todo != "" || kind == "report" && c.Point.Report != "") {
+			c.Spec != nil && len(*c.Spec.links(kind)) > 0 {
 			return identity.Denied("需要 " + scope + " 权限")
+		}
+		for _, pt := range c.Observations() {
+			if kind == "todo" && pt.Todo != "" || kind == "report" && pt.Report != "" {
+				return identity.Denied("需要 " + scope + " 权限")
+			}
 		}
 	}
 	if c.Plan != nil || c.Action == "plan" || c.Action == "move" || c.Action == "skip" || c.Action == "restore" {

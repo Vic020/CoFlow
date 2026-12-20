@@ -397,7 +397,7 @@
       "expected_revision"
     ],
     "recovery": "On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input.",
-    "details": "Include operation_id and expected_revision. Provide point, for example {\"date\":\"2026-12-10\",\"value\":8,\"note\":\"Measured signups\"}. Optional report_id and todo_id require source read access. Do not count a report twice."
+    "details": "Include operation_id and expected_revision. Provide point, for example {\"date\":\"2026-12-10\",\"value\":8,\"note\":\"Measured signups\"}. Optional report_id and todo_id require source read access. For a batch use points instead with 1 to 120 entries containing date, value and report_id. Preview first. For latest use distinct unrecorded dates. For sum count each report once."
   },
   "milestone plan": {
     "path": "/milestones",

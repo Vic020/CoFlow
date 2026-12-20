@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"sort"
 	"strings"
@@ -29,6 +30,7 @@ type Action struct {
 	Result    any             `json:"result,omitempty"`
 }
 type ToolArgs struct {
+	UncoveredDates       []string                   `json:"uncovered_dates,omitempty"`
 	Repeat               *workspace.RepeatRule      `json:"repeat,omitempty"`
 	RepeatDates          []string                   `json:"repeat_dates,omitempty"`
 	MilestoneID          string                     `json:"milestone_id,omitempty"`
@@ -83,11 +85,11 @@ type statisticsPage struct {
 	Filters map[string]string `json:"applied_filters"`
 }
 
-func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a ToolArgs) (any, *Action, []Link, error) {
+func (s *Service) tool(ctx context.Context, p identity.Principal, name string, a ToolArgs, drafts ...Action) (any, *Action, []Link, error) {
 	links := []Link{}
 	switch name {
 	case "read_milestones", "propose_milestone":
-		return s.milestoneTool(ctx, p, name, a)
+		return s.milestoneTool(ctx, p, name, a, drafts)
 	case "read_statistics":
 		v, e := s.Workspace.Statistics(ctx, p, workspace.StatisticsQuery{CalendarQuery: workspace.CalendarQuery{From: a.From, To: a.To, Timezone: a.Timezone, Project: a.ProjectID, Domain: a.Domain, Member: a.MemberID, Agent: a.Agent, Model: a.Model}, Metric: a.Metric, GroupBy: a.GroupBy, Group: a.Group, Offset: a.Offset, Revision: a.Revision})
 		q := url.Values{"from": {a.From}, "to": {a.To}, "timezone": {a.Timezone}, "filters": {"1"}, "project": {a.ProjectID}, "domain": {a.Domain}, "member": {a.MemberID}, "metric": {a.Metric}, "group_by": {a.GroupBy}, "group": {a.Group}, "agent": {a.Agent}, "model": {a.Model}}
@@ -658,7 +660,11 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, id, kind st
 		if a.Milestone == nil {
 			return nil, invalid("请填写里程碑信息")
 		}
-		return s.Workspace.ChangeMilestone(ctx, p, "assistant:"+id, *a.Milestone, false)
+		view, err := s.Workspace.ChangeMilestone(ctx, p, "assistant:"+id, *a.Milestone, false)
+		if a.Milestone.Action == "checkin" && errors.Is(err, store.ErrNotFound) {
+			return nil, invalid("请核对里程碑和同项目来源简报")
+		}
+		return view, err
 	}
 	if kind != "propose_schedule" && kind != "propose_task_change" && kind != "propose_context" {
 		if e := s.validateAction(ctx, p, kind, a); e != nil {

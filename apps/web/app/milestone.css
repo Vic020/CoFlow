@@ -687,6 +687,24 @@
   white-space: pre-wrap;
   font-size: 12px;
 }
+.ms-checkins {
+  max-height: 20rem;
+  overflow: auto;
+  font-variant-numeric: tabular-nums;
+}
+.ms-checkins li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--color-border);
+}
+.ms-checkins time {
+  margin-right: auto;
+}
+.ms-checkins p {
+  width: 100%;
+}
 .ms-summary p:empty {
   display: none;
 }

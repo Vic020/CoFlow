@@ -375,11 +375,16 @@ func TestActivityDigestCardChat(t *testing.T) {
 	config := configureAI(owner, "team")
 	me := owner.call("GET", "/api/v1/auth/me", nil, 200)
 	p := identity.Principal{Kind: "session", TeamID: me["current_team"].(string), UserID: me["user"].(map[string]any)["id"].(string)}
-	from := time.Now().Add(-time.Hour)
 	for _, name := range []string{"Launch design", "Launch schedule"} {
 		owner.call("POST", "/api/v1/reports", map[string]any{"title": name, "body": "Do not copy this excerpt", "source_id": store.ID()}, 200)
 	}
-	to := time.Now()
+	// Use the same clock as notifications.created_at. The local PostgreSQL VM
+	// can be ahead of the test process even after both requests have returned.
+	var to time.Time
+	if err := repo.Pool().QueryRow(ctx, "SELECT clock_timestamp()").Scan(&to); err != nil {
+		t.Fatal(err)
+	}
+	from := to.Add(-time.Hour)
 	work := workspace.Service{Pool: repo.Pool()}
 	events, err := work.ActivityBetween(ctx, p, from, to)
 	if err != nil || len(events) != 2 {

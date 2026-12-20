@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.8.1
+  version: 0.8.2
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -1352,7 +1352,7 @@ paths:
     get:
       operationId: assistantConversation
       security: [{sessionCookie: []}]
-      description: Private conversation detail. An unanswered prompt may have last_failure with a server-defined code and run events. Completed turns can include run events and the preceding unanswered prompt in previous. Action drafts, edits and execution states are refreshed from their authoritative records, including decided_at and current result availability (available). Deleted or inaccessible source objects keep execution evidence but lose navigation.
+      description: Private conversation detail. An unanswered prompt may have last_failure with a server-defined code and run events. Completed turns can include run events, the preceding unanswered prompt in previous, and diagnose_turn for a read-only diagnosis. Action results may include error_code on failure or recorded_count for a committed milestone check-in. A missing count is unknown. Action drafts, edits and execution states are refreshed from their authoritative records, including decided_at and current result availability (available). Deleted or inaccessible source objects keep execution evidence but lose navigation.
       responses:
         '200': {description: 'Conversation metadata and turns, each containing request_id, user, reply, actions and server-generated object links.'}
         '404': {$ref: '#/components/responses/Error'}
@@ -1565,7 +1565,7 @@ paths:
     post:
       operationId: assistantChat
       security: [{sessionCookie: []}]
-      description: Returns JSON by default, or SSE with Accept text/event-stream. Events start/progress/delta/done/error. Progress includes phase and count, plus safe tool and state labels for individual tool events. Deltas are temporary. Only done confirms the saved result. Provider supports Chat Completions and Responses text SSE; hidden reasoning is never emitted, split credentials are redacted, incomplete upstream streams are rejected. Continuation or compact regeneration after explicit output truncation may consume a configured retry and incur charges. No replay for ambiguous network outcomes. Verified accessible configuration required. History is server-owned and team/member isolated. New conversations derive a stable ID from request_id for uncertain-response recovery. Repeating request_id/message/web_enabled/web_config_id/approval_mode returns the saved turn without executing pending drafts; switching providers requires a new conversation. Read tools reuse current-team business services; write tools prepare drafts only, including task move/complete/reopen/reassign/comment via propose_task_change. read_handoff and read_changes resume scoped facts and original source links; read_workspace returns board_revision. No task write tool is available to background jobs. Only eligible interactive turns may execute permitted drafts after saving the response, according to approval_mode. Fresh evidence advances the loop. Two stalled rounds or eight proposals trigger a tool-free summary. Output length defaults to the provider setting. This synchronous endpoint retains the 55-second deadline. Chat/verification limited to 10 requests per member/team/minute. Shared Go concurrency limited to 3. No platform credit or automatic provider fallback.
+      description: Returns JSON by default, or SSE with Accept text/event-stream. Events start/progress/delta/done/error. Progress includes phase and count, plus safe tool and state labels, optional items, has_more and categorical reason for individual tool events. A review event counts measurement dates initially missing from a milestone draft. Per-step counts are snapshots, not additive. Deltas are temporary. Only done confirms the saved result. Provider supports Chat Completions and Responses text SSE; hidden reasoning is never emitted, split credentials are redacted, incomplete upstream streams are rejected. Continuation or compact regeneration after explicit output truncation may consume a configured retry and incur charges. No replay for ambiguous network outcomes. Verified accessible configuration required. History is server-owned and team/member isolated. New conversations derive a stable ID from request_id for uncertain-response recovery. Repeating request_id/message/web_enabled/web_config_id/approval_mode/diagnose_turn returns the saved turn without executing pending drafts; switching providers requires a new conversation. Read tools reuse current-team business services; write tools prepare drafts only, including task move/complete/reopen/reassign/comment via propose_task_change. read_handoff and read_changes resume scoped facts and original source links; read_workspace returns board_revision. No task write tool is available to background jobs. Only eligible interactive turns may execute permitted drafts after saving the response, according to approval_mode. Fresh evidence advances the loop. Two stalled rounds or eight proposals trigger a tool-free summary. Output length defaults to the provider setting. This synchronous endpoint retains the 55-second deadline. Chat/verification limited to 10 requests per member/team/minute. Shared Go concurrency limited to 3. No platform credit or automatic provider fallback.
       parameters:
       - in: header
         name: X-CoFlow-Progress-Only
@@ -1581,6 +1581,10 @@ paths:
               properties:
                 config_id: {type: string}
                 conversation_id: {type: string}
+                diagnose_turn:
+                  type: integer
+                  minimum: 1
+                  description: Optional one-based completed turn in this private conversation. Analyze only the selected exchange, run metadata and latest action summaries. Saves a new reply and may incur model usage. Requires conversation_id. No tools, approvals, templates, digest attachments, web or MCP. Also accepted inside chat on POST /assistant/runs.
                 template_id: {type: string}
                 template_version: {type: integer}
                 parameters: {type: object, additionalProperties: {type: string}, description: Validated template parameters, pinned with the first turn.}
@@ -1588,7 +1592,7 @@ paths:
                   type: string
                   enum: [ask, manual, auto]
                   default: ask
-                  description: Per request. ask reuses matching saved approvals, manual requires individual confirmation, auto authorizes new one-off tasks, single schedule changes, new pending Context entries, and milestone creation or progress recording without batch plans. No new saved grants. All other actions require confirmation. Web, MCP, template, background jobs and follow-ups carrying a prior unanswered request do not use interactive auto-approval. Executed actions carry result.approval_mode of saved or auto.
+                  description: Per request. ask reuses matching saved approvals, manual requires individual confirmation, auto authorizes new one-off tasks, single schedule changes, new pending Context entries, and milestone creation without batch plans or single check-ins. Batch check-ins always require confirmation. No new saved grants. All other actions require confirmation. Web, MCP, template, background jobs and follow-ups carrying a prior unanswered request do not use interactive auto-approval. Executed actions carry result.approval_mode of saved or auto.
                 mcp_ids: {type: array, maxItems: 3, items: {type: string}, description: Explicitly selected verified connections with approved read-only tools.}
                 web_enabled: {type: boolean, default: false, description: Explicit per-turn opt-in to the independent web_config_id; works across model providers. Rejected for background jobs. Three external requests maximum, no automatic retry or vendor fallback; identical successful calls cached within the turn. Fetch accepts only public HTTPS URLs returned by search or explicitly supplied this turn. Only an explicitly verified same-scope DeepSeek web link may use a model key.}
                 web_config_id: {type: string, description: Required when web_enabled is true. An accessible verified personal/account or current-team web configuration; ignored when web is disabled.}
@@ -3773,6 +3777,15 @@ components:
         report_ids: {type: [array, 'null'], items: {type: string}}
         context_ids: {type: [array, 'null'], items: {type: string}}
         event_ids: {type: [array, 'null'], items: {type: string}}
+    MilestonePoint:
+      type: object
+      required: [date]
+      properties:
+        date: {type: string, format: date, description: Measurement date independent of the report publication date.}
+        report_id: {type: string}
+        todo_id: {type: string, description: Optional linked Todo occurrence. The observation date remains fixed on reschedule.}
+        value: {type: [number, 'null']}
+        note: {type: string}
     MilestoneChange:
       type: object
       required: [action]
@@ -3794,14 +3807,20 @@ components:
         task_revisions: {type: object, additionalProperties: {type: integer}}
         edit_bindings: {type: boolean, description: Supply true to replace the full list of task links including legacy one-time batch tasks.}
         point:
-          type: object
-          required: [date]
-          properties:
-            date: {type: string, format: date}
-            report_id: {type: string}
-            todo_id: {type: string, description: Optional linked Todo occurrence. The observation date remains fixed on reschedule.}
-            value: {type: [number, 'null']}
-            note: {type: string}
+          $ref: '#/components/schemas/MilestonePoint'
+        points:
+          type: array
+          description: Atomic report-backed measurements. Use points or point for checkin, never both. For latest use unrecorded dates only. A report may support several snapshot days but only one increment for sum.
+          minItems: 1
+          maxItems: 120
+          items:
+            allOf:
+              - $ref: '#/components/schemas/MilestonePoint'
+              - type: object
+                required: [report_id, value]
+                properties:
+                  report_id: {type: string, minLength: 1}
+                  value: {type: number}
         plan:
           type: object
           required: [dates, steps]

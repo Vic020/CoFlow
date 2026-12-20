@@ -459,3 +459,33 @@ func TestAssistantTaskRetainsOldHistory(t *testing.T) {
 		t.Fatal("history truncated", err)
 	}
 }
+
+func TestAssistantBackgroundDiagnosisIsolatesSelectedTurn(t *testing.T) {
+	type obj = map[string]any
+	model := func(r *http.Request) (*http.Response, error) {
+		return modelReply(obj{"role": "assistant", "content": "original answer"}), nil
+	}
+	owner, cfg, repo := chatRuntimeFixture(t, model)
+	const path = "/api/v1/assistant/"
+	first := owner.call("POST", path+"chat", obj{"config_id": cfg, "request_id": store.ID(), "message": "selected question"}, 200)
+	thread := first["conversation_id"].(string)
+	owner.call("POST", path+"chat", obj{"config_id": cfg, "conversation_id": thread, "request_id": store.ID(), "message": "unrelated later turn"}, 200)
+	id := store.ID()
+	chat := obj{"config_id": cfg, "request_id": id, "conversation_id": thread, "message": "diagnose this", "diagnose_turn": 1, "approval_mode": "manual"}
+	owner.call("POST", path+"runs", obj{"id": id, "chat": chat}, 202)
+	check := taskService(repo, func(r *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || bytes.Contains(raw, []byte(`"tools":`)) || !bytes.Contains(raw, []byte("selected question")) || !bytes.Contains(raw, []byte("original answer")) || bytes.Contains(raw, []byte("unrelated later turn")) {
+			t.Error("diagnosis must select exactly the requested exchange without tools")
+		}
+		return modelReply(obj{"role": "assistant", "content": "No changes were proposed."}), nil
+	})
+	if !check.RunNextTask(t.Context()) {
+		t.Fatal("missing background diagnosis")
+	}
+	doc := owner.call("GET", path+"conversations/"+thread, nil, 200)
+	turns := doc["turns"].([]any)
+	if len(turns) != 3 || turns[2].(obj)["diagnose_turn"] != float64(1) || turns[2].(obj)["reply"] != "No changes were proposed." {
+		t.Fatal("missing diagnosis in history")
+	}
+}

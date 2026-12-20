@@ -10,6 +10,9 @@ import (
 // model request. Model results and action drafts still commit atomically in Chat.
 func (s *Service) BeginConversation(ctx context.Context, p identity.Principal, in ChatInput) (Conversation, error) {
 	var empty Conversation
+	if in.DiagnoseTurn != 0 {
+		return empty, invalid("请选择当前会话中的一轮回复进行排查")
+	}
 	if err := in.normalizeApproval(); err != nil {
 		return empty, err
 	}

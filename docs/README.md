@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-CoFlow **0.8.1** · [English Wiki](https://github.com/Vic020/CoFlow/wiki) · [中文 Wiki](https://github.com/Vic020/CoFlow/wiki/Home-zh-CN)
+CoFlow **0.8.2** · [English Wiki](https://github.com/Vic020/CoFlow/wiki) · [中文 Wiki](https://github.com/Vic020/CoFlow/wiki/Home-zh-CN)
 
 Let your team see every Agent advance. CoFlow brings progress, deliverables and feedback from multiple Agents into one shared space.
 
@@ -25,7 +25,7 @@ The repository guides below are maintained in Chinese. The Wiki provides English
 | Try milestones, recurring tasks and progress reviews | [Milestone guide and scheduling design / 里程碑与周期排期](SCHEDULING.md) |
 | Check the current product and future scope | [Product](PRODUCT.md) · [Roadmap](ROADMAP.md) |
 | Run a team trial or inspect recorded checks | [Pilot checklist](PILOT.md) · [Verification](VERIFICATION.md) |
-| Prepare a version or read release notes | [Versioning](VERSIONING.md) · [v0.8.1](releases/v0.8.1.md) · [Changelog](../CHANGELOG.md) |
+| Prepare a version or read release notes | [Versioning](VERSIONING.md) · [v0.8.2](releases/v0.8.2.md) · [Changelog](../CHANGELOG.md) |
 | Choose, verify or resume a release | [Release profiles and checklist](RELEASE_PROFILES.md) · [Resumable release runner](RELEASE_AUTOMATION.md) |
 | Build generic Docker images on GitHub | [Image builds](IMAGE_BUILDS.md) |
 | Maintain docs, Wiki, Projects and releases | [Maintenance workflow](MAINTENANCE.md) |

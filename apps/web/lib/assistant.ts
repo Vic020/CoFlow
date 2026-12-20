@@ -27,6 +27,7 @@ export type AIAction = {
   kind: string;
   title: string;
   payload: {
+    uncovered_dates?: string[];
     milestone?: import("./milestone").Change;
     knowledge?: import("./context").ContextEntry;
     context_id?: string;
@@ -49,7 +50,13 @@ export type AIAction = {
     schedule?: import("./calendar").Schedule;
   };
   state: "pending" | "done" | "failed" | "cancelled";
-  result?: { id?: string; error?: string; approval_mode?: "saved" | "auto" };
+  result?: {
+    id?: string;
+    error?: string;
+    approval_mode?: "saved" | "auto";
+    recorded_count?: number;
+    error_code?: string;
+  };
 };
 type ChatFailure = {
   code: string;
@@ -62,6 +69,18 @@ export function chatErrorLabel(message: string) {
 }
 export function chatFailureMessage(code?: string): string {
   switch (code) {
+    case "usage_missing":
+      return "模型未返回用量，已暂停后续调用以保护个人预算";
+    case "network":
+      return "无法连接模型服务";
+    case "invalid_response":
+      return "模型回复格式无效";
+    case "http_401":
+      return "模型服务拒绝了凭证";
+    case "http_403":
+      return "模型服务拒绝了访问";
+    case "http_429":
+      return "模型服务限流，请稍后重试";
     case "output_length":
       return "模型输出达到长度上限，请减少单次内容后重试";
     case "timeout":
@@ -73,10 +92,12 @@ export function chatFailureMessage(code?: string): string {
     case "interrupted":
       return "模型流已中断，请重试同一请求";
     default:
+      if (code && /^http_[45]\d\d$/.test(code)) return "模型服务返回错误";
       return "此会话尚未收到回复，可手动重试。";
   }
 }
 export type AITurn = {
+  diagnose_turn?: number;
   approval_mode?: AIApprovalMode;
   run?: import("./assistant-stream").ChatProgress[];
   previous?: { message: string; failure?: ChatFailure };
@@ -96,6 +117,7 @@ export type AITurn = {
   links: { title: string; url: string }[];
 };
 export type AIPendingRequest = {
+  diagnose_turn?: number;
   approval_mode?: AIApprovalMode;
   message: string;
   request_id: string;

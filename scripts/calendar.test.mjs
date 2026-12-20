@@ -439,3 +439,22 @@ test("week dragged durations survive into the event seed and use the display zon
     /日期范围无效/,
   );
 });
+
+test("Milestone backfills plot measurement dates, preserving gaps and real zeroes", () => {
+  const m = {
+    aggregate: "latest", metric: "Devices", baseline: 0, target: 100,
+    todos: [], periods: [],
+    reports: [{ id: "multi", date: "2026-04-07T09:00:00Z" }],
+    points: [{ date: "2026-04-05", value: 24 }],
+  };
+  const daily = () => trend(m, "2026-04-01", "2026-04-07", 1, "UTC")
+    .map((row) => row.points ? row.amount : null);
+  assert.deepEqual(daily(), [null, null, null, null, 24, null, null]);
+  m.points.unshift(
+    { date: "2026-04-01", report_id: "multi", value: 0 },
+    { date: "2026-04-03", report_id: "multi", value: 18 },
+  );
+  assert.deepEqual(daily(), [0, null, 18, null, 24, null, null]);
+  const [week] = trend(m, "2026-04-01", "2026-04-07", 7, "UTC");
+  assert.deepEqual([week.amount, week.points, week.reports], [24, 3, 1]);
+});

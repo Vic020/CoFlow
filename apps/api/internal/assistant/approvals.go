@@ -35,7 +35,7 @@ func autoTurnAllowed(kind string, args ToolArgs) bool {
 		return args.Knowledge != nil && args.ContextID == ""
 	case "propose_milestone":
 		c := args.Milestone
-		return c != nil && c.Plan == nil && (c.Action == "create" || c.Action == "checkin")
+		return len(args.UncoveredDates) == 0 && c != nil && c.Plan == nil && c.Points == nil && (c.Action == "create" || c.Action == "checkin")
 	}
 	return false
 }

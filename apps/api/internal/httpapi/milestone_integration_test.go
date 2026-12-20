@@ -88,6 +88,7 @@ func TestMilestoneConfirmationRecurrenceAndEvidence(t *testing.T) {
 	point := obj{"action": "checkin", "point": obj{"date": "2026-12-09", "value": 2, "report_id": report["id"]}}
 	apply(point, 200)
 	apply(point, 400)
+	apply(obj{"action": "checkin", "points": []obj{{"date": "2026-12-10", "value": 1, "report_id": report["id"]}}}, 400)
 	apply(obj{"action": "checkin", "point": obj{"date": "2026-12-16", "value": 1}}, 200)
 	if m["current"] != float64(3) || len(m["reports"].([]any)) != 1 {
 		t.Fatal("incorrect aggregate")
@@ -162,4 +163,84 @@ func TestMilestoneReleaseAndGoal(t *testing.T) {
 	}
 	spec["aggregate"] = "sum"
 	apply(obj{"action": "edit", "id": m["id"], "expected_revision": m["revision"], "spec": spec}, 400)
+}
+
+func TestMilestoneAssistantBackfill(t *testing.T) {
+	type obj = map[string]any
+	args := obj{}
+	owner, guest, _ := assistantFixture(t, "propose_milestone", args)
+	const path = "/api/v1/milestones"
+	project := owner.call("POST", "/api/v1/catalog/project", obj{"name": "Metrics", "state": "active"}, 201)["id"].(string)
+	spec := obj{"kind": "goal", "project_id": project, "title": "Synthetic goal", "metric": "Devices", "target": 200, "aggregate": "latest", "start": "2026-04-01", "end": "2026-04-30"}
+	id := owner.call("POST", path, obj{"operation_id": store.ID(), "change": obj{"action": "create", "spec": spec}}, 200)["id"].(string)
+	read := func() obj { return owner.call("GET", path+"?id="+id, nil, 200)["items"].([]any)[0].(obj) }
+	report := func(project, body string) string {
+		return owner.call("POST", "/api/v1/reports", obj{"title": "Measurements", "body": body, "source_id": store.ID(), "project_id": project}, 200)["id"].(string)
+	}
+	r1 := report(project, "Apr 01–09, daily totals 0 through 8")
+	r2 := report(project, "Apr 20, total 20")
+	latest := obj{"date": "2026-04-20", "report_id": r2, "value": 20}
+	owner.call("POST", path, obj{"operation_id": store.ID(), "change": obj{"action": "checkin", "id": id, "expected_revision": 1, "point": latest}}, 200)
+	series := []obj{latest}
+	for day := 9; day >= 1; day-- {
+		series = append(series, obj{"date": time.Date(2026, 4, day, 0, 0, 0, 0, time.UTC).Format(time.DateOnly), "report_id": r1, "value": day - 1})
+	}
+	batch := func(points []obj) obj {
+		return obj{"action": "checkin", "id": id, "expected_revision": 2, "points": points}
+	}
+	request := func(c obj) obj { return obj{"operation_id": store.ID(), "change": c} }
+	other := owner.call("POST", "/api/v1/catalog/project", obj{"name": "Elsewhere", "state": "active"}, 201)["id"].(string)
+	foreign := report(other, "Elsewhere")
+	owner.call("POST", path, request(batch([]obj{series[1], {"date": "2026-04-02", "value": 1, "report_id": foreign}})), 404)
+	for _, bad := range []obj{
+		batch([]obj{}), batch([]obj{series[1], series[1]}), batch([]obj{series[1], latest}),
+		batch([]obj{series[1], {"date": "2026-05-10", "report_id": r1, "value": 1}}),
+		batch([]obj{{"date": "2026-04-02", "value": 1}}),
+		batch([]obj{{"date": "2026-04-02", "report_id": r1}}),
+		{"action": "checkin", "id": id, "expected_revision": 2, "point": latest, "points": series[1:]},
+		{"action": "finish", "id": id, "expected_revision": 2, "points": series[1:]},
+	} {
+		owner.call("POST", path, request(bad), 400)
+	}
+	token := &authClient{t: t, h: owner.h, token: owner.call("POST", "/api/v1/tokens", obj{"name": "metrics-only", "scopes": []string{"milestones:read", "milestones:write"}}, 201)["credential"].(string)}
+	token.call("POST", path, request(batch(series[1:])), 403)
+	args["milestone"] = batch(series)
+	cfg := configureAI(owner, "personal")
+	res := owner.call("POST", "/api/v1/assistant/chat", obj{"request_id": store.ID(), "config_id": cfg, "message": "Backfill all measured dates", "approval_mode": "auto"}, 200)
+	actions := res["turn"].(obj)["actions"].([]any)
+	if len(actions) != 1 || actions[0].(obj)["state"] != "pending" || read()["revision"] != float64(2) {
+		t.Fatalf("batch must wait for one confirmation: %v", actions)
+	}
+	card := actions[0].(obj)
+	rows := card["payload"].(obj)["milestone"].(obj)["points"].([]any)
+	if len(rows) != 9 || rows[0].(obj)["date"] != "2026-04-01" {
+		t.Fatalf("incomplete or unsorted preview: %v", rows)
+	}
+	url := "/api/v1/assistant/actions/" + card["id"].(string)
+	guest.call("POST", url, obj{"decision": "confirm"}, 404)
+	for range 2 {
+		if got := owner.call("POST", url, obj{"decision": "confirm"}, 200); got["state"] != "done" {
+			t.Fatalf("confirmation failed: %v", got)
+		}
+	}
+	m := read()
+	pts := m["points"].([]any)
+	if len(pts) != 10 || pts[0].(obj)["value"] != float64(0) || m["current"] != float64(20) || m["revision"] != float64(3) || len(m["history"].([]any)) != 3 || len(m["reports"].([]any)) != 2 {
+		t.Fatalf("wrong projection: %v", m)
+	}
+	if links := owner.call("GET", path+"/links?project="+project+"&kind=report&id="+r1, nil, 200); len(links["items"].([]any)) != 1 {
+		t.Fatal("missing or duplicate backlink")
+	}
+	restricted := token.call("GET", path+"?id="+id, nil, 200)["items"].([]any)[0].(obj)
+	if restricted["points"].([]any)[0].(obj)["report_id"] != "" || restricted["history"].([]any)[2].(obj)["change"].(obj)["points"] != nil {
+		t.Fatal("source reference leaked")
+	}
+	owner.call("POST", path, request(batch(series[1:])), 409)
+	owner.call("POST", path, request(obj{"action": "checkin", "id": id, "expected_revision": 3, "point": series[1]}), 400)
+	spec["start"] = "2026-04-02"
+	owner.call("POST", path, request(obj{"action": "edit", "id": id, "expected_revision": 3, "spec": spec}), 400)
+	args["milestone"].(obj)["expected_revision"] = 3
+	if len(proposal(owner, cfg)["turn"].(obj)["actions"].([]any)) != 0 {
+		t.Fatal("already recorded dates proposed again")
+	}
 }

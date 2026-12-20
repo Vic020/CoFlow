@@ -1,3 +1,4 @@
+import { runDiagnostics } from "../apps/web/lib/assistant-diagnostics.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -193,4 +194,110 @@ test("task observer tolerates a dropped read and detaches on abort", async () =>
   );
   controller.abort();
   await assert.rejects(pending, { name: "AbortError" });
+});
+
+test("diagnostic counts distinguish repeated drafts, gaps, missing receipts and committed measurements", () => {
+  const action = {
+    kind: "propose_milestone",
+    state: "pending",
+    payload: {
+      milestone: { action: "checkin", points: [{}, {}, {}] },
+      uncovered_dates: ["2026-01-04"],
+    },
+  };
+  const turn = {
+    run: [
+      {
+        phase: "tool",
+        tool: "find_reports",
+        state: "read",
+        count: 1,
+        items: 3,
+        has_more: true,
+      },
+      {
+        phase: "tool",
+        tool: "propose_milestone",
+        state: "prepared",
+        count: 2,
+        items: 1,
+      },
+      { phase: "review", count: 2 },
+      {
+        phase: "tool",
+        tool: "propose_milestone",
+        state: "prepared",
+        count: 3,
+        items: 3,
+      },
+    ],
+    actions: [action],
+  };
+  const result = () => runDiagnostics({ turn, number: 2 });
+  assert.equal(result().reads, 1);
+  assert.equal(result().steps[0].has_more, true);
+  assert.equal(result().steps[2].phase, "review");
+  assert.equal(result().pending, 1);
+  assert.equal(result().uncovered, 1);
+  assert.equal(result().actions[0].prepared, 3);
+  assert.equal(result().actions[0].recorded, undefined);
+  action.state = "done";
+  delete action.payload.uncovered_dates;
+  assert.equal(result().mismatch, false);
+  assert.equal(result().actions[0].recorded, undefined);
+  action.result = { recorded_count: 1 };
+  assert.equal(result().mismatch, true);
+  action.result.recorded_count = 3;
+  assert.equal(result().mismatch, false);
+  assert.equal(result().done, 1);
+  assert.equal(result().uncovered, 0);
+});
+
+test("portable diagnostics drop private content, arbitrary MCP names and untrusted fields", () => {
+  const secret = "sensitive";
+  const turn = {
+    request_id: secret,
+    user: secret,
+    reply: secret,
+    links: [{ title: secret, url: secret }],
+    actions: [
+      {
+        id: secret,
+        title: secret,
+        kind: secret,
+        state: "failed",
+        payload: { body: secret },
+        result: { error: secret, error_code: "conflict" },
+      },
+    ],
+    trace: [{ name: secret, state: secret, at: secret }],
+    usage: { known: true, total: secret },
+  };
+  const report = runDiagnostics({ turn, number: 1 });
+  assert.equal(report.actions[0].reason, "conflict");
+  assert.equal(report.steps[0].tool, "unknown");
+  assert.equal(JSON.stringify(report).includes(secret), false);
+  const events = [
+    {
+      phase: secret,
+      state: secret,
+      tool: secret,
+      reason: secret,
+      tokens: secret,
+      count: secret,
+      items: secret,
+      arguments: secret,
+    },
+  ];
+  const failed = runDiagnostics({ events, number: 1, failure: secret });
+  assert.equal(failed.failure, "unknown");
+  assert.equal(JSON.stringify(failed).includes(secret), false);
+  assert.equal(
+    runDiagnostics({ events, number: 1, running: true }).failure,
+    undefined,
+  );
+  assert.equal(
+    runDiagnostics({ events, number: 1, failure: "http_429" }).failure,
+    "http_429",
+  );
 });

@@ -92,6 +92,9 @@ type State = ReturnType<typeof useAIOperations> & {
   openPersonalSettings: (tab?: "profile" | "ai" | "web") => void;
   openSettings: (scope: "team" | "personal" | null) => void;
   send: (message: string) => Promise<void>;
+  diagnose: (turn: number, message: string) => Promise<void>;
+  retryPending: () => Promise<void>;
+  failureCode?: string;
   cancel: () => void;
   refresh: () => Promise<void>;
   saveDraft: (action: AIAction, title: string, body: string) => Promise<void>;
@@ -154,6 +157,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
     [conversations, setConversations] = useState<AIConversation[]>([]);
   const [input, setInput] = useState("");
   const [events, setEvents] = useState<ChatProgress[]>([]);
+  const [failureCode, setFailureCode] = useState<string>();
   const [progress, setProgress] = useState<ChatProgress | null>(null);
   const [streamed, setStreamed] = useState(""),
     [streaming, setStreaming] = useState(true);
@@ -300,6 +304,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
     setTurns([]);
     setPending("");
     setEvents([]);
+    setFailureCode(undefined);
     retry.current = null;
     setError("");
   }
@@ -427,6 +432,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
       }
       setPending(c.unanswered?.message || "");
       setEvents(c.last_failure?.run || []);
+      setFailureCode(c.last_failure?.code);
       setError(c.unanswered ? chatFailureMessage(c.last_failure?.code) : "");
       updateTemplate(c.template || null);
       setParameters(c.parameters || {});
@@ -466,6 +472,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
     message: string,
     useTemplate?: { template: AITemplate; parameters: Record<string, string> },
     attached?: AssistantTask,
+    diagnoseTurn?: number,
   ) {
     if (sending.current || !message.trim()) return;
     const chosen = configs.find((c) => c.id === selected.current);
@@ -482,18 +489,21 @@ function AssistantScope({ children }: { children: ReactNode }) {
     setStreamed("");
     setPending(message);
     setEvents([]);
+    setFailureCode(undefined);
     setError("");
     controller.current = new AbortController();
     const { signal } = controller.current;
     const page = pathname.replace(/\/$/, "");
     const prior = retry.current;
-    const review = !useTemplate && !attached ? activeDigest.current : null;
+    const review = !diagnoseTurn && !useTemplate && !attached ? activeDigest.current : null;
     const mode = useTemplate || approvalLocked ? "manual" : approval.current;
-    const current =
+    const current: AIPendingRequest =
       prior &&
       prior.message === message &&
       (attached ||
-        (requestApprovalMode(prior) === mode &&
+        (diagnoseTurn && prior.diagnose_turn === diagnoseTurn &&
+          prior.conversation_id === id.current && prior.config_id === selected.current) ||
+        (!diagnoseTurn && !prior.diagnose_turn && requestApprovalMode(prior) === mode &&
           (!review || (prior.context?.digest_card === review.card.id &&
             prior.context?.digest_source === (review.source?.id || ""))) &&
           (prior.mcp_ids || []).join(",") === mcpIDs.join(",") &&
@@ -502,6 +512,15 @@ function AssistantScope({ children }: { children: ReactNode }) {
           prior.config_id === selected.current &&
           prior.conversation_id === id.current))
         ? prior
+        : diagnoseTurn ? {
+            message,
+            diagnose_turn: diagnoseTurn,
+            approval_mode: "manual",
+            request_id: crypto.randomUUID(),
+            config_id: selected.current,
+            conversation_id: id.current,
+            locale,
+          }
         : {
             message,
             approval_mode: mode,
@@ -624,8 +643,16 @@ function AssistantScope({ children }: { children: ReactNode }) {
                     : task.events?.at(-1) || null,
               );
             });
-            if (result.status !== "completed")
+            if (result.status !== "completed") {
+              if (result.status === "failed") {
+                const saved = await readConversation().catch(() => null);
+                if (alive.current && saved?.unanswered?.request_id === current.request_id) {
+                  setFailureCode(saved.last_failure?.code);
+                  if (saved.last_failure?.run?.length) setEvents(saved.last_failure.run);
+                }
+              }
               throw Error(result.error || "任务已暂停，可继续");
+            }
             recovered = await readConversation();
             const turn = recovered.turns?.find(
               (t) => t.request_id === current.request_id,
@@ -651,7 +678,18 @@ function AssistantScope({ children }: { children: ReactNode }) {
       id.current = v.conversation_id;
       if (recovered) {
         setCurrent(recovered);
+        // The server may have accepted turns from another tab. Preserve its
+        // exact ordering so a diagnostic always targets the displayed reply.
+        setTurns((recovered.turns ?? []).map((saved) => ({
+          ...saved,
+          actions: saved.actions ?? [],
+        })));
       } else {
+        setTurns((xs) =>
+          xs.some((t) => t.request_id === turn.request_id)
+            ? xs.map((t) => (t.request_id === turn.request_id ? turn : t))
+            : [...xs, turn],
+        );
         void request<AIConversation>(
           `/assistant/conversations/${encodeURIComponent(v.conversation_id)}`,
         )
@@ -660,11 +698,6 @@ function AssistantScope({ children }: { children: ReactNode }) {
           })
           .catch(() => {});
       }
-      setTurns((xs) =>
-        xs.some((t) => t.request_id === turn.request_id)
-          ? xs.map((t) => (t.request_id === turn.request_id ? turn : t))
-          : [...xs, turn],
-      );
       if (turn.actions.some((action) => action.state === "done")) {
         invalidateReadCache();
         window.dispatchEvent(new Event("coflow:assistant-change"));
@@ -765,7 +798,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
     setApprovalMode,
     approvalLocked,
     retryModeChanged:
-      !!retry.current && requestApprovalMode(retry.current) !== approvalMode,
+      !!retry.current && !retry.current.diagnose_turn && requestApprovalMode(retry.current) !== approvalMode,
     webEnabled,
     webConfigs,
     webReady,
@@ -807,6 +840,9 @@ function AssistantScope({ children }: { children: ReactNode }) {
     openSettings,
     openPersonalSettings: (tab = "profile") => openPersonalSettings(tab),
     send,
+    failureCode,
+    diagnose: (turn, message) => send(message, undefined, undefined, turn),
+    retryPending: () => send(pending, undefined, undefined, retry.current?.diagnose_turn),
     cancel,
     refresh,
     act,

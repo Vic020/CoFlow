@@ -1,6 +1,8 @@
 # CoFlow 版本工作计划
 
-当前版本为 **0.8.1**，见 [0.8.1 发布说明](releases/v0.8.1.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
+当前版本为 **0.8.2**，见 [0.8.2 发布说明](releases/v0.8.2.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
+
+[0.8.2](releases/v0.8.2.md) 修复里程碑多日指标写入，支持按轮次核对 AI 对话的执行记录。
 
 [0.8.1](releases/v0.8.1.md) 增加里程碑、周期任务和对应的 Agent API 与 CLI。0.9 的远程 MCP OAuth 和团队 AI 用量预算仍在计划中。
 

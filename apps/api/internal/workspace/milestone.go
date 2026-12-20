@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -82,11 +83,33 @@ type MilestoneChange struct {
 	Spec         *MilestoneSpec    `json:"spec,omitempty"`
 	Plan         *MilestonePlan    `json:"plan,omitempty"`
 	Point        *MilestonePoint   `json:"point,omitempty"`
+	Points       []MilestonePoint  `json:"points,omitempty"`
 	Original     string            `json:"original,omitempty"`
 	Date         string            `json:"date,omitempty"`
 	Future       bool              `json:"future,omitempty"`
 	Revisions    map[string]int    `json:"task_revisions,omitempty"`
 }
+
+const MaxMilestonePoints = 120
+
+func (c MilestoneChange) Observations() []MilestonePoint {
+	if c.Point != nil {
+		return []MilestonePoint{*c.Point}
+	}
+	return c.Points
+}
+
+// Old single check-ins and batches share one chronological audit trail.
+func (m *Milestone) observations(yield func(MilestonePoint) bool) {
+	for _, h := range m.History {
+		for _, pt := range h.Change.Observations() {
+			if !yield(pt) {
+				return
+			}
+		}
+	}
+}
+
 type MilestoneRef struct {
 	Recurrence *TodoOccurrence `json:"recurrence,omitempty"`
 	ID         string          `json:"id"`
@@ -167,8 +190,8 @@ func msSources(ctx context.Context, tx pgx.Tx, b *TodoBoard, p identity.Principa
 		events = m.Events
 		docs = m.Contexts
 		reports = append([]string{}, m.Reports...)
-		for _, h := range m.History {
-			if pt := h.Change.Point; pt != nil && pt.Report != "" {
+		for pt := range m.observations {
+			if pt.Report != "" {
 				reports = append(reports, pt.Report)
 			}
 		}
@@ -293,8 +316,8 @@ func (s *Service) MilestoneLinks(ctx context.Context, p identity.Principal, proj
 				linked = stringIn(m.Events, id)
 			case "report":
 				linked = stringIn(m.Reports, id)
-				for _, h := range m.History {
-					if pt := h.Change.Point; pt != nil && pt.Report == id {
+				for pt := range m.observations {
+					if pt.Report == id {
 						linked = true
 						break
 					}
@@ -342,9 +365,9 @@ func msView(ctx context.Context, tx pgx.Tx, b *TodoBoard, p identity.Principal, 
 		return MilestoneView{}, e
 	}
 	v := MilestoneView{Milestone: m, MilestoneSources: refs, Current: m.Baseline, Points: []MilestonePoint{}, Editable: m.editable(p)}
-	for _, h := range m.History {
-		if pt := h.Change.Point; pt != nil && (pt.Report == "" || msIncludes(refs.Reports, pt.Report)) {
-			v.Points = append(v.Points, *pt)
+	for pt := range m.observations {
+		if pt.Report == "" || msIncludes(refs.Reports, pt.Report) {
+			v.Points = append(v.Points, pt)
 		}
 	}
 	sort.SliceStable(v.Points, func(i, j int) bool { return v.Points[i].Date < v.Points[j].Date })
@@ -402,8 +425,8 @@ func validateMilestone(ctx context.Context, tx pgx.Tx, b *TodoBoard, p identity.
 			return identity.Invalid("已有期次超出计划日期，请先改期")
 		}
 	}
-	for _, h := range m.History {
-		if pt := h.Change.Point; pt != nil && (pt.Date < m.Start || pt.Date > m.End) {
+	for pt := range m.observations {
+		if pt.Date < m.Start || pt.Date > m.End {
 			return identity.Invalid("已有进展超出计划日期")
 		}
 	}
@@ -485,6 +508,76 @@ func validateMilestone(ctx context.Context, tx pgx.Tx, b *TodoBoard, p identity.
 	return nil
 }
 
+// Validate the entire change before appending one history entry and advancing
+// the revision. A snapshot report may include several observation dates.
+// Increments and non-numeric updates still consume their report only once.
+func validateCheckin(ctx context.Context, tx pgx.Tx, b *TodoBoard, p identity.Principal, m *Milestone, c MilestoneChange) error {
+	dates := map[string]bool{}
+	byReport := map[string]map[string]bool{}
+	index := func(pt MilestonePoint) {
+		if pt.Value != nil {
+			dates[pt.Date] = true
+		}
+		if pt.Report != "" {
+			if byReport[pt.Report] == nil {
+				byReport[pt.Report] = map[string]bool{}
+			}
+			byReport[pt.Report][pt.Date] = true
+			if pt.Value == nil {
+				byReport[pt.Report][""] = true
+			}
+		}
+	}
+	for pt := range m.observations {
+		index(pt)
+	}
+	var reports []string
+	for _, pt := range c.Observations() {
+		if pt.Todo != "" {
+			t := b.task(pt.Todo)
+			if t == nil || t.Archived || t.ProjectID != m.Project || !stringIn(m.taskIDs(), pt.Todo) {
+				return identity.Invalid("请选择里程碑关联的任务")
+			}
+		}
+		if m.Metric == "" && pt.Value != nil {
+			return identity.Invalid("里程碑操作无效")
+		}
+		if _, e := msDay(pt.Date); e != nil || pt.Date < m.Start || pt.Date > m.End || len(pt.Note) > 5000 || pt.Value == nil && strings.TrimSpace(pt.Note) == "" && pt.Report == "" {
+			return identity.Invalid("请在计划日期内填写进展")
+		}
+		if c.Points != nil {
+			if pt.Value == nil || pt.Report == "" {
+				return identity.Invalid("批量补录的每条进展都需要实测值和来源简报")
+			}
+			if m.Aggregate == "latest" && dates[pt.Date] {
+				return identity.Invalid("补录日期已有实测值，请核对后移除重复日期")
+			}
+		}
+		if pt.Report != "" {
+			if used := byReport[pt.Report]; used != nil && (m.Aggregate != "latest" || pt.Value == nil || used[""] || used[pt.Date]) {
+				return identity.Invalid("这条简报已记入里程碑")
+			}
+			if !stringIn(reports, pt.Report) {
+				reports = append(reports, pt.Report)
+			}
+		}
+		index(pt)
+	}
+	if len(reports) > 0 {
+		if tx == nil {
+			return store.ErrNotFound
+		}
+		var found int
+		if e := tx.QueryRow(ctx, "SELECT count(*) FROM reports WHERE team_id=$1 AND project_id=$2 AND id=ANY($3::text[]) AND deleted_at IS NULL", p.TeamID, m.Project, reports).Scan(&found); e != nil {
+			return e
+		}
+		if found != len(reports) {
+			return store.ErrNotFound
+		}
+	}
+	return nil
+}
+
 var errPreview = errors.New("milestone preview rollback")
 
 // Preview uses the exact transaction, including all object checks. Returning
@@ -544,7 +637,7 @@ func (s *Service) ChangeMilestone(ctx context.Context, p identity.Principal, op 
 		if c.Action != "move" && (c.Date != "" || c.Future) || c.Action != "move" && c.Action != "skip" && c.Action != "restore" && (c.Original != "" || len(c.Revisions) > 0) {
 			return identity.Invalid("里程碑操作无效")
 		}
-		if (c.Spec != nil) != (c.Action == "create" || c.Action == "edit") || (c.Point != nil) != (c.Action == "checkin") || c.Plan != nil && c.Action != "create" && c.Action != "plan" {
+		if (c.Spec != nil) != (c.Action == "create" || c.Action == "edit") || c.Plan != nil && c.Action != "create" && c.Action != "plan" {
 			return identity.Invalid("里程碑操作无效")
 		}
 		switch c.Action {
@@ -554,7 +647,7 @@ func (s *Service) ChangeMilestone(ctx context.Context, p identity.Principal, op 
 					return identity.Invalid("里程碑类型或项目不可更改")
 				}
 				for _, h := range m.History {
-					if h.Change.Point != nil && (m.Metric != c.Spec.Metric || m.Aggregate != c.Spec.Aggregate || m.Unit != c.Spec.Unit) {
+					if len(h.Change.Observations()) > 0 && (m.Metric != c.Spec.Metric || m.Aggregate != c.Spec.Aggregate || m.Unit != c.Spec.Unit) {
 						return identity.Invalid("已有记录，不能更改指标口径")
 					}
 				}
@@ -609,35 +702,8 @@ func (s *Service) ChangeMilestone(ctx context.Context, p identity.Principal, op 
 				return e
 			}
 		case "checkin":
-			pt := c.Point
-			if pt.Todo != "" {
-				t := b.task(pt.Todo)
-				if t == nil || t.Archived || t.ProjectID != m.Project || !stringIn(m.taskIDs(), pt.Todo) {
-					return identity.Invalid("请选择里程碑关联的任务")
-				}
-			}
-			if m.Metric == "" && pt.Value != nil {
-				return identity.Invalid("里程碑操作无效")
-			}
-			if _, e := msDay(pt.Date); e != nil || pt.Date < m.Start || pt.Date > m.End || len(pt.Note) > 5000 || pt.Value == nil && strings.TrimSpace(pt.Note) == "" && pt.Report == "" {
-				return identity.Invalid("请在计划日期内填写进展")
-			}
-			if pt.Report != "" {
-				for _, h := range m.History {
-					if h.Change.Point != nil && h.Change.Point.Report == pt.Report {
-						return identity.Invalid("这条简报已记入里程碑")
-					}
-				}
-				if tx == nil {
-					return store.ErrNotFound
-				}
-				var ok bool
-				if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM reports WHERE team_id=$1 AND project_id=$2 AND id=$3 AND deleted_at IS NULL)", p.TeamID, m.Project, pt.Report).Scan(&ok); e != nil {
-					return e
-				}
-				if !ok {
-					return store.ErrNotFound
-				}
+			if e := validateCheckin(ctx, tx, b, p, m, c); e != nil {
+				return e
 			}
 		case "move", "skip", "restore":
 			if e := msMove(ctx, tx, b, p, m, c); e != nil {
@@ -658,6 +724,16 @@ func (s *Service) ChangeMilestone(ctx context.Context, p identity.Principal, op 
 		out, e = msView(ctx, tx, b, p, *m)
 		if e != nil {
 			return e
+		}
+		// The chart reads the live projection, not the raw history. Do not
+		// commit a partial projection if a source disappeared during the write.
+		for _, pt := range c.Observations() {
+			if !slices.ContainsFunc(out.Points, func(v MilestonePoint) bool {
+				sameValue := v.Value == nil && pt.Value == nil || v.Value != nil && pt.Value != nil && *v.Value == *pt.Value
+				return sameValue && v.Date == pt.Date && v.Report == pt.Report && v.Todo == pt.Todo && v.Note == pt.Note
+			}) {
+				return identity.Invalid("进展与来源不一致，请重新核对简报")
+			}
 		}
 		if preview {
 			return errPreview

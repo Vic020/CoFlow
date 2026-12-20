@@ -5,6 +5,7 @@ export type ChatProgress = {
     | "queued"
     | "stopping"
     | "usage"
+    | "review"
     | "memory"
     | "continue"
     | "model"
@@ -17,6 +18,8 @@ export type ChatProgress = {
     | "skipped";
   elapsed_ms?: number;
   items?: number;
+  has_more?: boolean;
+  reason?: string;
   tokens?: number;
   tool?: string;
   state?: "read" | "prepared" | "failed";
@@ -91,6 +94,7 @@ export async function consumeAssistantStream(
         "model",
         "usage",
         "continue",
+        "review",
         "memory",
         "tools",
         "summary",
@@ -119,6 +123,10 @@ export async function consumeAssistantStream(
           count: v.count,
           tool: v.tool,
           state: v.state,
+          ...(v.has_more === true ? { has_more: true } : {}),
+          ...(typeof v.reason === "string" && /^[a-z_]{1,32}$/.test(v.reason)
+            ? { reason: v.reason }
+            : {}),
           ...stats,
         });
       }

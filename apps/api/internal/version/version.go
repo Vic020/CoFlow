@@ -2,4 +2,4 @@
 package version
 
 // Current changes only when a version update is explicitly requested.
-const Current = "0.8.1"
+const Current = "0.8.2"

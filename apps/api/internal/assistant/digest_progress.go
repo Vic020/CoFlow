@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"strings"
 	"time"
 
@@ -43,7 +42,6 @@ func (s *Service) digestPermit(ctx context.Context, p identity.Principal, r *Dig
 // Only allowlisted codes go into progress, logs and the UI. Never persist an
 // exception, prompt, response or source identifier in the run metadata.
 func digestFailure(err error) string {
-	var network net.Error
 	var ie *identity.Error
 	switch {
 	case errors.Is(err, errDigestFormat):
@@ -52,29 +50,13 @@ func digestFailure(err error) string {
 		return "config_changed"
 	case errors.Is(err, context.Canceled):
 		return "interrupted"
-	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &network) && network.Timeout():
-		return "timeout"
-	case err.Error() == usageMissingMessage:
-		return "usage_missing"
 	case errors.As(err, &ie) && ie.Status == 404:
 		return "config_changed"
 	}
-	if code := runFailure(context.Background(), err, nil).Code; code != "unknown" {
-		return code
-	}
-	var status int
-	if _, e := fmt.Sscanf(err.Error(), "模型服务返回 HTTP %d", &status); e == nil && status >= 400 && status < 600 {
-		return fmt.Sprintf("http_%d", status)
-	}
-	switch {
-	case strings.Contains(err.Error(), "请重新选择已验证"):
+	if strings.Contains(err.Error(), "请重新选择已验证") {
 		return "config_changed"
-	case strings.Contains(err.Error(), "模型返回格式无效"), strings.Contains(err.Error(), "没有返回可用回复"):
-		return "invalid_response"
-	case strings.Contains(err.Error(), "模型连接"), strings.Contains(err.Error(), "模型域名"), network != nil:
-		return "network"
 	}
-	return "unknown"
+	return runFailure(context.Background(), err, nil).Code
 }
 
 // Hash the visible evidence so a retry cannot reuse an answer for changed or

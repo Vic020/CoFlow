@@ -4,14 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"strings"
 	"time"
 
+	"coflow/api/internal/identity"
+	"coflow/api/internal/store"
 	"github.com/jackc/pgx/v5"
 )
 
 // RunEvent deliberately excludes arguments, tool output and provider text.
 type RunEvent struct {
+	More      bool   `json:"has_more,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 	ElapsedMS int64  `json:"elapsed_ms,omitempty"`
 	Tokens    int    `json:"tokens,omitempty"`
 	Items     *int   `json:"items,omitempty"`
@@ -32,19 +38,57 @@ type UnansweredTurn struct {
 	Failure *Failure    `json:"failure,omitempty"`
 }
 
+// Stable categories only. Never pass a raw tool/provider error to a trace.
+func toolErrorCode(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return "not_found"
+	}
+	var ie *identity.Error
+	if errors.As(err, &ie) {
+		switch ie.Status {
+		case 400, 422:
+			return "invalid_input"
+		case 401, 403:
+			return "forbidden"
+		case 404:
+			return "not_found"
+		case 409:
+			return "conflict"
+		case 429:
+			return "rate_limit"
+		}
+	}
+	return "unknown"
+}
+
 func runFailure(ctx context.Context, err error, run []RunEvent) Failure {
 	code := "unknown"
+	var status int
+	var network net.Error
 	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout(), strings.Contains(err.Error(), "超时"):
+		code = "timeout"
+	case err.Error() == usageMissingMessage:
+		code = "usage_missing"
 	case err.Error() == outputLimitMessage:
 		code = "output_length"
 	case err.Error() == taskBudgetMessage:
 		code = "task_tokens"
-	case errors.Is(ctx.Err(), context.DeadlineExceeded) || strings.Contains(err.Error(), "超时"):
-		code = "timeout"
 	case strings.HasPrefix(err.Error(), "工具步骤已达上限"):
 		code = "tool_budget"
 	case strings.Contains(err.Error(), "模型流已中断"):
 		code = "interrupted"
+	case strings.Contains(err.Error(), "模型返回格式无效"), strings.Contains(err.Error(), "没有返回可用回复"), err.Error() == "模型工具参数无效":
+		code = "invalid_response"
+	case strings.Contains(err.Error(), "模型连接"), strings.Contains(err.Error(), "模型域名"), network != nil:
+		code = "network"
+	default:
+		if _, e := fmt.Sscanf(err.Error(), "模型服务返回 HTTP %d", &status); e == nil && status >= 400 && status < 600 {
+			code = fmt.Sprintf("http_%d", status)
+		}
 	}
 	return Failure{Code: code, Run: run}
 }

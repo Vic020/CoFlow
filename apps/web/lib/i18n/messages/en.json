@@ -1,4 +1,66 @@
 {
+  "未收到回复": "No reply",
+  "结果不符合预期？": "Not what you expected?",
+  "请选择当前会话中的一轮回复进行排查": "Choose a reply in this conversation to investigate.",
+  "排查模式不允许调用工具": "Tools are disabled during diagnosis.",
+  "参数未通过校验": "Invalid input",
+  "权限不足": "Insufficient permissions",
+  "数据已变更": "Data has changed",
+  "记录不可用": "Record unavailable",
+  "请求受限": "Rate limited",
+  "补充数据未通过核对": "Additional data failed verification",
+  "处理超时": "Timed out",
+  "本次读取还有下一页": "More pages available at this step",
+  "发现 {count} 个日期未纳入草稿": {
+    "one": "Found {count} date missing from the draft",
+    "other": "Found {count} dates missing from the draft"
+  },
+  "{count} 项执行失败": {
+    "one": "{count} failed action",
+    "other": "{count} failed actions"
+  },
+  "{count} 个日期未纳入草稿": {
+    "one": "{count} date missing from draft",
+    "other": "{count} dates missing from draft"
+  },
+  "写入数与草稿不符": "Saved count differs from draft",
+  "{count} 次工具调用失败": {
+    "one": "{count} failed tool call",
+    "other": "{count} failed tool calls"
+  },
+  "{count} 项待确认": {
+    "one": "{count} pending approval",
+    "other": "{count} pending approval"
+  },
+  "已执行 {count} 项": {
+    "one": "{count} action executed",
+    "other": "{count} actions executed"
+  },
+  "第 {count} 条回复": "Turn {count}",
+  "读取 {count} 次": {
+    "one": "{count} read",
+    "other": "{count} reads"
+  },
+  "无变更卡片": "No action cards",
+  "草稿 {count} 条": {
+    "one": "{count} entry drafted",
+    "other": "{count} entries drafted"
+  },
+  "已写入 {count} 条": {
+    "one": "{count} entry saved",
+    "other": "{count} entries saved"
+  },
+  "状态未知": "Unknown state",
+  "回执未记录条数": "Count missing from receipt",
+  "执行结果当前不可访问": "Result currently unavailable",
+  "让 AI 排查": "Ask AI to investigate",
+  "复制失败": "Copy failed",
+  "复制脱敏诊断": "Copy redacted diagnostics",
+  "请排查第 {count} 条回复，对照原请求、回答和执行记录，定位偏差并给出下一步建议。": "Investigate turn {count}. Compare the request, response and execution record. Identify discrepancies and suggest the next check.",
+  "预期结果": "Expected result",
+  "哪里不符合预期？（选填）": "What did you expect instead? (optional)",
+  "使用当前模型分析这轮对话，可能产生费用。不会执行操作。": "The current model will review this turn. Charges may apply. No actions will run.",
+  "发送排查": "Send for review",
   "里程碑命令需要支持 milestones-v1 的服务和0.8.1 或更新版 CLI。读取需单独申请 milestones:read，修改还需 milestones:write。": "Milestone commands require CLI 0.8.1 or later and a server with milestones-v1. Request milestones:read explicitly and add milestones:write for changes.",
   "里程碑状态无效": "Invalid milestone status",
   "需要里程碑读取权限": "Milestone read access is required",
@@ -44,7 +106,7 @@
   "逐次审批": "Always ask",
   "沿用已保存的授权，其他变更先预览。": "Use saved approvals and preview all other changes.",
   "每项变更都需确认，暂不使用已保存的授权。": "Ask before every change, even if approval was saved.",
-  "本对话可直接新建单次任务、调整单次排期、新建 Context 草稿、创建里程碑和记录进展。其他变更仍需确认。": "Allow one-off tasks and scheduling, new Context drafts, milestone creation and check-ins in this chat. Ask for other changes.",
+  "本对话可直接新建单次任务、调整单次排期、新建 Context 草稿、创建里程碑和记录单条进展。批量补录等其他变更仍需确认。": "Allow one-off tasks and scheduling, new Context drafts, milestone creation and single check-ins in this chat. Confirm batch check-ins and other changes.",
   "模板对话需逐次确认": "Template chats require confirmation",
   "使用联网或 MCP 时需逐次确认": "Web and MCP require confirmation",
   "当前对话需逐次确认": "This chat requires confirmation",
@@ -171,6 +233,13 @@
   "查询里程碑": "Read milestones",
   "拟定里程碑变更": "Draft milestone changes",
   "汇总关联简报、任务和指标。对比上个周期，说明差距原因、证据和下一步建议。": "Review linked reports, tasks and metrics. Compare with the prior period and explain gaps, evidence and recommended next steps.",
+  "进展与来源不一致，请重新核对简报": "The saved progress could not be matched to its sources. Check the reports.",
+  "已写入 {count} 条进展": "Progress entries saved · {count}",
+  "以下日期仅出现在回答中，未包含在本次记录里": "Dates in the answer missing from this check-in",
+  "进展记录共 {count} 条": "Progress entries · {count}",
+  "批量补录的每条进展都需要实测值和来源简报": "Each batch entry needs a measurement and a source report",
+  "补录日期已有实测值，请核对后移除重复日期": "A measurement already exists for this date. Review and remove duplicates.",
+  "请核对里程碑和同项目来源简报": "Check the milestone and its source reports in this project",
   "复盘本期": "Review period",
   "每两周": "Every other week",
   "创建周期任务": "Create recurring tasks",
@@ -314,7 +383,10 @@
   "未返回用量": "Usage unavailable",
   "已压缩较早的工具结果": "Earlier tool results condensed",
   "接续上段回复": "Continuing interrupted text",
-  "{count} 项": "{count} items",
+  "{count} 项": {
+    "one": "{count} item",
+    "other": "{count} items"
+  },
   "已达到个人任务 Token 预算，请调整预算后继续": "Your task token budget was reached. Adjust it to resume.",
   "模型未返回用量，已暂停后续调用以保护个人预算": "The model did not report usage. Further calls are paused to protect your budget.",
   "Token 数量必须是非负整数": "Enter a non-negative whole number of tokens.",
@@ -1763,7 +1835,7 @@
   "移入回收站？": "Move to trash?",
   "确认更改会话状态？": "Change conversation status?",
   "会话标题": "Conversation title",
-  "执行记录": "Activity",
+  "执行记录": "Run details",
   "用量未知": "Usage unavailable",
   "清除模板": "Clear template",
   "新建模板": "New template",

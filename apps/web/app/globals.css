@@ -5634,6 +5634,34 @@ input[type="checkbox"] {
 .ai-trace { font-size:11px;color:#74818b;margin:10px 0; }
 .ai-trace summary { cursor:pointer; }
 .ai-trace[open] summary { color:var(--primary); }
+.ai-trace .ai-run-warning, .ai-diagnostic-action [data-state=failed] { color:#ac521e; }
+.ai-diagnostics {
+  margin-top:8px; padding:12px; font-size:12px; line-height:1.65;
+  background:#f7faf9; border:1px solid #e1ebe5; border-radius:10px;
+  color:#51665c; overflow-wrap:anywhere;
+}
+.ai-diagnostic-heading, .ai-diagnostic-controls, .ai-diagnostic-action, .ai-diagnostic-actions {
+  display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px;
+}
+.ai-diagnostic-heading strong { color:var(--foreground); }
+.ai-diagnostic-action { margin-top:6px; }
+.ai-diagnostic-action strong { color:var(--primary); font-weight:550; }
+.ai-diagnostic-controls { border-top:1px solid #dce7e1; padding-top:8px; margin-top:10px; }
+.ai-diagnostic-controls button {
+  display:inline-flex; align-items:center; gap:5px; font-weight:550;
+  color:var(--primary); min-height:26px;
+}
+.ai-diagnostic-controls button:hover { text-decoration:underline; text-underline-offset:3px; }
+.ai-diagnostic-question { border-top:1px solid #dce7e1; margin-top:10px; }
+.ai-diagnostic-question input {
+  width:100%; padding:8px; background:white; border:1px solid #d1dfd8;
+  border-radius:6px; color:var(--foreground); margin-top:8px;
+}
+.ai-diagnostic-question > small { display:block; margin-top:6px; font-size:11px; color:#51665c; }
+.ai-diagnostic-question .ai-diagnostic-controls { border:0; padding-top:0; justify-content:flex-end; }
+.ai-diagnostic-question button[type=submit] {
+  background:var(--primary); color:white; border-radius:6px; padding:4px 10px;
+}
 .ai-run-steps { padding:6px 12px; margin-top:6px; list-style:none; border-left:2px solid var(--color-border); max-height:min(32dvh,300px); overflow:auto; overscroll-behavior:contain; font-size:12px; line-height:1.8; }
 .ai-run-steps li { display:flex; align-items:baseline; gap:8px; overflow-wrap:anywhere; }
 .ai-run-steps li[data-phase=model],.ai-run-steps li[data-phase=summary] { color:var(--foreground); font-weight:600; }

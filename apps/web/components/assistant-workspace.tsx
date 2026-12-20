@@ -61,7 +61,7 @@ import {
   type AIApprovalMode,
 } from "@/lib/assistant";
 import { request } from "@/lib/types";
-import { RunDetails, RunSteps } from "./assistant-run";
+import { TurnDetails } from "./assistant-run";
 import { AssistantOperations } from "./assistant-operations";
 import { operationActive } from "@/lib/ai-operations";
 import { publicDemo } from "@/lib/runtime";
@@ -84,7 +84,7 @@ function ApprovalModeMenu() {
       value: "auto",
       label: t("自动放过"),
       description: t(
-        "本对话可直接新建单次任务、调整单次排期、新建 Context 草稿、创建里程碑和记录进展。其他变更仍需确认。",
+        "本对话可直接新建单次任务、调整单次排期、新建 Context 草稿、创建里程碑和记录单条进展。批量补录等其他变更仍需确认。",
       ),
     },
   ] satisfies { value: AIApprovalMode; label: string; description: string }[];
@@ -220,7 +220,7 @@ const reviewPrompts = [
 function AssistantChat({ compact = false }: { compact?: boolean }) {
   const ai = useAssistant(),
     auth = useAuth(),
-    { t: tr, date } = useI18n();
+    { t: tr } = useI18n();
   const { input, setInput, digestChat } = ai;
   const card = digestChat?.card;
   const source = digestChat?.source;
@@ -543,7 +543,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
             )}
           </div>
         )}
-        {ai.turns.map((turn) => (
+        {ai.turns.map((turn, index) => (
           <div className="ai-turn" key={turn.request_id}>
             {turn.previous && (
               <>
@@ -556,7 +556,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
                       ),
                     )}
                   </small>
-                  <RunDetails events={turn.previous.failure?.run} />
+                  <TurnDetails number={index + 1} events={turn.previous.failure?.run} failure={turn.previous.failure?.code} />
                 </div>
               </>
             )}
@@ -606,30 +606,13 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
                   {tr("联网请求：{0}", { 0: turn.web_requests ?? 0 })}
                 </small>
               )}
-              {turn.run?.length ||
-              turn.trace?.length ||
-              turn.usage ||
-              turn.model_retries ? (
-                <details className="ai-trace">
-                  <summary>
-                    {tr("执行记录")}
-                    {turn.usage?.known ? ` · ${turn.usage.total} tokens` : ""}
-                    {turn.model_retries
-                      ? ` · ${tr("模型重试 {0} 次", { 0: turn.model_retries })}`
-                      : ""}
-                  </summary>
-                  {turn.run?.length ? (
-                    <RunSteps events={turn.run} />
-                  ) : (
-                    turn.trace?.map((x, i) => (
-                      <p key={i}>
-                        {x.name} · {tr(x.state)} · {date(x.at)}
-                      </p>
-                    ))
-                  )}
-                  {!turn.usage?.known && <small>{tr("用量未知")}</small>}
-                </details>
-              ) : null}
+              <TurnDetails
+                number={index + 1}
+                turn={turn}
+                diagnose={enabled && !ai.busy && !ai.pending && auth.mode === "team" && !publicDemo && !turn.diagnose_turn
+                  ? (message) => void ai.diagnose(index + 1, message)
+                  : undefined}
+              />
               {turn.actions?.map((action) => (
                 <ActionCard key={action.id} action={action} compact={compact} />
               ))}
@@ -639,7 +622,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
         {ai.pending && (
           <div className="ai-turn ai-pending">
             <div className="ai-user-message">{ai.pending}</div>
-            <RunDetails events={ai.events} />
+            <TurnDetails key={ai.pending} number={ai.turns.length + 1} events={ai.events} running={ai.busy} failure={ai.failureCode} />
             {ai.busy && ai.streamed && (
               <AssistantAnswer mode="stream">{ai.streamed}</AssistantAnswer>
             )}
@@ -653,6 +636,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
                         stopping: "正在暂停…",
                         usage: "正在核对工具结果…",
                         memory: "正在整理前面的资料…",
+                        review: "发现 {count} 个日期未纳入草稿",
                         continue: "正在接续上段回复…",
                         tool: "正在核对工具结果…",
                         skipped: "正在汇总已查到的信息…",
@@ -681,7 +665,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => void ai.send(ai.pending)}
+                onClick={() => void ai.retryPending()}
               >
                 {tr("重试")}
               </Button>
@@ -934,7 +918,18 @@ function ActionCard({
       ) : (
         <>
           <strong>{action.title}</strong>
-          {action.payload.milestone&&<ChangeSummary change={action.payload.milestone}/>}
+          {action.payload.milestone && (
+            <ChangeSummary
+              change={action.payload.milestone}
+              recorded={action.result?.recorded_count}
+            />
+          )}
+          {!!action.payload.uncovered_dates?.length && (
+            <p className="error-text" role="alert">
+              {tr("以下日期仅出现在回答中，未包含在本次记录里")}
+              {" · "}{action.payload.uncovered_dates.join(", ")}
+            </p>
+          )}
           <small className="ai-action-context">
             {action.payload.project_name || tr("未归属")}
             {action.kind !== "propose_task_change" && action.payload.column_name

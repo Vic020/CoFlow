@@ -841,9 +841,16 @@ function Detail({
     </div>
   );
 }
-export function ChangeSummary({ change: c }: { change: Change }) {
-  const { t } = useI18n(),
-    s = c.spec;
+export function ChangeSummary({
+  change: c,
+  recorded,
+}: {
+  change: Change;
+  recorded?: number;
+}) {
+  const { t, date, locale } = useI18n(),
+    s = c.spec,
+    points = c.points ?? (c.point ? [c.point] : []);
   return (
     <div className="ms-summary">
       {s && (
@@ -895,13 +902,44 @@ export function ChangeSummary({ change: c }: { change: Change }) {
           </p>
         </>
       )}
-      {c.point && (
-        <p>
-          {c.point.date} · {c.point.value} {c.point.note}{" "}
-          {c.point.report_id && (
-            <Link href={"/?report=" + c.point.report_id}>Timeline ↗</Link>
-          )}
-        </p>
+      {points.length > 0 && (
+        <>
+          <strong>
+            {recorded == null
+              ? t("进展记录共 {count} 条", { count: points.length })
+              : t("已写入 {count} 条进展", { count: recorded })}
+          </strong>
+          <ul className="ms-checkins">
+            {points.map((pt, index) => (
+              <li key={index}>
+                <time dateTime={pt.date}>
+                  {date(pt.date + "T12:00:00Z", {
+                    dateStyle: "medium",
+                    timeZone: "UTC",
+                  })}
+                </time>
+                {pt.value != null && (
+                  <b>
+                    {pt.value.toLocaleString(locale, {
+                      maximumSignificantDigits: 21,
+                    })}
+                  </b>
+                )}
+                {pt.report_id && (
+                  <Link href={"/?report=" + encodeURIComponent(pt.report_id)}>
+                    Timeline ↗
+                  </Link>
+                )}
+                {pt.todo_id && (
+                  <Link href={"/todo?todo=" + encodeURIComponent(pt.todo_id)}>
+                    Todo ↗
+                  </Link>
+                )}
+                {pt.note && <p>{pt.note}</p>}
+              </li>
+            ))}
+          </ul>
+        </>
       )}
       {c.original && (
         <p>
