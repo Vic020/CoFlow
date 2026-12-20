@@ -2,6 +2,25 @@
 
 以下按验收时间倒序记录结果。各节的版本、发布状态和限制均以当次验收为准。
 
+## 0.8.2 里程碑多日指标与 AI 对话排查（2026-12-20）
+
+[Release v0.8.2](https://github.com/Vic020/CoFlow/releases/tag/v0.8.2) 对应源码 [`15debd437e64ffbeb5cf41e202e3759f9c1f32ab`](https://github.com/Vic020/CoFlow/commit/15debd437e64ffbeb5cf41e202e3759f9c1f32ab)。[源码 CI](https://github.com/Vic020/CoFlow/actions/runs/50586129806) 的 Web、三组 Go 与 PostgreSQL 竞态检查、Linux 和 macOS CLI 共六项通过。
+
+| 范围 | 验收结果 |
+| --- | --- |
+| 本地 | Go 全套测试、三组竞态检查（103 个 HTTP 用例）、135 项 JavaScript 测试、6 项本地环境检查、9 项 Rust 测试、静态检查、类型检查和生产构建通过。用合成数据核对多日写入、回执、权限边界与中英文日趋势。用模拟即时和延迟响应验证桌面及 320px 窄屏的「执行记录」展开和排查入口。 |
+| 升级 | 在独立 PostgreSQL 17 上用合成数据从 0.8.1 升级，切回旧应用后再升级。验证会话、任务与简报双向关联、阻塞和日历保留。演练范围是旧数据兼容，启用新字段后的回退须先核对增量。 |
+| [CLI](https://github.com/Vic020/CoFlow/actions/runs/50587028256) | 下载 Linux x64、macOS arm64 归档与校验文件，两个归档的 SHA-256 分别与对应校验文件一致。macOS arm64 临时安装显示 0.8.2。用安装后的 CLI 验证 18 条 Milestone 命令。一份简报关联三天指标，重复提交后仍为三条，取最新值正确。 |
+| [镜像](https://github.com/Vic020/CoFlow/actions/runs/50587077436) | 匿名读取两个 Linux amd64 镜像清单，核对平台、摘要、版本与源码标签。 |
+| 团队实例 | 备份解码、应用摘要、健康版本、29 项迁移校验、配置保留及备份定时器通过。旧凭证保持原权限，未授权时里程碑接口返回 403。里程碑写入仅在隔离环境验证。 |
+| [Pages](https://github.com/Vic020/CoFlow/actions/runs/50587054188) | 浏览器检查合成演示和团队实例匿名入口。演示未请求业务 API，里程碑提示在团队空间使用。两站合计 68 项 HTTP 检查，含 Skill 全套文件、OpenAPI、安装脚本与匿名访问边界。 |
+| 外部依赖 | 未调用付费模型或独立联网服务。按既定范围保留模拟验证。 |
+
+| 镜像 | 部署引用 |
+| --- | --- |
+| API | `ghcr.io/vic020/coflow-api@sha256:ad3e34c5190e9891b2da0cbea4cfad3cfbd8ce4ea29cfb5db4f041e3a6950260` |
+| Web | `ghcr.io/vic020/coflow-web@sha256:f63a861a75e2d6c4d6a03a407b9488c01d3761a5600ad779b7c881b0012e2214` |
+
 ## 0.8.1 里程碑、周期任务与 Agent 协作（2026-12-18）
 
 [Release v0.8.1](https://github.com/Vic020/CoFlow/releases/tag/v0.8.1) 对应源码 [`bf5d0cac53ab0217a76d1feb480ecf9d8b3dfae8`](https://github.com/Vic020/CoFlow/commit/bf5d0cac53ab0217a76d1feb480ecf9d8b3dfae8)。[源码 CI](https://github.com/Vic020/CoFlow/actions/runs/50228702363) 的 Web、三组 Go 与 PostgreSQL 竞态检查、Linux 和 macOS CLI 共六项通过。
