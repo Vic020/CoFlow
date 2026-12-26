@@ -145,7 +145,7 @@ func (s *Service) completeCheckin(ctx context.Context, p identity.Principal, ori
 		return nil
 	}
 	c := a.Milestone
-	if c.ID != original.ID || c.Revision != original.Revision || len(c.Observations()) != len(gaps) {
+	if c.Action != "checkin" || c.ReportIDs != nil || c.ID != original.ID || c.Revision != original.Revision || len(c.Observations()) != len(gaps) {
 		return nil
 	}
 	for _, pt := range c.Observations() {

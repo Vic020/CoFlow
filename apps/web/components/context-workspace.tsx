@@ -584,6 +584,7 @@ export function ContextDialog({
             {writable && (
               <div className="context-actions">
                 <ContextAIAction
+                  meta={meta}
                   label="AI 整理"
                   variant="outline"
                   size="sm"

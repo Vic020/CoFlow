@@ -207,11 +207,93 @@ func TestAssistantChatFailedFollowup(t *testing.T) {
 
 func TestAssistantExtractionLengthIsolated(t *testing.T) {
 	calls := 0
-	owner, config, _ := chatRuntimeFixture(t, func(r *http.Request) (*http.Response, error) { calls++; return truncatedReply(), nil })
+	owner, config, _ := chatRuntimeFixture(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		if calls > 1 {
+			raw, _ := io.ReadAll(r.Body)
+			if bytes.Contains(raw, []byte("explicitly authorized one-click")) || !bytes.Contains(raw, []byte("output_length")) {
+				t.Fatal("follow-up reused one-click instructions or lost failure context")
+			}
+		}
+		return truncatedReply(), nil
+	})
 	owner.call("PATCH", "/api/v1/assistant/behavior", map[string]any{"model_retries": 0, "revision": 0}, 200)
 	out := owner.call("POST", "/api/v1/assistant/context-auto", map[string]any{"config_id": config, "mode": "organize", "request_id": store.ID()}, 200)
 	if calls != 1 || len(out["errors"].([]any)) != 1 || len(out["items"].([]any)) != 0 {
 		t.Fatal("did not honor zero retries or invalid error response")
+	}
+	id := out["conversation_id"].(string)
+	doc := owner.call("GET", "/api/v1/assistant/conversations/"+id, nil, 200)
+	failure := doc["last_failure"].(map[string]any)
+	raw, _ := json.Marshal(doc)
+	if failure["code"] != "output_length" || failure["run"] == nil || doc["context_auto"] != true || doc["context_task"] != nil || bytes.Contains(raw, []byte("discard-me")) {
+		t.Fatal("incomplete or unsafe one-click diagnostics")
+	}
+	request := doc["unanswered"].(map[string]any)
+	request["conversation_id"] = id
+	owner.call("POST", "/api/v1/assistant/chat", request, 409)
+	request["request_id"], request["message"] = store.ID(), "Why did that fail?"
+	owner.call("POST", "/api/v1/assistant/chat", request, 400)
+	doc = owner.call("GET", "/api/v1/assistant/conversations/"+id, nil, 200)
+	if calls != 2 || doc["context_auto"] != false || doc["context_task"] != nil {
+		t.Fatal("ordinary failed follow-up was treated as the original extraction")
+	}
+}
+
+func TestAssistantContextRunDiagnosticsAndResume(t *testing.T) {
+	const base = "/api/v1/assistant"
+	calls := 0
+	model := func(r *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 2 {
+			return &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader("private-provider-body"))}, nil
+		}
+		return fakeModel("read_workspace", nil).Transport.RoundTrip(r)
+	}
+	owner, guest, repo := assistantFixture(t, "read_workspace", nil)
+	config := configureAI(owner, "personal")
+	svc := taskService(repo, model)
+	run := store.ID()
+	input := map[string]any{"id": run, "sources": []any{map[string]any{"config_id": config, "mode": "organize"}}}
+	owner.call("POST", base+"/runs", input, 202)
+	svc.RunNextTask(t.Context())
+	state := owner.call("GET", base+"/runs/"+run, nil, 200)
+	step := state["steps"].([]any)[0].(map[string]any)
+	id := step["conversation_id"].(string)
+	path := base + "/conversations/" + id
+	guest.call("GET", path, nil, 404)
+	doc := owner.call("GET", path, nil, 200)
+	ref := doc["context_task"].(map[string]any)
+	failure := doc["last_failure"].(map[string]any)
+	trace, _ := json.Marshal(failure["run"])
+	if ref["id"] != run || ref["status"] != "failed" || ref["step_index"] != float64(0) || ref["step_status"] != "failed" || doc["context_auto"] != true ||
+		failure["code"] != "http_403" || !bytes.Contains(trace, []byte("read_workspace")) || bytes.Contains(trace, []byte("private-provider-body")) || doc["turns"] != nil {
+		t.Fatal("failed extraction missing its safe per-source trace")
+	}
+	// Older workers left both links blank. Only the originating login can
+	// project the precise step error, with no unrelated batch events.
+	if _, err := repo.Pool().Exec(t.Context(), "UPDATE assistant_conversations SET document=document-'last_failure' WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Pool().Exec(t.Context(), "UPDATE assistant_tasks SET progress=progress #- '{steps,0,conversation_id}'"); err != nil {
+		t.Fatal(err)
+	}
+	other := &authClient{t: t, h: owner.h}
+	other.call("POST", "/api/v1/auth/login", map[string]any{"email": "assistant-owner@example.test", "password": "synthetic-password-123"}, 200)
+	if otherDoc := other.call("GET", path, nil, 200); otherDoc["context_task"] != nil || otherDoc["last_failure"] != nil || otherDoc["context_auto"] != true {
+		t.Fatal("private task visible across logins")
+	}
+	doc = owner.call("GET", path, nil, 200)
+	failure = doc["last_failure"].(map[string]any)
+	if failure["code"] != "http_403" || failure["run"] != nil || doc["context_task"].(map[string]any)["id"] != run || calls != 2 {
+		t.Fatal("incorrect or side-effecting legacy lookup")
+	}
+	owner.call("POST", base+"/runs/"+run+"/resume", nil, 200)
+	svc.RunNextTask(t.Context())
+	doc = owner.call("GET", path, nil, 200)
+	if calls != 4 || doc["unanswered"] != nil || doc["last_failure"] != nil || doc["context_task"] != nil || doc["context_auto"] != nil ||
+		doc["turns"].([]any)[0].(map[string]any)["run"] == nil {
+		t.Fatal("resume did not replace the failed extraction with its completed turn")
 	}
 }
 
@@ -354,7 +436,7 @@ func TestAssistantTaskBatchResume(t *testing.T) {
 	n := 0
 	model := func(r *http.Request) (*http.Response, error) {
 		n++
-		if n == 2 {
+		if n == 4 {
 			return truncatedReply(), nil
 		}
 		if n%2 == 1 {
@@ -367,7 +449,7 @@ func TestAssistantTaskBatchResume(t *testing.T) {
 	svc := taskService(repo, model)
 	owner.call("PATCH", "/api/v1/assistant/behavior", map[string]any{"model_retries": 0}, 200)
 	sources := []map[string]any{}
-	for i := range 2 {
+	for i := range 3 {
 		entry := owner.call("POST", "/api/v1/todos", map[string]any{"title": fmt.Sprintf("Fixture %d", i), "column_id": "backlog", "source_id": store.ID(), "operation_id": store.ID()}, 200)
 		sources = append(sources, map[string]any{"config_id": config, "mode": "extract", "source_kind": "todo", "source_id": entry["id"]})
 	}
@@ -376,14 +458,41 @@ func TestAssistantTaskBatchResume(t *testing.T) {
 	owner.call("POST", "/api/v1/assistant/runs", map[string]any{"id": id, "sources": sources}, 202)
 	svc.RunNextTask(t.Context())
 	v := owner.call("GET", path, nil, 200)
-	if n != 4 || v["status"] != "failed" || v["steps"].([]any)[1].(map[string]any)["state"] != "completed" {
+	if n != 6 || v["status"] != "failed" || v["steps"].([]any)[0].(map[string]any)["state"] != "completed" || v["steps"].([]any)[2].(map[string]any)["state"] != "completed" {
 		t.Fatal(n, v)
+	}
+	conversation := v["steps"].([]any)[1].(map[string]any)["conversation_id"].(string)
+	doc := owner.call("GET", "/api/v1/assistant/conversations/"+conversation, nil, 200)
+	failure := doc["last_failure"].(map[string]any)
+	if doc["context_task"].(map[string]any)["step_index"] != float64(1) || failure["code"] != "output_length" ||
+		len(failure["run"].([]any)) >= len(v["events"].([]any)) {
+		t.Fatal("failure linked to another source or exposed the whole batch trace")
 	}
 	owner.call("POST", path+"/resume", nil, 200)
 	svc.RunNextTask(t.Context())
 	v = owner.call("GET", path, nil, 200)
-	if n != 6 || v["status"] != "completed" {
+	if n != 8 || v["status"] != "completed" || v["steps"].([]any)[1].(map[string]any)["conversation_id"] != conversation {
 		t.Fatal(n, v)
+	}
+}
+
+func TestAssistantContextRunDeadlineRetainsSafeFailure(t *testing.T) {
+	model := func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	}
+	owner, config, repo := chatRuntimeFixture(t, model)
+	svc := taskService(repo, model)
+	id := store.ID()
+	owner.call("POST", "/api/v1/assistant/runs", map[string]any{"id": id, "sources": []any{map[string]any{"config_id": config, "mode": "organize"}}}, 202)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	svc.RunNextTask(ctx)
+	state := owner.call("GET", "/api/v1/assistant/runs/"+id, nil, 200)
+	step := state["steps"].([]any)[0].(map[string]any)
+	doc := owner.call("GET", "/api/v1/assistant/conversations/"+step["conversation_id"].(string), nil, 200)
+	if state["status"] != "stopped" || doc["turns"] != nil || doc["last_failure"].(map[string]any)["code"] != "timeout" {
+		t.Fatal("deadline lost the extraction status or committed a turn")
 	}
 }
 

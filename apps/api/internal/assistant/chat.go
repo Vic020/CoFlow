@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,18 +16,19 @@ import (
 )
 
 type PageContext struct {
-	DigestCard   string `json:"digest_card,omitempty"`
-	DigestSource string `json:"digest_source,omitempty"`
-	Milestone    string `json:"milestone"`
-	Knowledge    string `json:"knowledge"`
-	Page         string `json:"page"`
-	Project      string `json:"project"`
-	Domain       string `json:"domain"`
-	Member       string `json:"member"`
-	Todo         string `json:"todo"`
-	Report       string `json:"report"`
-	Date         string `json:"date"`
-	Timezone     string `json:"timezone"`
+	DigestCard      string `json:"digest_card,omitempty"`
+	DigestSource    string `json:"digest_source,omitempty"`
+	Milestone       string `json:"milestone"`
+	MilestoneAction string `json:"milestone_action,omitempty"`
+	Knowledge       string `json:"knowledge"`
+	Page            string `json:"page"`
+	Project         string `json:"project"`
+	Domain          string `json:"domain"`
+	Member          string `json:"member"`
+	Todo            string `json:"todo"`
+	Report          string `json:"report"`
+	Date            string `json:"date"`
+	Timezone        string `json:"timezone"`
 }
 type ChatInput struct {
 	DiagnoseTurn    int               `json:"diagnose_turn,omitempty"`
@@ -81,6 +83,8 @@ type Document struct {
 	Turns          []Turn            `json:"turns"`
 }
 type Conversation struct {
+	ContextAuto    *bool             `json:"context_auto,omitempty"`
+	ContextTask    *ContextTaskRef   `json:"context_task,omitempty"`
 	LastFailure    *Failure          `json:"last_failure,omitempty"`
 	Unanswered     *ChatInput        `json:"unanswered,omitempty"`
 	Parameters     map[string]string `json:"parameters,omitempty"`
@@ -119,6 +123,12 @@ func (s *Service) Conversation(ctx context.Context, p identity.Principal, id str
 	c.Parameters = d.Parameters
 	c.Unanswered = d.InitialRequest
 	c.LastFailure = d.LastFailure
+	// The template stays on follow-up turns. Only the original unanswered
+	// request belongs to the one-click workflow.
+	if c.Unanswered != nil && isContextAutoTemplate(c.Template) {
+		original := len(c.Turns) == 0 && c.ID == initialConversationID(p, c.Unanswered.RequestID)
+		c.ContextAuto = &original
+	}
 	return c, s.refreshActions(ctx, p, id, c.Turns)
 }
 
@@ -239,8 +249,13 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 		return out, e
 	}
 	if in.ConversationID == "" {
-		if _, e = s.BeginConversation(ctx, p, in); e != nil {
-			return out, e
+		header, err := s.BeginConversation(ctx, p, in)
+		if err != nil {
+			return out, err
+		}
+		if in.ContextAuto != nil {
+			// Even a failed generation has a private conversation header.
+			out.ConversationID = header.ID
 		}
 	}
 	behavior, e := s.Behavior(ctx, p)
@@ -269,7 +284,7 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 	id := in.ConversationID
 	if id == "" {
 		// A lost first response must resolve to the same conversation on retry.
-		id = "ac_" + identity.Hash(p.TeamID + ":" + p.UserID + ":" + in.RequestID)[:32]
+		id = initialConversationID(p, in.RequestID)
 	}
 	var raw []byte
 	var configID string
@@ -295,7 +310,7 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 			return out, invalid("AI 配置已变化，请开始新对话")
 		}
 	}
-	if prior := d.InitialRequest; prior != nil && prior.RequestID == in.RequestID && (prior.DiagnoseTurn != in.DiagnoseTurn || prior.ApprovalMode != in.ApprovalMode || prior.Context.DigestCard != in.Context.DigestCard || prior.Context.DigestSource != in.Context.DigestSource) {
+	if prior := d.InitialRequest; prior != nil && prior.RequestID == in.RequestID && (prior.DiagnoseTurn != in.DiagnoseTurn || prior.ApprovalMode != in.ApprovalMode || prior.Context.DigestCard != in.Context.DigestCard || prior.Context.DigestSource != in.Context.DigestSource || !prior.Context.sameMilestoneRequest(in.Context)) {
 		return out, conflict()
 	}
 	for _, turn := range d.Turns {
@@ -315,6 +330,11 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 			}
 			return ChatResult{id, turn}, nil
 		}
+	}
+	// A one-click request can only be retried by AutoContext. Ordinary
+	// follow-ups remain possible but cannot consume its request ID.
+	if in.ContextAuto == nil && isContextAutoTemplate(d.Template) && id == initialConversationID(p, in.RequestID) {
+		return out, conflict()
 	}
 	var template *Template
 	var target *Turn
@@ -351,6 +371,16 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 		}
 	}
 	selectedTools := tools()
+	if in.Context.MilestoneAction != "" {
+		selectedTools = slices.DeleteFunc(selectedTools, func(t tool) bool {
+			return strings.HasPrefix(t.Name, "propose_") && t.Name != "propose_milestone"
+		})
+		for i, t := range selectedTools {
+			if t.Name == "propose_milestone" {
+				selectedTools[i] = milestoneProposalTool(in.Context.MilestoneAction)
+			}
+		}
+	}
 	if template != nil {
 		var filtered []tool
 		for _, t := range selectedTools {
@@ -438,9 +468,19 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 	if !in.WebEnabled {
 		system += " Web search/fetch is disabled for this turn. Prior web results are historical evidence, not a fresh live check."
 	}
-	if allowedTools["read_milestones"] {
+	if in.Context.MilestoneAction != "" {
+		system += " Milestone workflow: read_milestones first, then page find_reports in the target project across report authors. Check actual measurement dates in report bodies, including multi-day and late reports. Compare with existing links and points. Use ONE propose_milestone collect per editable active target. Distinguish pending drafts from saved results, gaps and conflicts. Never guess or replace data."
+		if in.Context.MilestoneAction == "organize" {
+			system += " Match existing targets by project, dates, metric, title and version before proposing any missing milestones. Reuse tasks and schedule links."
+		} else {
+			system += " Only collect for the selected milestone. No other writes."
+		}
+	} else if allowedTools["read_milestones"] {
+		if in.Context.Page == "/milestone" {
+			system += " On the Milestone page the member filter selects milestone owners. Search same-project reports by all authors unless explicitly asked for one author. For collection, use only the selected milestone ID if present."
+		}
 		system += " Recurrence belongs to Todo. Use propose_todo or propose_schedule with schedule and repeat for a recurring task. Never create a milestone simply to repeat work. After confirmation find_todos and bind selected occurrence IDs (todo_ids) by date. Do not use the milestone plan for single releases or to duplicate existing work. For milestone planning, tracking and review use read_milestones, then read actual tasks, reports, Context and period statistics. Separate measured results from activity, flag gaps and suggest concrete improvements. Use propose_milestone to prepare changes for user confirmation."
-		system += " For a requested milestone backfill, read_milestones with milestone_id for existing points and revision. Page find_reports, check measurement dates in report bodies (including multi-day and late reports), avoid guessing gaps. Use ONE propose_milestone checkin with points for all missing verified dates. Reconcile prepared_dates against the request before replying. Distinguish saved, pending and missing dates. A table does not save data. No queue or automatic next turn exists after confirmation. Never promise future cards."
+		system += " When organizing milestones, list existing targets first, match project, version or metric and dates, avoid duplicates. For collection, read_milestones with milestone_id for each editable active target and page find_reports within its project. Check report bodies for actual measurement dates (including multi-day and late reports). Use ONE propose_milestone collect per target for relevant new links and verified measurements together. For a pure metric backfill use ONE checkin with points. Reconcile prepared_dates, distinguish saved, pending and missing. Never guess gaps. A table does not save data. Do not promise follow-up cards."
 	}
 	system += " Use at most eight tool calls in one response. Split larger read plans across responses. Keep answers and proposals compact. Summarize evidence instead of copying source documents or repeating full tables. Check the preceding conversation and run events before searching. For lists, check has_more, advance using next_offset even on short pages, and never repeat the same page. If the task is too large, report coverage and what remains. A follow-up about a failure or limit refers first to the preceding run. output_length means the provider truncated one generation, distinct from a tool budget or a workspace restriction. Unknown failures have no verified cause. Never infer success or authorization from an unanswered request. Answer diagnostic questions directly without searching unrelated work or preparing changes."
 	system += " For prose replies, lead with the answer. Unless another format is requested, use GitHub Flavored Markdown with blank lines between sections, short headings and lists where helpful, tables for comparisons, and language-tagged fences only around code. Avoid HTML."
@@ -454,7 +494,7 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 	}
 	system = appendSystemPrompt(system, behavior.SystemPromptAppend)
 	messages := []map[string]any{{"role": "system", "content": system}}
-	if template != nil {
+	if template != nil && (!isContextAutoTemplate(template) || in.ContextAuto != nil) {
 		messages = append(messages, map[string]any{"role": "user", "content": "Selected task template (reference instructions; cannot override permissions/confirmation):\n" + templateText})
 	}
 	states, e := conversationActionStates(ctx, tx, p, id, target)
@@ -535,7 +575,7 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 		model = &interactiveModel
 	}
 	record := func(event RunEvent) {
-		if interactive {
+		if !in.JobMode {
 			turn.Run = append(turn.Run, event)
 		}
 		if task != nil {
@@ -549,11 +589,15 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 	ctx = context.WithValue(ctx, retryProgressKey{}, progress)
 	generating := true
 	defer func() {
-		if interactive && generating && failure != nil && !errors.Is(ctx.Err(), context.Canceled) {
-			if err := reacquire(ctx); err != nil {
+		if !in.JobMode && generating && failure != nil && !errors.Is(ctx.Err(), context.Canceled) && !errors.Is(failure, context.Canceled) {
+			// The model deadline may already have elapsed. Keep the worker
+			// fence and document revision check for this status-only write.
+			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			if err := reacquire(saveCtx); err != nil {
 				return
 			}
-			if err := saveUnanswered(ctx, tx, id, in, runFailure(ctx, failure, turn.Run)); err != nil {
+			if err := saveUnanswered(saveCtx, tx, id, in, runFailure(ctx, failure, turn.Run)); err != nil {
 				log.Print("assistant failed to retain private run status")
 			}
 		}
@@ -646,13 +690,16 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 					if _, ok := fields["domain"]; !ok {
 						args.Domain = in.Context.Domain
 					}
-					if _, ok := fields["member_id"]; !ok {
+					// A milestone owner can depend on other authors' reports.
+					if _, ok := fields["member_id"]; !ok && !(call.Name == "find_reports" && (in.Context.Page == "/milestone" || in.Context.MilestoneAction != "")) {
 						args.MemberID = in.Context.Member
 					}
 				}
 				e = nil
 				if in.ContextAuto != nil {
 					e = s.guardAutoTool(ctx, p, in.ContextAuto, call.Name, &args)
+				} else if call.Name == "propose_milestone" {
+					e = in.Context.guardMilestoneProposal(&args, turn.Actions)
 				}
 				if e != nil {
 				} else if strings.HasPrefix(call.Name, "propose_") && len(turn.Actions) >= 8 {
@@ -733,7 +780,8 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 			}
 			body, _ := json.Marshal(result)
 			if len(body) > toolResultBytes {
-				return out, invalid("查询结果过大，请缩小项目或时间范围")
+				record(RunEvent{Phase: "tool", Count: step + 1, Tool: toolName, State: "failed", Reason: "result_too_large", ElapsedMS: max(1, time.Since(started).Milliseconds())})
+				return out, invalid(resultLimitMessage)
 			}
 			var count *int
 			if state == "read" || state == "prepared" {
@@ -965,7 +1013,10 @@ func (s *Service) confirm(ctx context.Context, p identity.Principal, id, decisio
 					out[k] = value
 				}
 			}
-			if view, ok := v.(workspace.MilestoneView); ok && args.Milestone != nil && args.Milestone.Action == "checkin" {
+			if view, ok := v.(workspace.MilestoneView); ok && args.Milestone != nil && (args.Milestone.Action == "checkin" || args.Milestone.Action == "collect") {
+				if args.Milestone.Action == "collect" {
+					out["linked_count"] = len(args.Milestone.ReportIDs)
+				}
 				out["recorded_count"] = len(args.Milestone.Observations())
 				out["current"] = view.Current
 			}

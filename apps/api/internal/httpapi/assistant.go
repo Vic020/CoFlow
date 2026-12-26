@@ -429,7 +429,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 		c.JSON(200, v)
 	})
 	g.GET("/conversations/:id", func(c *gin.Context) {
-		v, e := s.Conversation(c.Request.Context(), principal(c), c.Param("id"))
+		v, e := s.SessionConversation(c.Request.Context(), principal(c), session(c), c.Param("id"))
 		if e != nil {
 			fail(c, e)
 			return

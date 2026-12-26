@@ -296,6 +296,12 @@ export function ContextExploreView({
             )}
             <ContextAIAction
               key={current?.id || topic?.key || "root"}
+              meta={meta}
+              directory={
+                topic && !current
+                  ? { name: title, teamOnly: topic.kind === "team" }
+                  : undefined
+              }
               label="AI 整理"
               variant="ghost"
               size="sm"

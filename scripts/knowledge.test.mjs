@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { publicDemoRequest as call } from "../apps/web/lib/public-demo.ts";
-import { blankContext, contextSourceHref } from "../apps/web/lib/context.ts";
+import {
+  blankContext,
+  contextMergeSelection,
+  contextSourceHref,
+  visibleDuplicateGroups,
+} from "../apps/web/lib/context.ts";
 import {
   reportPreview,
   reportReadingBody,
@@ -10,6 +15,28 @@ import {
   sharedFilterPage,
   sharedFilterURL,
 } from "../apps/web/lib/shared-filters.ts";
+
+test("duplicate review stays in the directory and preserves protected or open documents", () => {
+  const items = ["a", "b", "c", "d"].map((id, i) => ({ id, revision: i + 1 }));
+  const group = { preview: "Same text", items };
+  const visible = ["b", "c", "d"];
+  assert.deepEqual(visibleDuplicateGroups([group], []), []);
+  assert.deepEqual(visibleDuplicateGroups([group], ["a"]), []);
+  const [filtered] = visibleDuplicateGroups([group], visible);
+  assert.deepEqual(contextMergeSelection(filtered, "c", ["d"]), {
+    target_id: "c",
+    expected_revision: 3,
+    duplicates: [{ id: "b", expected_revision: 2 }],
+  });
+  assert.equal(contextMergeSelection(filtered, "c", ["b", "d"]), null);
+  assert.equal(contextMergeSelection(filtered, "a", []), null);
+  const linked = { ...group, required_target_id: "a" };
+  assert.deepEqual(visibleDuplicateGroups([linked], visible), []);
+  assert.deepEqual(visibleDuplicateGroups([linked], undefined, "d"), []);
+  const [open] = visibleDuplicateGroups([group], undefined, "d");
+  assert.equal(contextMergeSelection(open, "c", []), null);
+  assert.equal(contextMergeSelection(open, "d", []).duplicates.length, 3);
+});
 
 test("Context readers keep source deep links and encode fallback routes", () => {
   for (const [kind, prefix] of Object.entries({

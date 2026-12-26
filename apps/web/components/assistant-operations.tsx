@@ -2,15 +2,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { ChevronRight, LoaderCircle } from "lucide-react";
-import type { AIConversation } from "@/lib/assistant";
+import { AlertCircle, ChevronRight, LoaderCircle, X } from "lucide-react";
+import { usePathname } from "next/navigation";
+import type { AssistantTask } from "@/lib/assistant-tasks";
+import {
+  chatErrorLabel,
+  chatFailureMessage,
+  pendingContextTask,
+  type AIConversation,
+} from "@/lib/assistant";
 import { request } from "@/lib/types";
 import { publicDemo } from "@/lib/runtime";
 import {
   AIOperationStore,
+  conversationStep,
   operationActive,
   type ContextOperationInput,
   failureCount,
+  digestFailed,
+  failureKeys,
+  failureReadKey,
+  readFailureKeys,
+  taskFailureKey,
 } from "@/lib/ai-operations";
 import {
   digestActive,
@@ -18,11 +31,26 @@ import {
   modules,
   type DigestStatus,
 } from "@/lib/activity-digest";
-import { RunDetails } from "./assistant-run";
+import { RunDetails, TurnDetails } from "./assistant-run";
 import { useAssistant } from "./assistant-provider";
 import { AssistantAnswer } from "./markdown";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
+
+// A different tab can change the login between rendering and fetching.
+function taskHeaders(identity: string) {
+  const [mode, user, team] = identity.split(":");
+  if (
+    mode !== "team" ||
+    !team ||
+    !user ||
+    team === "undefined" ||
+    user === "undefined"
+  )
+    return undefined;
+  return { "X-CoFlow-CLI-User": user, "X-CoFlow-CLI-Team": team };
+}
+
 // Activity briefs also run on login and on a schedule. They belong to this
 // membership across sessions and should never be copied to sessionStorage.
 function useDigestStatus(identity: string) {
@@ -46,16 +74,8 @@ function useDigestStatus(identity: string) {
   }, []);
   const active = digestActive(digest);
   useEffect(() => {
-    const [mode, user, team] = identity.split(":");
-    if (
-      publicDemo ||
-      mode !== "team" ||
-      !team ||
-      !user ||
-      team === "undefined" ||
-      user === "undefined"
-    )
-      return;
+    const headers = taskHeaders(identity);
+    if (publicDemo || !headers) return;
     let pending = false;
     const refresh = async () => {
       // The summary page already polls its own detailed status.
@@ -72,7 +92,7 @@ function useDigestStatus(identity: string) {
           "/assistant/activity-digest?progress=1",
           {
             cache: "no-store",
-            headers: { "X-CoFlow-CLI-User": user, "X-CoFlow-CLI-Team": team },
+            headers,
           },
         );
         if (id === sequence.current) publishDigest(run);
@@ -101,19 +121,47 @@ function useDigestStatus(identity: string) {
 }
 export function useAIOperations(identity: string) {
   const status = useDigestStatus(identity);
+  const key = failureReadKey(identity);
+  const [acknowledged, setAcknowledged] = useState<string[] | null>(null);
+  const dismissKey = "coflow:ai-failures-dismissed:" + identity;
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      setDismissed(readFailureKeys(sessionStorage.getItem(dismissKey)));
+    } catch {
+      setDismissed([]);
+    }
+  }, [dismissKey]);
+  useEffect(() => {
+    const read = () => {
+      try {
+        setAcknowledged(readFailureKeys(localStorage.getItem(key)));
+      } catch {
+        setAcknowledged([]);
+      }
+    };
+    const sync = (e: StorageEvent) => {
+      if (e.key === key) read();
+    };
+    read();
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [key]);
   const [, render] = useState(0);
   const store = useRef<AIOperationStore | null>(null);
-  if (!store.current)
+  if (!store.current) {
+    const headers = taskHeaders(identity);
     store.current = new AIOperationStore(
-      request,
+      (path, init) => request(path, { ...init, headers }),
       () => render((v) => v + 1),
       () => {
         window.dispatchEvent(new Event("coflow-knowledge-change"));
         window.dispatchEvent(new Event("coflow:assistant-change"));
       },
       publicDemo,
-      identity.startsWith("team:"),
+      !!headers,
     );
+  }
   const current = store.current;
   useEffect(() => {
     current.alive = true;
@@ -137,21 +185,88 @@ export function useAIOperations(identity: string) {
         void current.syncTasks(true).catch(() => {});
     }, 1400);
     window.addEventListener("focus", sync);
+    window.addEventListener("coflow:operations-open", sync);
     return () => {
       active = false;
       clearInterval(timer);
       window.removeEventListener("focus", sync);
+      window.removeEventListener("coflow:operations-open", sync);
       current.dispose();
     };
   }, [current, identity]);
+  const failedChats = current.failedChats;
+  const failures = failureKeys(
+    current.alertableOperations,
+    failedChats,
+    status.digest,
+  );
+  const unreadFailures = acknowledged
+    ? failures.filter((id) => !acknowledged.includes(id))
+    : [];
+  // Dismiss the floating reminder for these attempts in this tab only.
+  // Sidebar badges follow the separate, explicit read action.
+  function dismissFailureAlert() {
+    setDismissed(unreadFailures);
+    try {
+      sessionStorage.setItem(dismissKey, JSON.stringify(unreadFailures));
+    } catch {}
+  }
+  function markFailuresRead() {
+    // Only scoped task identifiers and timestamps, never errors or content.
+    const previous = (acknowledged || []).filter(
+      (id) => !failures.includes(id),
+    );
+    const keys = [...previous, ...failures].slice(-128);
+    setAcknowledged(keys);
+    try {
+      localStorage.setItem(key, JSON.stringify(keys));
+    } catch {}
+  }
   return {
     ...status,
     operations: current.records,
+    failedChats,
+    failures,
+    unreadFailures,
+    dismissFailureAlert,
+    hasFailureAlert: unreadFailures.some((id) => !dismissed.includes(id)),
+    markFailuresRead,
+    observeChat: (task: AssistantTask) => current.observeChat(task),
+    loadOperation: (id: string) => current.loadOperation(id),
     startOperation: (v: ContextOperationInput) => current.start(v),
     stopOperation: (id: string) => current.stop(id),
     retryOperation: (id: string) => current.retry(id),
     canRetryOperation: (id: string) => current.canRetry(id),
   };
+}
+export function OperationBadge({ failuresOnly = false }: { failuresOnly?: boolean }) {
+  const ai = useAssistant(),
+    { t } = useI18n();
+  const count = ai.unreadFailures.length;
+  if (count) {
+    const label = t("未读失败任务 {count} 项", { count });
+    return (
+      <span
+        className="ai-operation-count ai-failure-count"
+        role="status"
+        aria-label={label}
+        title={label}
+      >
+        {count}
+      </span>
+    );
+  }
+  if (failuresOnly) return null;
+  const active = ai.operations.filter(operationActive).length;
+  return active ? (
+    <span
+      className="ai-operation-count"
+      role="status"
+      aria-label={t("{count} 个 AI 任务运行中", { count: active })}
+    >
+      {active}
+    </span>
+  ) : null;
 }
 export function OperationProgress() {
   const ai = useAssistant(),
@@ -164,8 +279,11 @@ export function OperationProgress() {
   const digest = ai.digest;
   const hasBrief = digestActive(digest);
   const running = !!job || hasBrief;
+  const assistantPage = usePathname().replace(/\/$/, "") === "/assistant";
+  const countFailed = ai.unreadFailures.length;
+  const showAlert = ai.hasFailureAlert && !ai.panel && !assistantPage;
   useEffect(() => {
-    if (!running) return;
+    if (!running && !showAlert) return;
     // Radix makes everything outside the active dialog inert. Keep the
     // shortcut inside an open source dialog, then return it to the page.
     function sync() {
@@ -183,7 +301,29 @@ export function OperationProgress() {
     const observer = new MutationObserver(sync);
     observer.observe(document.body, { childList: true });
     return () => observer.disconnect();
-  }, [running]);
+  }, [running, showAlert]);
+  if (showAlert && !running) {
+    const alert = (
+      <div className="ai-task-float ai-failure-float">
+        <button type="button" onClick={() => ai.setManager("operations")}>
+          <AlertCircle size={15} aria-hidden />
+          <span role="status">
+            {t("AI 任务失败 · {count}", { count: countFailed })}
+          </span>
+          <ChevronRight size={14} aria-hidden />
+        </button>
+        <button
+          type="button"
+          title={t("关闭失败提醒")}
+          aria-label={t("关闭失败提醒")}
+          onClick={ai.dismissFailureAlert}
+        >
+          <X size={14} aria-hidden />
+        </button>
+      </div>
+    );
+    return dialog?.isConnected ? createPortal(alert, dialog) : alert;
+  }
   if (!job) {
     if (!digest || !hasBrief) return null;
     const link = (
@@ -282,6 +422,8 @@ function SourceConversation({
             { cache: "no-store" },
           );
           setReply(conversation.turns?.[0]?.reply || "");
+          if (pendingContextTask(conversation))
+            setError(contextTaskMessage(conversation));
         } catch (e) {
           setError((e as Error).message);
         } finally {
@@ -303,21 +445,183 @@ function SourceConversation({
     </details>
   );
 }
+function contextTaskMessage(c: AIConversation) {
+  if (
+    c.context_task?.step_status === "running" &&
+    c.context_task.status === "running"
+  )
+    return "该来源正在后台处理。";
+  const code = c.last_failure?.code;
+  if (code && code !== "unknown")
+    return chatErrorLabel(chatFailureMessage(code));
+  if (c.context_task?.status === "stopped") return "任务已暂停，可继续";
+  return "这次提取没有保存回复或具体失败原因。";
+}
+
+export function ContextTaskNotice({
+  conversation: c,
+}: {
+  conversation: AIConversation;
+}) {
+  const ai = useAssistant();
+  const { t } = useI18n();
+  const [loading, setLoading] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const [error, setError] = useState("");
+  const operation = ai.operations.find((v) => conversationStep(v, c) !== -1);
+  const taskID = !missing && (operation?.id || c.context_task?.id);
+  const step = operation?.steps[conversationStep(operation, c)];
+  const state = step?.state ?? c.context_task?.step_status;
+  const running =
+    !!taskID &&
+    (state === "running" || state === "pending") &&
+    (operation
+      ? operationActive(operation)
+      : ["queued", "running", "stopping"].includes(
+          c.context_task?.status ?? "",
+        ));
+  const scope = new URLSearchParams({ filters: "1" });
+  for (const key of ["project", "domain", "member"]) {
+    const value = c.unanswered?.context?.[key];
+    if (value) scope.set(key, value);
+  }
+  async function openTask(id: string) {
+    setLoading(true);
+    setError("");
+    try {
+      if (await ai.loadOperation(id)) ai.setManager("operations");
+      else setMissing(true);
+    } catch (e) {
+      if ((e as { status?: number }).status === 404) setMissing(true);
+      else setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }
+  return (
+    <div className="ai-turn ai-pending">
+      <div className="ai-user-message">
+        {c.title.startsWith("Organize Context automatically")
+          ? t("Context 提取与整理")
+          : c.title}
+      </div>
+      <TurnDetails
+        number={1}
+        workflow="context"
+        events={c.last_failure?.run}
+        running={running}
+        failure={c.last_failure?.code}
+      />
+      <div className="ai-context-notice" role="status">
+        <p>
+          {running
+            ? t("该来源正在后台处理。")
+            : state === "completed"
+              ? t("该来源已处理，请刷新会话查看结果。")
+              : t(contextTaskMessage(c))}
+        </p>
+        {error && <p role="alert">{t(error)}</p>}
+        <div>
+          {taskID ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={loading}
+              onClick={() => void openTask(taskID)}
+            >
+              {t("查看运行任务")}
+            </Button>
+          ) : (
+            <Button asChild size="sm" variant="outline">
+              <Link
+                href={"/context?" + scope}
+                onClick={() => ai.setPanel(false)}
+              >
+                {t("回到 Context 重新选择来源")}
+              </Link>
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void ai.openConversation(c.id)}
+          >
+            {t("刷新会话")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
   const ai = useAssistant(),
     { t: tr, date } = useI18n();
+  const target = useRef<HTMLDetailsElement>(null);
+  const focused =
+    ai.current && pendingContextTask(ai.current) ? ai.current : null;
+  const operation =
+    focused && ai.operations.find((v) => conversationStep(v, focused) !== -1);
+  const count = ai.unreadFailures.length;
+  const [filter, setFilter] = useState(
+    count > 0 && !focused && !ai.operations.some(operationActive),
+  );
+  const failedOnly = filter && ai.failures.length > 0;
+  const records = failedOnly
+    ? ai.operations.filter(
+        (v) => v.status === "failed" && ai.failures.includes(taskFailureKey(v)),
+      )
+    : ai.operations;
+  const [initialFailure] = useState(() =>
+    failedOnly
+      ? records.find((v) => ai.unreadFailures.includes(taskFailureKey(v)))
+      : null,
+  );
+  const taskID =
+    operation?.id ?? focused?.context_task?.id ?? initialFailure?.id;
+  const stepIndex =
+    operation && focused
+      ? conversationStep(operation, focused)
+      : (initialFailure?.steps.findIndex((step) => step.state === "failed") ??
+        -1);
   useEffect(() => {
     window.dispatchEvent(new Event("coflow:operations-open"));
+    const task = target.current;
+    if (task) {
+      task.open = true;
+      task.querySelector("summary")?.focus({ preventScroll: true });
+      (task.querySelector("[data-current-step]") || task).scrollIntoView({
+        block: "nearest",
+      });
+    }
   }, []);
   return (
     <section
       className="ai-manager-body ai-operations"
       aria-label={tr("运行任务")}
     >
-      {ai.digest && (
+      {!!ai.failures.length && (
+        <div className="ai-failure-tools">
+          <button
+            type="button"
+            aria-pressed={failedOnly}
+            onClick={() => setFilter(!failedOnly)}
+          >
+            <AlertCircle size={14} aria-hidden />
+            {tr("只看失败")} · {ai.failures.length}
+          </button>
+          {count > 0 && (
+            <button type="button" onClick={ai.markFailuresRead}>
+              {tr("全部标为已读")}
+            </button>
+          )}
+        </div>
+      )}
+      {ai.digest && (!failedOnly || digestFailed(ai.digest)) && (
         <Link
           href="/inbox?view=summary"
           className="digest-task-link"
+          data-unread={ai.unreadFailures.includes("digest:" + ai.digest.id)}
           onClick={onOpen}
         >
           <strong>{tr("AI 总结")}</strong>
@@ -328,18 +632,43 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
           <ChevronRight size={15} />
         </Link>
       )}
-      {(!ai.digest || ai.operations.length > 0) && (
+      {(records.length > 0 || ai.failedChats.length > 0) && (
         <p className="muted">{tr("本次会话 · 点击任务查看详情")}</p>
       )}
-      {!ai.digest && !ai.operations.length && (
+      {ai.failedChats.map((chat) => (
+        <button
+          key={chat.id}
+          type="button"
+          className="ai-failed-chat"
+          data-unread={ai.unreadFailures.includes(taskFailureKey(chat, "chat"))}
+          disabled={ai.busy}
+          onClick={() =>
+            void ai.openConversation(chat.conversation_id).then(onOpen)
+          }
+        >
+          <ChevronRight size={14} aria-hidden />
+          <strong>{tr("AI 对话")}</strong>
+          <span>{tr(chatErrorLabel(chat.error || "失败"))}</span>
+          <time dateTime={chat.updated_at}>
+            {date(chat.updated_at, { hour: "2-digit", minute: "2-digit" })}
+          </time>
+        </button>
+      ))}
+      {!ai.digest && !ai.operations.length && !ai.failedChats.length && (
         <p className="empty-state">
           {tr(
             "还没有 AI 操作。从 Context、Todo 或 Calendar 发起后会显示在这里。",
           )}
         </p>
       )}
-      {ai.operations.map((v) => (
-        <details key={v.id} className="ai-operation" data-state={v.status}>
+      {records.map((v) => (
+        <details
+          key={v.id}
+          className="ai-operation"
+          data-state={v.status}
+          data-unread={ai.unreadFailures.includes(taskFailureKey(v))}
+          ref={v.id === taskID ? target : undefined}
+        >
           <summary className="ai-operation-summary">
             <span className="ai-operation-heading">
               <ChevronRight size={14} className="ai-operation-chevron" />
@@ -475,7 +804,15 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
                       unconfirmed: "状态待确认",
                     }[step.state];
                     return (
-                      <li key={index} data-state={step.state}>
+                      <li
+                        key={index}
+                        data-state={step.state}
+                        data-current-step={
+                          v.id === taskID && stepIndex === index
+                            ? ""
+                            : undefined
+                        }
+                      >
                         <div className="ai-operation-step-heading">
                           {path && step.source_id ? (
                             <Link

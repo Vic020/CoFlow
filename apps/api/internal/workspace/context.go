@@ -80,6 +80,7 @@ type ContextInput struct {
 type ContextFilter struct {
 	Q, Project, Domain, Member, State, Kind, Source string
 	Offset, Limit                                   int
+	TeamOnly                                        bool
 }
 
 func (b *TodoBoard) knowledge(id string) *ContextEntry {
@@ -264,40 +265,48 @@ func (s *Service) contextEntries(ctx context.Context, p identity.Principal, f Co
 		return out, identity.Denied("需要 context:read 权限")
 	}
 	e := s.todoTransaction(ctx, p, func(tx pgx.Tx, b *TodoBoard) error {
-		for _, raw := range b.Contexts {
-			if f.Project != "" && raw.ProjectID != f.Project || f.Domain != "" && !stringIn(raw.Domains, f.Domain) || f.Member != "" && raw.CreatorID != f.Member || f.Kind != "" && raw.Kind != f.Kind {
-				continue
-			}
-			x, e := s.safeContext(ctx, tx, p, b, raw, false)
-			if e != nil {
-				if errors.Is(e, store.ErrNotFound) {
-					continue
-				}
-				return e
-			}
-			if f.State != "" && x.State != f.State || f.Q != "" && !strings.Contains(strings.ToLower(x.Title+" "+x.Body), strings.ToLower(f.Q)) {
-				continue
-			}
-			if f.Source != "" {
-				match := false
-				for _, v := range x.Sources {
-					match = match || v.Kind == f.Source
-				}
-				if !match {
-					continue
-				}
-			}
-			out = append(out, x)
-		}
-		return nil
+		var err error
+		out, err = s.matchingContexts(ctx, tx, p, b, f)
+		return err
 	})
+	return out, e
+}
+
+// Read the complete filtered directory from the caller's board snapshot.
+func (s *Service) matchingContexts(ctx context.Context, tx pgx.Tx, p identity.Principal, b *TodoBoard, f ContextFilter) ([]ContextEntry, error) {
+	out := []ContextEntry{}
+	for _, raw := range b.Contexts {
+		if f.TeamOnly && raw.ProjectID != "" || f.Project != "" && raw.ProjectID != f.Project || f.Domain != "" && !stringIn(raw.Domains, f.Domain) || f.Member != "" && raw.CreatorID != f.Member || f.Kind != "" && raw.Kind != f.Kind {
+			continue
+		}
+		x, e := s.safeContext(ctx, tx, p, b, raw, false)
+		if e != nil {
+			if errors.Is(e, store.ErrNotFound) {
+				continue
+			}
+			return nil, e
+		}
+		if f.State != "" && x.State != f.State || f.Q != "" && !strings.Contains(strings.ToLower(x.Title+" "+x.Body), strings.ToLower(f.Q)) {
+			continue
+		}
+		if f.Source != "" {
+			match := false
+			for _, v := range x.Sources {
+				match = match || v.Kind == f.Source
+			}
+			if !match {
+				continue
+			}
+		}
+		out = append(out, x)
+	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
 			return out[i].ID < out[j].ID
 		}
 		return out[i].UpdatedAt.After(out[j].UpdatedAt)
 	})
-	return out, e
+	return out, nil
 }
 func (s *Service) Contexts(ctx context.Context, p identity.Principal, f ContextFilter) ([]ContextEntry, int, error) {
 	if f.Offset < 0 {

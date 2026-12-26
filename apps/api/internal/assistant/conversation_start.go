@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+func initialConversationID(p identity.Principal, requestID string) string {
+	return "ac_" + identity.Hash(p.TeamID + ":" + p.UserID + ":" + requestID)[:32]
+}
+
 // BeginConversation persists only the private conversation header, before any
 // model request. Model results and action drafts still commit atomically in Chat.
 func (s *Service) BeginConversation(ctx context.Context, p identity.Principal, in ChatInput) (Conversation, error) {
@@ -46,7 +50,7 @@ func (s *Service) BeginConversation(ctx context.Context, p identity.Principal, i
 			return empty, err
 		}
 	}
-	id := "ac_" + identity.Hash(p.TeamID + ":" + p.UserID + ":" + in.RequestID)[:32]
+	id := initialConversationID(p, in.RequestID)
 	title := []rune(message)
 	if scope := in.ContextAuto; scope != nil && scope.title != "" {
 		label := "Extract"

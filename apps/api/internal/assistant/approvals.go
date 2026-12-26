@@ -17,7 +17,7 @@ func (in *ChatInput) normalizeApproval() error {
 	default:
 		return invalid("请选择有效的批准方式")
 	}
-	return nil
+	return in.validateMilestoneRequest()
 }
 
 // Explicit auto mode only applies to this submitted turn. It never creates

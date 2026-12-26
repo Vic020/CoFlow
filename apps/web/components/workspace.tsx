@@ -52,6 +52,7 @@ import {
   AssistantTrigger,
 } from "./assistant-workspace";
 import { GlobalFilters, useSharedFilters } from "./shared-filters";
+import { OperationBadge } from "./assistant-operations";
 import { Avatar, Status, ReportDetail } from "./report-detail";
 import { closeReportURL, reportLinkTarget, type ReportTarget } from "@/lib/report-preview";
 import { QuickSwitch, type Destination } from "./quick-switch";
@@ -105,36 +106,6 @@ const initialFilters: LocalFilters = {
   agent: "",
   days: "7",
 };
-function SelectFilter({
-  label,
-  value,
-  onChange,
-  options,
-}: {
-  label: string;
-  value: string;
-  onChange: (s: string) => void;
-  options: {
-    id: string;
-    name: string;
-  }[];
-}) {
-  const { t: tr } = useI18n();
-  return (
-    <label className={`filter-select${value ? " is-active" : ""}`}>
-      <span>{tr(label)}</span>
-      <SelectMenu
-        label={tr(label)}
-        value={value}
-        onChange={onChange}
-        options={[
-          { value: "", label: tr("全部") },
-          ...options.map((option) => ({ value: option.id, label: option.name })),
-        ]}
-      />
-    </label>
-  );
-}
 export function Workspace({ children }: { children: React.ReactNode }) {
   const { t: tr, locale, timeZone, date: formatDate } = useI18n();
   const router = useRouter();
@@ -567,31 +538,34 @@ export function Workspace({ children }: { children: React.ReactNode }) {
   ).length;
   const filtersContent = (
     <>
-      <SelectFilter
-        label="Agent"
+      <SelectMenu
+        label={tr("Agent")}
         value={filters.agent}
         onChange={(v) => updateFilter("agent", v)}
-        options={[...new Set(reports.map((r) => r.agent).filter(Boolean))].map(
-          (a) => ({
-            id: a,
-            name: ["手动上报", "其他 Agent"].includes(a) ? tr(a) : a,
-          }),
-        )}
+        options={[
+          { value: "", label: tr("全部 Agent") },
+          ...Array.from(
+            new Set(reports.map((r) => r.agent).filter(Boolean)),
+            (agent) => ({
+              value: agent,
+              label: ["手动上报", "其他 Agent"].includes(agent)
+                ? tr(agent)
+                : agent,
+            }),
+          ),
+        ]}
       />
-      <label className={`filter-select${filters.days ? " is-active" : ""}`}>
-        <span>{tr("日期")}</span>
-        <SelectMenu
-          label={tr("日期")}
-          value={filters.days}
-          onChange={(days) => updateFilter("days", days)}
-          options={[
-            { value: "1", label: tr("最近 24 小时") },
-            { value: "7", label: tr("最近 7 天") },
-            { value: "30", label: tr("最近 30 天") },
-            { value: "", label: tr("全部时间") },
-          ]}
-        />
-      </label>
+      <SelectMenu
+        label={tr("日期")}
+        value={filters.days}
+        onChange={(days) => updateFilter("days", days)}
+        options={[
+          { value: "1", label: tr("最近 24 小时") },
+          { value: "7", label: tr("最近 7 天") },
+          { value: "30", label: tr("最近 30 天") },
+          { value: "", label: tr("全部时间") },
+        ]}
+      />
       <div className="filter-personal">
         <div
           className="scope-shortcuts"
@@ -637,6 +611,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
       </div>
     </>
   );
+  const assistantHref = shared.href("/assistant");
   const modules: Destination[] = [
     { label: "Activity", alias: tr("最近动态"), href: "/inbox", icon: Bell, active: inboxPage },
     { label: "Timeline", alias: tr("团队动态"), href: shared.href("/"), icon: Clock3, active: isTimeline },
@@ -645,7 +620,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     { label: "Calendar", alias: tr("排期"), href: shared.href("/calendar"), icon: CalendarDays, active: calendarPage },
     { label: "Context", alias: tr("知识"), href: shared.href("/context"), icon: Library, active: contextPage },
     { label: tr("Data"), alias: tr("数据统计"), href: shared.href("/statistics"), icon: ChartNoAxesCombined, active: statisticsPage },
-    { label: tr("AI"), alias: tr("AI 助手"), href: shared.href("/assistant"), icon: Sparkles, active: assistantPage },
+    { label: tr("AI"), alias: tr("AI 助手"), href: assistantHref, icon: Sparkles, active: assistantPage },
   ];
   const tools: Destination[] = [
     { label: tr("协作指南"), href: "/docs", icon: BookOpen, active: false },
@@ -653,12 +628,14 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     { label: tr("团队设置"), href: "/settings", icon: Settings2, active: settingsPage },
   ];
   function navLink({ href, label, icon: Icon, active }: Destination) {
+    const assistant = href === assistantHref;
     return (
       <Link key={href} href={href} className={active ? "nav-active" : ""}
-        aria-current={active ? "page" : undefined} title={label} aria-label={label}
+        aria-current={active ? "page" : undefined} title={label} aria-label={assistant ? undefined : label}
         onClick={() => setNav(false)}>
         <Icon size={18} />
-        <span className="nav-label">{label}</span>
+        <span className={assistant ? "ai-nav-label" : "nav-label"}>{label}</span>
+        {assistant && <OperationBadge failuresOnly />}
       </Link>
     );
   }
@@ -1439,7 +1416,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
               {tr("重置本页")}
             </Button>
             <Button className="flex-1" onClick={() => setMobileFilters(false)}>
-              {tr("查看")}
+              {tr("查看")}{" "}
               {tr("{count} 条动态", {
                 count: filtered.length,
               })}

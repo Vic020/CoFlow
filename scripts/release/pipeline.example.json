@@ -1,0 +1,4 @@
+{
+  "report_hook": ["python3", ".local/release/pipeline-report.py"],
+  "notify": true
+}

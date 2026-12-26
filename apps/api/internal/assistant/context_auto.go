@@ -12,6 +12,12 @@ import (
 	"time"
 )
 
+const contextAutoTemplateID = "context-one-click"
+
+func isContextAutoTemplate(t *Template) bool {
+	return t != nil && t.Scope == "builtin" && t.ID == contextAutoTemplateID
+}
+
 // Browser-only one-click mandate. Never decoded as a Chat option or reused by jobs/tokens.
 type ContextAutoInput struct {
 	RequestID      string `json:"request_id"`
@@ -237,12 +243,13 @@ func (s *Service) AutoContext(ctx context.Context, p identity.Principal, in Cont
 	for _, n := range nodes {
 		scope.nodes[n.ID] = n
 	}
-	template := Template{ID: "context-one-click", Scope: "builtin", Version: 1, Revision: 1, Title: "AI Context extraction", Instructions: "The user explicitly authorized one-click Context extraction and organization. Read the specified source and relevant existing knowledge, deduplicate and preserve human edits. Use propose_context to CREATE or UPDATE only relevant knowledge/documents/indexes; cite each (kind,id) only once, even when using several excerpts. Use short quotes without credentials. Omit source revision fields (the server binds them to observed versions). For an update, read the current document and supply its exact expected_revision. Do not cite the destination itself. On a conflict reread the affected originals before preparing a revised proposal. Do not duplicate documents or invent citations. Prefer an existing main topic document and coherent directory. For a specified source, prepare one concise main-topic write; avoid repeating full originals in the body or source quotes. Otherwise prepare at most three concise useful writes, no filler. Batch independent read tools when possible, read only relevant originals, and finish once the selected sources have been covered. Clearly separate established facts from open issues. This browser action automatically saves proposals and activates only records whose sources do not need review; do not ask the user to confirm routine Context writes. Never modify Todo/Timeline/Calendar, create schedules, invoke remote tools or archive conflicting material. If a real conflict or missing evidence prevents safe organization, explain it honestly and leave it for review." + contextWritingGuidance, Tools: []string{"read_workspace", "read_context_tree", "find_context", "read_context", "find_todos", "find_reports", "read_todo", "read_report", "read_calendar", "read_calendar_event", "propose_context"}}
+	template := Template{ID: contextAutoTemplateID, Scope: "builtin", Version: 1, Revision: 1, Title: "AI Context extraction", Instructions: "The user explicitly authorized one-click Context extraction and organization. Read the specified source and relevant existing knowledge, deduplicate and preserve human edits. Use propose_context to CREATE or UPDATE only relevant knowledge/documents/indexes; cite each (kind,id) only once, even when using several excerpts. Use short quotes without credentials. Omit source revision fields (the server binds them to observed versions). For an update, read the current document and supply its exact expected_revision. Do not cite the destination itself. On a conflict reread the affected originals before preparing a revised proposal. Do not duplicate documents or invent citations. Prefer an existing main topic document and coherent directory. For a specified source, prepare one concise main-topic write; avoid repeating full originals in the body or source quotes. Otherwise prepare at most three concise useful writes, no filler. Batch independent read tools when possible, read only relevant originals, and finish once the selected sources have been covered. Clearly separate established facts from open issues. This browser action automatically saves proposals and activates only records whose sources do not need review; do not ask the user to confirm routine Context writes. Never modify Todo/Timeline/Calendar, create schedules, invoke remote tools or archive conflicting material. If a real conflict or missing evidence prevents safe organization, explain it honestly and leave it for review." + contextWritingGuidance, Tools: []string{"read_workspace", "read_context_tree", "find_context", "read_context", "find_todos", "find_reports", "read_todo", "read_report", "read_calendar", "read_calendar_event", "propose_context"}}
 	message := fmt.Sprintf("Organize Context automatically within project=%q domain=%q member=%q. Mode=%q. Selected source kind=%q id=%q. Read this source in full when specified, reuse existing topic documents, and save useful sourced knowledge. Report actual coverage and unresolved issues; do not claim unread material is organized.", scope.input.Project, scope.input.Domain, scope.input.Member, in.Mode, in.SourceKind, in.SourceID)
 	if in.SourceRevision != "" {
 		message += fmt.Sprintf(" Selected revision=%q.", in.SourceRevision)
 	}
 	turn, e := s.Chat(ctx, p, ChatInput{ConfigID: in.ConfigID, RequestID: in.RequestID, Message: message, Locale: in.Locale, Context: PageContext{Page: "/context", Project: scope.input.Project, Domain: scope.input.Domain, Member: scope.input.Member}, PinnedTemplate: &template, ContextAuto: scope})
+	out.ConversationID = turn.ConversationID
 	if e != nil {
 		if e.Error() == outputLimitMessage {
 			// A definitive per-source failure. No drafts were committed.
@@ -251,7 +258,6 @@ func (s *Service) AutoContext(ctx context.Context, p identity.Principal, in Cont
 		}
 		return out, e
 	}
-	out.ConversationID = turn.ConversationID
 	out.Reply = turn.Turn.Reply
 	if turn.Turn.ContextError != "" {
 		out.Errors = append(out.Errors, turn.Turn.ContextError)

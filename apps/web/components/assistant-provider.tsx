@@ -1,6 +1,6 @@
 "use client";
 import { digestChatContext, type DigestChat } from "@/lib/activity-digest";
-import { chatFailureMessage } from "@/lib/assistant";
+import { chatFailureMessage, pendingContextTask, type MilestoneScope } from "@/lib/assistant";
 import {
   createContext,
   useContext,
@@ -74,6 +74,7 @@ type State = ReturnType<typeof useAIOperations> & {
   parameters: Record<string, string>;
   setTemplate: (t: AITemplate | null, p?: Record<string, string>) => void;
   startTemplate: (t: AITemplate, p: Record<string, string>) => Promise<void>;
+  startMilestone: (message: string, scope: MilestoneScope) => void;
   mcpIDs: string[];
   setMCPIDs: (ids: string[]) => void;
   manager: "history" | "templates" | "jobs" | "mcp" | "operations" | null;
@@ -388,12 +389,12 @@ function AssistantScope({ children }: { children: ReactNode }) {
       let c = await read();
       if (ticket !== opening.current || !alive.current || sending.current || (live && id.current)) return;
       let run = live;
-      if (background && !run) {
+      if (background && !run && !pendingContextTask(c)) {
         const data = await request<{ items: AssistantTask[] }>(
           "/assistant/runs",
           { cache: "no-store" },
         ).catch(() => null);
-        run = data?.items.find((v) => v.conversation_id === next);
+        run = data?.items.find((v) => v.kind === "chat" && v.conversation_id === next);
       }
       if (
         run &&
@@ -424,16 +425,17 @@ function AssistantScope({ children }: { children: ReactNode }) {
       setInput(drafts.current[c.id] || "");
       setDigestChat(review || null);
       setCurrent(c);
-      setApprovalMode("ask");
+      setApprovalMode(c.unanswered?.context?.milestone_action ? "manual" : "ask");
       setWebEnabled(c.unanswered?.web_enabled || false);
       if (c.unanswered?.web_config_id) {
         selectedWeb.current = c.unanswered.web_config_id;
         updateWebConfig(c.unanswered.web_config_id);
       }
-      setPending(c.unanswered?.message || "");
+      const unanswered = pendingContextTask(c) ? undefined : c.unanswered;
+      setPending(unanswered?.message || "");
       setEvents(c.last_failure?.run || []);
       setFailureCode(c.last_failure?.code);
-      setError(c.unanswered ? chatFailureMessage(c.last_failure?.code) : "");
+      setError(unanswered ? chatFailureMessage(c.last_failure?.code) : "");
       updateTemplate(c.template || null);
       setParameters(c.parameters || {});
       setMCPIDs(c.unanswered?.mcp_ids || []);
@@ -447,8 +449,8 @@ function AssistantScope({ children }: { children: ReactNode }) {
           actions: turn.actions ?? [],
         })),
       );
-      retry.current = c.unanswered
-        ? { ...c.unanswered, conversation_id: c.id }
+      retry.current = unanswered
+        ? { ...unanswered, conversation_id: c.id }
         : null;
       if (run && retry.current?.request_id === run.id) {
         setEvents(run.events || []);
@@ -468,13 +470,28 @@ function AssistantScope({ children }: { children: ReactNode }) {
       setError((e as Error).message);
     }
   }
+  function startMilestone(message: string, scope: MilestoneScope) {
+    if (sending.current) return;
+    if (!configured || !configs.find((c) => c.id === selected.current)?.verified_at) {
+      openSettings("personal");
+      return;
+    }
+    newConversation();
+    setMCPIDs([]);
+    setApprovalMode("manual");
+    setInput("");
+    setPanel(true);
+    void send(message, { scope });
+  }
   async function send(
     message: string,
-    useTemplate?: { template: AITemplate; parameters: Record<string, string> },
+    start?: { template: AITemplate; parameters: Record<string, string> } | { scope: MilestoneScope },
     attached?: AssistantTask,
     diagnoseTurn?: number,
   ) {
     if (sending.current || !message.trim()) return;
+    const useTemplate = start && "template" in start ? start : undefined;
+    const scope = start && "scope" in start ? start.scope : undefined;
     const chosen = configs.find((c) => c.id === selected.current);
     if (!chosen?.verified_at) {
       openSettings("personal");
@@ -495,8 +512,10 @@ function AssistantScope({ children }: { children: ReactNode }) {
     const { signal } = controller.current;
     const page = pathname.replace(/\/$/, "");
     const prior = retry.current;
-    const review = !diagnoseTurn && !useTemplate && !attached ? activeDigest.current : null;
-    const mode = useTemplate || approvalLocked ? "manual" : approval.current;
+    const review = !diagnoseTurn && !start && !attached ? activeDigest.current : null;
+    const mode = start || approvalLocked ? "manual" : approval.current;
+    // The render can still contain a template from the previous chat.
+    const selectedTemplate = scope ? null : useTemplate?.template || template;
     const current: AIPendingRequest =
       prior &&
       prior.message === message &&
@@ -507,7 +526,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
           (!review || (prior.context?.digest_card === review.card.id &&
             prior.context?.digest_source === (review.source?.id || ""))) &&
           (prior.mcp_ids || []).join(",") === mcpIDs.join(",") &&
-          prior.web_enabled === (!useTemplate && webEnabled && !publicDemo) &&
+          prior.web_enabled === (!start && webEnabled && !publicDemo) &&
           prior.web_config_id === (webEnabled ? selectedWeb.current : "") &&
           prior.config_id === selected.current &&
           prior.conversation_id === id.current))
@@ -528,14 +547,15 @@ function AssistantScope({ children }: { children: ReactNode }) {
             config_id: selected.current,
             conversation_id: id.current,
             locale,
-            template_id: (useTemplate?.template || template)?.id,
-            template_version: (useTemplate?.template || template)?.version,
-            parameters: useTemplate?.parameters || parameters,
-            mcp_ids: useTemplate ? [] : mcpIDs,
-            web_enabled: !useTemplate && webEnabled && !publicDemo,
+            template_id: selectedTemplate?.id,
+            template_version: selectedTemplate?.version,
+            parameters: scope ? {} : useTemplate?.parameters || parameters,
+            mcp_ids: start ? [] : mcpIDs,
+            web_enabled: !start && webEnabled && !publicDemo,
             web_config_id:
-              !useTemplate && webEnabled ? selectedWeb.current : "",
-            context: review ? { ...digestChatContext(review), timezone: timeZone } : {
+              !start && webEnabled ? selectedWeb.current : "",
+            context: scope ? { ...scope, page: "/milestone", timezone: timeZone }
+            : review ? { ...digestChatContext(review), timezone: timeZone } : {
               page: pathname,
               knowledge: params.get("context") || "",
               milestone: (page === "/milestone" ? params.get("id") : params.get("milestone")) || "",
@@ -633,6 +653,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
               await request(path + "/stop", { method: "POST" });
             const result = await watchTask(admitted, signal, read, (task) => {
               if (!alive.current) return;
+              operations.observeChat(task);
               setStreamed(task.preview || "");
               setEvents(task.events || []);
               setProgress(
@@ -819,6 +840,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
     parameters,
     setTemplate,
     startTemplate,
+    startMilestone,
     mcpIDs,
     setMCPIDs: (ids) => {
       if (ids.length && approval.current === "auto") setApprovalMode("ask");
@@ -842,7 +864,9 @@ function AssistantScope({ children }: { children: ReactNode }) {
     send,
     failureCode,
     diagnose: (turn, message) => send(message, undefined, undefined, turn),
-    retryPending: () => send(pending, undefined, undefined, retry.current?.diagnose_turn),
+    retryPending: async () => {
+      if (retry.current) await send(pending, undefined, undefined, retry.current.diagnose_turn);
+    },
     cancel,
     refresh,
     act,

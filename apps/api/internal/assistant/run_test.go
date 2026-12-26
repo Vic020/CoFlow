@@ -33,6 +33,9 @@ func TestRunDiagnosticCategories(t *testing.T) {
 	for err, want := range map[error]string{
 		errors.New("模型服务返回 HTTP 429，private"): "http_429",
 		errors.New("模型工具参数无效"):                "invalid_response",
+		errors.New("模型工具请求过多，请缩小范围"):          "invalid_response",
+		errors.New("模型回复过长"):                  "output_length",
+		errors.New(resultLimitMessage):        "result_too_large",
 		errors.New("模型域名不可达"):                 "network",
 		errors.New("private"):                 "unknown",
 		context.DeadlineExceeded:              "timeout",

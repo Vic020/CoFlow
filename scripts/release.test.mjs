@@ -10,6 +10,7 @@ import {
   symlinkSync,
   rmSync,
   realpathSync,
+  readdirSync,
 } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
@@ -26,6 +27,11 @@ import {
   parseJSON,
   requireHookProof,
 } from "./release/core.mjs";
+import {
+  reconcileLocks,
+  readPipeline,
+  profileStages,
+} from "./release/pipeline.mjs";
 const sha = "a".repeat(40);
 const complete = {
   id: 12,
@@ -201,12 +207,13 @@ test("help and invalid flags cannot invoke a release", () => {
   );
 });
 
-test("full pipeline and resume use only simulated GitHub/registry/hooks; plan performs no external commands", (t) => {
+function simulation(t) {
   const root = fixture(t);
   mkdirSync(path.join(root, "scripts/release"), { recursive: true });
   for (const file of [
-    "release/core.mjs",
-    "release/run.mjs",
+    ...readdirSync("scripts/release")
+      .filter((f) => f.endsWith(".mjs"))
+      .map((f) => "release/" + f),
     "prepare-image-release.mjs",
   ])
     writeFileSync(
@@ -215,9 +222,10 @@ test("full pipeline and resume use only simulated GitHub/registry/hooks; plan pe
     );
   for (const [file, text] of Object.entries({
     VERSION: "0.4.1\n",
-    "apps/cli/Cargo.toml": "[package]\nname = \"coflow\"\nversion = \"0.4.1\"\n",
+    "apps/cli/Cargo.toml": '[package]\nname = "coflow"\nversion = "0.4.1"\n',
     ".gitignore": ".local/\n",
-    "scripts/synthetic.test.mjs": "import { test } from \"node:test\"; test(\"source check\", () => {});\n",
+    "scripts/synthetic.test.mjs":
+      'import { test } from "node:test"; test("source check", () => {});\n',
     "docs/releases/v0.4.1.md": "# Synthetic release\n",
     "docs/openapi.yaml": "openapi: 3.1.0\n",
     "skills/coflow/SKILL.md": "# Synthetic skill\n",
@@ -271,7 +279,7 @@ else if(args[0]==='workflow'){const n=args[2].replace('.yml','');c.runs[n]=run(n
 else if(args[0]==='release'){if(args[1]!=='create')throw Error('unexpected release operation');c.release=true;save();}
 else if(args[0]==='api'){
  const u=args[1];let result;
- if(u.includes('/ci.yml/runs'))result={workflow_runs:[run('ci')]};
+ if(u.includes('/ci.yml/runs'))result={workflow_runs:[{...run('ci'),...c.ci}]};
  else if(u.includes('/workflows/')){const n=u.includes('images.yml')?'images':'pages';result={workflow_runs:c.runs[n]?[c.runs[n]]:[]};}
  else if(/\\/actions\\/runs\\//.test(u))result=Object.values(c.runs).find(r=>u.endsWith('/'+r.id));
  else if(u.includes('/releases/tags/')){if(!c.release)throw Error('release missing');result={tag_name:'v0.4.1',draft:false,prerelease:false};}
@@ -307,6 +315,7 @@ else if(args[0]==='api'){
       repository: "example/project",
       branch: "main",
       pages_url: "https://example.github.io/project",
+      server: { service_url: "https://example.test" },
       hooks: { server: ["node", hook], report: ["node", hook] },
       report_requires: ["server", "pages"],
     }),
@@ -323,8 +332,12 @@ else if(args[0]==='api'){
     execFileSync(
       process.execPath,
       ["--import", loader, "scripts/release/run.mjs", ...flags],
-      { cwd: root, env, encoding: "utf8" },
+      { cwd: root, env, encoding: "utf8", stdio: "pipe" },
     );
+  return { root, env, loader, cloud, invoke, pinned, git };
+}
+test("full pipeline and resume use only simulated GitHub/registry/hooks; plan performs no external commands", (t) => {
+  const { root, cloud, invoke, pinned } = simulation(t);
   assert.match(
     invoke(["--release", "--images", "--pages", "--server", "--report"]),
     /PLAN ONLY/,
@@ -353,9 +366,10 @@ else if(args[0]==='api'){
   assert.equal(Object.keys(s.images).length, 2);
   assert.match(invoke(flags), /server: previously verified/);
   const calls = JSON.parse(readFileSync(cloud)).calls;
-  assert.deepEqual(calls.filter(([command]) => command === "cargo"), [
-    ["cargo", "test", "--locked", "--manifest-path", "apps/cli/Cargo.toml"],
-  ]);
+  assert.deepEqual(
+    calls.filter(([command]) => command === "cargo"),
+    [["cargo", "test", "--locked", "--manifest-path", "apps/cli/Cargo.toml"]],
+  );
   assert.equal(
     calls.filter((c) => c[0] === "gh" && c[1] === "workflow").length,
     2,
@@ -373,4 +387,144 @@ else if(args[0]==='api'){
     ),
     false,
   );
+});
+
+function profileFixture(t) {
+  const sim = simulation(t);
+  const { root, pinned, cloud } = sim;
+  const dir = path.join(root, ".local/release");
+  const hook = path.join(dir, "review.mjs");
+  writeFileSync(
+    hook,
+    `if(process.argv[2]!=="--check")process.exit(1);console.log(JSON.stringify({verified:true,spaces:2,version:"0.4.1",sha:process.argv[3]}))`,
+    { mode: 0o600 },
+  );
+  writePrivate(root, path.join(dir, "pipeline.json"), {
+    notify: false,
+    report_hook: ["node", hook],
+  });
+  const remote = () => JSON.parse(readFileSync(cloud));
+  const change = (v) => writePrivate(root, cloud, { ...remote(), ...v });
+  const flags = [
+    "--profile",
+    "standard",
+    "--source",
+    pinned,
+    "--reviewed",
+    "--wait",
+    "--wait-seconds",
+    "1",
+    "--execute",
+  ];
+  return {
+    ...sim,
+    flags,
+    dir,
+    hook,
+    change,
+    remote,
+    runDir: path.join(dir, "runs/v0.4.1-" + pinned.slice(0, 12)),
+  };
+}
+test("profile plans have no writes and do not mix scope, mutable HEAD or prior tags", (t) => {
+  const { invoke, pinned, remote, change, dir, flags } = profileFixture(t);
+  assert.match(invoke(["--profile", "full"]), /PLAN ONLY/);
+  for (const args of [
+    ["--profile", "full", "--execute"],
+    ["--profile", "full", "--reviewed", "--execute"],
+    ["--profile", "full", "--source", pinned, "--execute"],
+    [...flags, "--pages"],
+    [...flags, "--resume"],
+    ["--resume", "--execute"],
+    ["--status", "--execute"],
+    ["--wait-seconds", "0", "--push", "--execute"],
+  ])
+    assert.throws(() => invoke(args));
+  change({ tag: true });
+  assert.throws(() => invoke(flags));
+  assert.equal(existsSync(path.join(dir, "latest.json")), false);
+  assert(!remote().calls.some(([c, a]) => c === "gh" || a === "push"));
+});
+test("wait budget yields resumable JSON, never dispatches on pending CI or changed review hook", (t) => {
+  const { invoke, change, flags, dir, hook, remote, pinned, runDir, root } =
+    profileFixture(t);
+  change({ ci: { status: "in_progress", conclusion: null } });
+  assert.throws(
+    () => invoke(flags),
+    (e) => e.status === 2 && JSON.parse(e.stdout).status === "waiting",
+  );
+  const state = JSON.parse(invoke(["--status"]));
+  assert.equal(state.stage, "ci");
+  assert.equal(state.progress, "2/12");
+  assert.equal(state.sha, pinned);
+  assert.equal(state.runs.ci, 1);
+  assert.equal(state.needs_ai, true);
+  assert.equal(
+    JSON.parse(readFileSync(path.join(runDir, "notification.json")))
+      .desktop_accepted,
+    false,
+  );
+  assert(!existsSync(path.join(dir, "pipeline.lock")));
+  assert(!existsSync(path.join(runDir, "runner.lock")));
+  const original = readFileSync(hook);
+  writeFileSync(
+    hook,
+    'import fs from "node:fs";fs.writeFileSync("unexpected","x");',
+  );
+  const resume = ["--resume", "--execute", "--wait", "--wait-seconds", "1"];
+  assert.throws(
+    () => invoke(resume),
+    (e) => /configuration changed/.test(e.stderr),
+  );
+  assert(!existsSync(path.join(root, "unexpected")));
+  writeFileSync(hook, original);
+  change({ ci: { status: "completed", conclusion: "failure" } });
+  assert.throws(
+    () => invoke(resume),
+    (e) => e.status === 1 && JSON.parse(e.stdout).status === "failed",
+  );
+  assert.equal(remote().calls.filter(([c]) => c === "cargo").length, 1);
+  assert(
+    !remote().calls.some(
+      ([c, a]) => a === "push" || (c === "gh" && a !== "api"),
+    ),
+  );
+  assert.doesNotMatch(
+    readFileSync(path.join(runDir, "events.jsonl"), "utf8"),
+    /example\.test|review\.mjs|synthetic-only/,
+  );
+});
+
+test("interruption recovery checks both lock owners and never unlinks a live or foreign lock", (t) => {
+  const root = fixture(t),
+    base = path.join(root, ".local/release"),
+    dir = path.join(base, "runs", "synthetic");
+  const job = {
+    sha,
+    profile: "full",
+    stages: profileStages,
+    done: [],
+    status: "running",
+    pid: process.pid,
+  };
+  const file = path.join(dir, "pipeline.json"),
+    runner = path.join(dir, "runner.lock"),
+    lock = path.join(base, "pipeline.lock");
+  writePrivate(root, file, job);
+  assert.equal(readPipeline(root, dir, sha).status, "running");
+  assert.throws(() =>
+    reconcileLocks(root, dir, { ...job, status: "interrupted" }),
+  );
+  job.pid = 2147483647;
+  writePrivate(root, file, job);
+  const stale = readPipeline(root, dir, sha);
+  assert.equal(stale.status, "interrupted");
+  assert.equal(stale.needs_ai, true);
+  writeFileSync(runner, String(job.pid), { mode: 0o600 });
+  writeFileSync(lock, String(process.pid), { mode: 0o600 });
+  assert.throws(() => reconcileLocks(root, dir, stale), /another worker/);
+  assert(existsSync(runner) && existsSync(lock));
+  writeFileSync(lock, String(job.pid));
+  reconcileLocks(root, dir, stale);
+  assert(!existsSync(runner) && !existsSync(lock));
 });

@@ -212,3 +212,32 @@
   .context-directory { position: static; max-height: min(28dvh, 215px); }
   .context-header-search { margin-inline: 0; }
 }
+
+/* Same-body review shares the organization dialog and stays independent of AI. */
+.context-merge { font-size: 13px; }
+.context-merge-toolbar, .context-merge-preview strong, .context-merge-option,
+.context-merge-option label, .context-merge-option > span {
+  display: flex; align-items: center; gap: 7px;
+}
+.context-merge-toolbar { margin: 10px 0 6px; color: var(--ui-muted); font-size: 12px; }
+.context-merge-toolbar strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-right: auto; }
+.context-merge-toolbar [data-ui=button] { width: 30px; height: 30px; }
+.context-merge-preview { background: var(--ui-canvas); padding: 12px 14px; border-radius: var(--ui-control); }
+.context-merge-preview p { color: var(--ui-muted); margin-top: 4px; line-height: 1.65; overflow-wrap: anywhere; }
+.context-merge fieldset { min-width: 0; margin: 16px 0 10px; }
+.context-merge legend { margin-bottom: 7px; font-weight: 600; }
+.context-merge-options { display: grid; gap: 6px; max-height: 36dvh; overflow-y: auto; }
+.context-merge-option { border: 1px solid var(--ui-line); border-radius: var(--ui-control); padding: 0 12px; }
+.context-merge-option[data-kept=true] { background: var(--ui-tint); border-color: #8ed2bc; }
+.context-merge-option > span { color: var(--ui-accent); font-weight: 600; }
+.context-merge-option label { min-height: 44px; cursor: pointer; }
+.context-merge-option label:first-child { flex: 1; min-width: 0; padding-block: 10px; overflow-wrap: anywhere; gap: 10px; }
+.context-merge-option label:last-child { color: var(--ui-muted); }
+.context-merge-option input { flex: none; width: 15px; height: 15px; accent-color: var(--ui-accent); }
+.context-merge-option small { display: block; margin-top: 3px; font-size: 11px; color: var(--ui-muted); }
+.context-merge .ai-form-actions { flex-wrap: wrap; }
+@media (max-width: 480px) {
+  .context-merge-toolbar { gap: 3px; }
+  .context-merge-toolbar .loading-status { width: 24px; flex-basis: 24px; }
+  .context-merge-option { padding: 0 8px; }
+}

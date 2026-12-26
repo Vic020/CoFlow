@@ -22,7 +22,9 @@
     "test:knowledge": "node --test scripts/knowledge.test.mjs",
     "test:todo-review": "node --test scripts/todo-review.test.mjs",
     "release": "node scripts/release/run.mjs",
-    "test:release": "node --test scripts/release.test.mjs",
+    "release:status": "node scripts/release/run.mjs --status",
+    "release:resume": "node scripts/release/run.mjs --resume",
+    "test:release": "node --test scripts/release.test.mjs scripts/release-*.test.mjs",
     "test:ai-operations": "node --test scripts/ai-operations.test.mjs",
     "local:team": "python3 scripts/local-team.py",
     "test:local-team": "python3 -B scripts/local-team-test.py",
@@ -31,6 +33,6 @@
   "workspaces": [
     "apps/web"
   ],
-  "version": "0.8.3",
+  "version": "0.8.4",
   "license": "MIT"
 }

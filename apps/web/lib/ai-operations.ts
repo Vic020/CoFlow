@@ -1,4 +1,6 @@
 import type { AssistantTask } from "./assistant-tasks";
+import type { DigestStatus } from "./activity-digest";
+import type { AIConversation } from "./assistant";
 import type { ContextEntry, ContextNode } from "./context";
 export type ContextAIScope = {
   project?: string;
@@ -60,6 +62,19 @@ export type ContextOperationInput = {
   origin: string;
   onSaved?: (v: ContextEntry) => void;
 };
+// Legacy failed steps did not store a conversation ID. Only trust an
+// explicit, session-scoped server match for the same batch and step.
+export function conversationStep(task: AIOperation, c: AIConversation) {
+  if (c.context_task && c.context_task.id !== task.id) return -1;
+  const index = task.steps.findIndex((s) => s.conversation_id === c.id);
+  if (index !== -1) return index;
+  const fallback = c.context_task?.step_index;
+  return fallback != null &&
+    task.steps[fallback] &&
+    !task.steps[fallback].conversation_id
+    ? fallback
+    : -1;
+}
 type Client = <T>(
   path: string,
   options?: { method?: string; body?: string; cache?: RequestCache },
@@ -226,6 +241,66 @@ export function failureCount(v: AIOperation) {
 }
 export const operationActive = (v: AIOperation) =>
   v.status === "running" || v.status === "stopping";
+export type FailedChat = Pick<AssistantTask, "id" | "updated_at" | "error"> & {
+  conversation_id: string;
+};
+export function digestFailed(run?: DigestStatus | null) {
+  return run?.state === "failed" || run?.state === "partial";
+}
+export function taskFailureKey(
+  v: Pick<AIOperation, "id" | "updated_at">,
+  kind = "context",
+) {
+  return kind + ":" + v.id + ":" + v.updated_at;
+}
+// An acknowledgement belongs to one failed attempt. A later failure on
+// the same task must be visible even if its predecessor was dismissed.
+export function failureKeys(
+  contexts: Pick<AIOperation, "id" | "status" | "updated_at">[],
+  chats: FailedChat[],
+  digest: DigestStatus | null,
+) {
+  const keys = contexts
+    .filter((v) => v.status === "failed")
+    .map((v) => taskFailureKey(v));
+  for (const v of chats) keys.push(taskFailureKey(v, "chat"));
+  if (digest && digestFailed(digest)) keys.push("digest:" + digest.id);
+  return keys;
+}
+// One Context batch can include both saved and failed conversations.
+// Only mark the exact failed steps of a currently unread attempt.
+export function unreadFailureConversationIDs(
+  operations: readonly AIOperation[],
+  failedChats: readonly FailedChat[],
+  unreadFailures: readonly string[],
+) {
+  const ids = new Set<string>();
+  if (!unreadFailures.length) return ids;
+  const unread = new Set(unreadFailures);
+  for (const chat of failedChats) {
+    if (chat.conversation_id && unread.has(taskFailureKey(chat, "chat")))
+      ids.add(chat.conversation_id);
+  }
+  for (const operation of operations) {
+    if (operation.status !== "failed" || !unread.has(taskFailureKey(operation)))
+      continue;
+    for (const step of operation.steps) {
+      if (step.state === "failed" && step.conversation_id)
+        ids.add(step.conversation_id);
+    }
+  }
+  return ids;
+}
+export const failureReadKey = (identity: string) =>
+  "coflow:ai-failures-read:" + identity;
+export function readFailureKeys(raw: string | null) {
+  try {
+    const keys: unknown = JSON.parse(raw || "[]");
+    if (Array.isArray(keys))
+      return keys.filter((v): v is string => typeof v === "string").slice(-128);
+  } catch {}
+  return [];
+}
 export function contextOperationKey(
   v: Pick<
     ContextOperationInput,
@@ -278,6 +353,10 @@ function safeOperationOrigin(value: string) {
 }
 export class AIOperationStore {
   records: AIOperation[] = [];
+  private chats = new Map<
+    string,
+    Pick<AssistantTask, "id" | "status" | "updated_at" | "error">
+  >();
   runtimes = new Map<string, Runtime>();
   alive = true;
   client: Client;
@@ -311,6 +390,51 @@ export class AIOperationStore {
       (v) => this.remote.has(v.id) && operationActive(v),
     );
   }
+  get failedChats(): FailedChat[] {
+    return Array.from(this.chats.entries())
+      .filter(([, task]) => task.status === "failed")
+      .map(([conversation_id, task]) => ({ conversation_id, ...task }))
+      .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+  }
+  // The task list is scoped to the current login. Reconcile the latest
+  // run per conversation, keeping prompts and streamed text out of storage.
+  observeChat(task: AssistantTask) {
+    const thread = task.conversation_id;
+    if (!this.alive || task.kind !== "chat" || !thread) return;
+    const previous = this.chats.get(thread);
+    if (
+      previous &&
+      (Date.parse(previous.updated_at) > Date.parse(task.updated_at) ||
+        (previous.id === task.id &&
+          previous.status === task.status &&
+          previous.updated_at === task.updated_at))
+    )
+      return;
+    const { id, status, updated_at, error } = task;
+    this.chats.delete(thread);
+    this.chats.set(thread, { id, status, updated_at, error });
+    while (this.chats.size > 30)
+      this.chats.delete(this.chats.keys().next().value!);
+    if (previous?.status === "failed" || status === "failed") this.changed();
+  }
+  get alertableOperations() {
+    // A cached snapshot alone does not establish that an earlier login's
+    // failure is still active. Wait for the current server response.
+    return this.records.filter(
+      (v) =>
+        !this.background || this.remote.has(v.id) || this.runtimes.has(v.id),
+    );
+  }
+  async loadOperation(id: string) {
+    if (!this.background || !this.alive) return false;
+    const task = await this.client<AssistantTask>(
+      "/assistant/runs/" + encodeURIComponent(id),
+      { cache: "no-store" },
+    );
+    if (!this.alive || task.kind !== "context" || task.id !== id) return false;
+    this.accept(task);
+    return true;
+  }
   async syncTasks(activeOnly = false) {
     if (!this.background || !this.alive || this.syncing) return;
     this.syncing = true;
@@ -342,8 +466,10 @@ export class AIOperationStore {
         "/assistant/runs",
         { cache: "no-store" },
       );
-      for (const task of items.slice().reverse())
+      for (const task of items.slice().reverse()) {
         if (task.kind === "context") this.accept(task);
+        else this.observeChat(task);
+      }
     } finally {
       this.syncing = false;
     }
@@ -545,6 +671,7 @@ export class AIOperationStore {
     }
     this.runtimes.clear();
     this.remote.clear();
+    this.chats.clear();
   }
   // Chat serializes model requests per user. Keep this browser's batches in
   // submission order instead of racing the server's conversation lock.

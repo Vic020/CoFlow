@@ -37,6 +37,7 @@ const reasons: Record<string, string> = {
   rate_limit: "请求受限",
   inconsistent: "补充数据未通过核对",
   timeout: "处理超时",
+  result_too_large: "查询结果过大，请缩小项目或时间范围",
   unknown: "未记录具体失败原因",
 };
 export function reasonLabel(code: string) {
@@ -67,6 +68,7 @@ const failureCodes = new Set([
   "network",
   "task_tokens",
   "tool_budget",
+  "result_too_large",
   "interrupted",
 ]);
 function count(n?: number) {
@@ -84,7 +86,8 @@ function safeReason(code?: string) {
 function actionReceipt(a: AIAction) {
   const change = a.payload?.milestone;
   const measured =
-    a.kind === "propose_milestone" && change?.action === "checkin";
+    a.kind === "propose_milestone" &&
+    (change?.action === "checkin" || change?.action === "collect");
   const mode = a.result?.approval_mode;
   const state = ["pending", "done", "failed", "cancelled"].includes(a.state)
     ? a.state
@@ -110,12 +113,21 @@ function actionReceipt(a: AIAction) {
         "skip",
         "restore",
         "checkin",
+        "collect",
         "finish",
         "archive",
       ].includes(action)
         ? action
         : undefined,
     state,
+    reports:
+      measured && change.action === "collect"
+        ? count(change.report_ids?.length)
+        : undefined,
+    linked:
+      measured && change.action === "collect" && state === "done"
+        ? count(a.result?.linked_count)
+        : undefined,
     approval: mode === "auto" || mode === "saved" ? mode : undefined,
     reason:
       state === "failed"
@@ -126,7 +138,9 @@ function actionReceipt(a: AIAction) {
       : undefined,
     uncovered: measured ? a.payload.uncovered_dates?.length : undefined,
     recorded:
-      measured && state === "done"
+      measured &&
+      state === "done" &&
+      (change.action !== "collect" || change.points?.length)
         ? count(a.result?.recorded_count)
         : undefined,
     unavailable: state === "done" && a.available === false ? true : undefined,
@@ -138,6 +152,7 @@ function actionReceipt(a: AIAction) {
 // and error strings can contain private information.
 export function runDiagnostics(input: {
   number: number;
+  workflow?: "context";
   turn?: AITurn;
   events?: ChatProgress[];
   failure?: string;
@@ -176,9 +191,12 @@ export function runDiagnostics(input: {
   const uncovered = actions.reduce((sum, a) => sum + (a.uncovered || 0), 0);
   const mismatch = actions.some(
     (a) =>
-      a.recorded !== undefined &&
-      a.prepared !== undefined &&
-      a.recorded !== a.prepared,
+      (a.recorded !== undefined &&
+        a.prepared !== undefined &&
+        a.recorded !== a.prepared) ||
+      (a.linked !== undefined &&
+        a.reports !== undefined &&
+        a.linked !== a.reports),
   );
   const failureCode =
     failure && (failureCodes.has(failure) || /^http_[45]\d\d$/.test(failure))
@@ -186,6 +204,7 @@ export function runDiagnostics(input: {
       : "unknown";
   return {
     schema: "coflow.chat.v1",
+    workflow: input.workflow === "context" ? "context" : undefined,
     turn: turn ? count(number) : undefined,
     diagnosis_of: count(turn?.diagnose_turn),
     response: turn ? "answered" : running ? "running" : "unanswered",

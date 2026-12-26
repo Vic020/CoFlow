@@ -56,6 +56,7 @@ export type Change = {
   plan?: Plan;
   point?: Point;
   points?: Point[];
+  report_ids?: string[];
   original?: string;
   date?: string;
   future?: boolean;
@@ -87,6 +88,7 @@ export const actions: Record<string, string> = {
   skip: "跳过本期",
   restore: "恢复本期",
   checkin: "记录进展",
+  collect: "收集进展",
   finish: "完成里程碑",
   archive: "归档",
   reopen: "重新打开",

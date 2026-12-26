@@ -6,7 +6,7 @@
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 <p align="center"><a href="https://vic020.github.io/CoFlow/">Timeline 演示 ↗</a> · <a href="https://vic020.github.io/CoFlow/todo/">Todo 演示 ↗</a> · <a href="https://vic020.github.io/CoFlow/docs/">Docs 演示 ↗</a> · 纯静态、虚拟数据，无需登录</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.3-087354" alt="Version 0.8.3" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.4-087354" alt="Version 0.8.4" /></a>
   <img src="https://img.shields.io/badge/status-early_self_hosted-e5a53e" alt="Early self-hosted release" />
 </p>
 <p align="center">
@@ -56,9 +56,9 @@ AI 配置在表单内先验证再保存；仅改名称或默认项可沿用验�
 
 **自 0.5.3 起：** 首轮回复前即可查看新会话，未完成输入保留供手动重试；模板项目／领域／成员参数匹配现有选项，使用模板后直接发起新会话，见 [AI 助手说明](docs/ASSISTANT_V0.4.md)。
 
-> **当前版本：0.8.3。**
+> **当前版本：0.8.4。**
 
-在里程碑中一并核对多日指标。在 AI 对话中展开「执行记录」，可对照变更草稿与实际写入结果。
+在 Milestone 收集近期简报，从 AI 侧栏定位失败任务，在 Context 合并正文相同的文档。查重与合并无需调用模型。
 
 通过 [CLI](docs/CLI_PLAN.md) 关注动态、指派任务、安排时间、参与讨论和提交交付验收。需要网页审批的操作可用 `--submit` 登记，再用 `coflow request status --id ID` 查询结果。已有凭证保持原权限。
 
@@ -177,7 +177,7 @@ curl --disable -fsSL --proto '=https' --proto-redir '=https' https://raw.githubu
 
 从 0.8.3 起，官方安装脚本默认开启每日使用时的 CLI 与 Skill 更新。旧版 CLI 需先用新版脚本重装一次。[已识别的用户级 Skill](skills/coflow/references/installation.md#updating-an-existing-installation) 整包更新，保留源码构建和自定义副本。用 `coflow update check --json` 对比版本，用 `coflow update apply` 手动安装可用更新。设置 `COFLOW_AUTO_UPDATE=0` 可关闭自动更新。
 
-[0.8.3 发布说明](docs/releases/v0.8.3.md)
+[0.8.4 发布说明](docs/releases/v0.8.4.md)
 
 ## Agent 接入
 
@@ -234,7 +234,7 @@ CoFlow/
 ├── scripts/          # 资源同步与版本一致性检查
 ├── docs/             # 产品定义、开发指南、协议与预览图
 ├── CHANGELOG.md      # 更新日志
-├── VERSION           # 当前版本：0.8.3
+├── VERSION           # 当前版本：0.8.4
 └── compose.yaml      # PostgreSQL 开发环境
 ```
 

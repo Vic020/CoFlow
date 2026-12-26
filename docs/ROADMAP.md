@@ -1,6 +1,6 @@
 # CoFlow 版本工作计划
 
-当前版本为 **0.8.3**。UI/UX 2.0 和 CLI、Skill 自动更新见 [0.8.3 发布说明](releases/v0.8.3.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
+当前版本为 **0.8.4**。[本版](releases/v0.8.4.md) 支持在里程碑中收集近期简报、合并重复的 Context 文档和追踪 AI 失败任务。UI/UX 2.0 和 CLI、Skill 自动更新见 [0.8.3 发布说明](releases/v0.8.3.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
 
 [0.8.2](releases/v0.8.2.md) 修复里程碑多日指标写入，支持按轮次核对 AI 对话的执行记录。
 

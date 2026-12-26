@@ -18,6 +18,7 @@ export const stages = [
   "push",
   "ci",
   "release",
+  "cli",
   "images",
   "pages",
   "server",
@@ -28,7 +29,7 @@ export function selectStages(flags) {
   const selected = stages.filter((s) => flags.has("--" + s));
   if (
     selected.some((s) =>
-      ["release", "images", "pages", "server", "report"].includes(s),
+      ["release", "cli", "images", "pages", "server", "report"].includes(s),
     ) &&
     !selected.includes("ci")
   )
@@ -47,11 +48,11 @@ export function privatePath(
   let current = root;
   for (const part of path.relative(root, target).split(path.sep)) {
     current = path.join(current, part);
-    if (!existsSync(current)) {
+    const stat = lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) {
       if (missing) continue;
       throw Error("Private release file is missing.");
     }
-    const stat = lstatSync(current);
     if (stat.isSymbolicLink())
       throw Error("Private release paths must not contain symlinks.");
   }
@@ -161,12 +162,20 @@ export async function workflow({
   gh,
   now = () => new Date().toISOString(),
   inputs = {},
+  adopt,
 }) {
   const workflowName = name + ".yml";
   const api = `repos/${repository}/actions/workflows/${workflowName}/runs?event=workflow_dispatch&branch=main&head_sha=${sha}&per_page=100`;
   let record = state.workflows[name];
   if (!record) {
     const list = await gh(["api", api]);
+    const existing = await adopt?.(list.workflow_runs);
+    if (existing) {
+      assertRun(existing, sha, { workflow: workflowName });
+      state.workflows[name] = { id: existing.id };
+      save();
+      throw new Waiting(name + ": existing workflow identified.");
+    }
     record = {
       after_id: Math.max(0, ...list.workflow_runs.map((r) => r.id)),
       requested_at: now(),

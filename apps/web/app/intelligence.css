@@ -200,6 +200,94 @@
 }
 .ai-tools-page .ai-operation > .ai-operation-summary { padding: 12px 14px; border-radius: inherit; }
 .ai-tools-page .ai-operation[open] > .ai-operation-summary { background: var(--ui-canvas); }
+.ai-operation-count.ai-failure-count {
+  flex-shrink: 0;
+  color: white;
+  background: #b33d36;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.ai-manager-tabs .ai-operation-count { margin-inline-start: 6px; }
+.ai-sidebar-navigation .ai-operation-count { margin-inline-start: auto; }
+:is(.sidebar,.nav-dialog) nav .ai-failure-count { margin-inline-start: auto; }
+.sidebar-collapsed .sidebar nav a:has(.ai-nav-label) { position: relative; }
+.sidebar-collapsed .sidebar .ai-nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.sidebar-collapsed .sidebar nav .ai-failure-count {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-width: 8px;
+  height: 8px;
+  padding: 0;
+  font-size: 0;
+  box-shadow: 0 0 0 2px var(--ui-surface);
+}
+.ai-management-item .ai-history-failure {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-inline-end: 5px;
+  color: #b33d36;
+  stroke-width: 2.25;
+}
+.ai-task-float.ai-failure-float {
+  gap: 0;
+  padding: 3px;
+  color: #992f28;
+  background: #fff9f8;
+  border-color: #efd0cc;
+  box-shadow: var(--ui-float);
+  cursor: default;
+}
+.ai-failure-float button, .ai-failure-tools button, .ai-failed-chat {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ai-failure-float button:last-child { flex: none; min-height: 30px; }
+.ai-failure-float button:hover,
+.ai-failure-tools button[aria-pressed="true"] { background: #fbe7e4; color: #962f27; }
+.ai-failure-float button:focus-visible { outline-offset: -2px; }
+.ai-failure-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.ai-failure-tools button { color: var(--ui-muted); font-weight: 550; }
+.ai-failure-tools button:hover, .ai-failed-chat:hover { background: var(--ui-canvas); }
+.ai-failed-chat {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 12px 10px;
+  border: 1px solid var(--ui-line);
+  text-align: start;
+}
+.ai-failed-chat > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-failed-chat > :is(strong, time, svg) { flex-shrink: 0; }
+.ai-failed-chat time { color: var(--ui-muted); font-size: 11px; }
+.ai-operations [data-unread="true"]:not(details),
+.ai-operations details[data-unread="true"] > summary { box-shadow: inset 3px 0 #c4473e; }
+.ai-operations .ai-operation-steps li[data-current-step][data-state="failed"] { background: #fff9f8; box-shadow: none; }
+.ai-operations .digest-task-link[data-unread="true"] span, .ai-failed-chat > span { color: #992f28; }
+@media (min-width: 761px) {
+  .ai-task-float.ai-failure-float:not([role=dialog] > *) { top: auto; bottom: 22px; }
+}
+@media (max-width: 760px) {
+  body:has(.ai-edge-trigger):not(:has(.activity-digest)) .ai-task-float.ai-failure-float:not([role=dialog] > *) { padding: 3px; }
+}
 .ai-workspace { container: chat / inline-size; }
 .ai-workspace .ai-chat-toolbar {
   border-color: var(--ui-line);
@@ -305,6 +393,17 @@
   margin: 12px 0;
 }
 .ai-messages .ai-error > button { margin-top: 8px; }
+.ai-context-notice {
+  margin-top: 10px;
+  padding: 12px 14px;
+  background: var(--ui-canvas);
+  border: 1px solid var(--ui-line);
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.ai-context-notice > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ai-operation-steps [data-current-step] { background: var(--ui-canvas); box-shadow: inset 3px 0 var(--ui-accent); }
 .ai-action-card .ai-missing-dates > span { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .ai-missing-dates time { background: #ffece5; padding: 3px 6px; border-radius: 5px; font-variant-numeric: tabular-nums; }
 .ai-action-card[data-state] {

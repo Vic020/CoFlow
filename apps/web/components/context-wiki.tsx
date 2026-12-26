@@ -161,6 +161,11 @@ export function ContextDirectory({
                 <span title={g.name}>{g.name}</span>
                 <span className="context-directory-actions">
                   <ContextAIAction
+                    meta={meta}
+                    directory={{
+                      name: g.name,
+                      teamOnly: group === "project" && !g.project,
+                    }}
                     contextTitles={Object.fromEntries(
                       g.items.map((n) => [n.id, n.title]),
                     )}
@@ -234,6 +239,7 @@ export function ContextDocument({
         </Button>
         <div>
           <ContextAIAction
+            meta={meta}
             contextTitles={{ [value.id]: value.title }}
             label="AI 整理"
             variant="outline"

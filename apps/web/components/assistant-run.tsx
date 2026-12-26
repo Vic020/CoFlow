@@ -82,6 +82,7 @@ export function RunSteps({ events }: { events: ChatProgress[] }) {
 
 type RunProps = {
   number: number;
+  workflow?: "context";
   turn?: AITurn;
   events?: ChatProgress[];
   running?: boolean;
@@ -162,6 +163,16 @@ export function TurnDetails(props: RunProps) {
         {report.actions.map((action, i) => (
           <div className="ai-diagnostic-action" key={i}>
             <span>{t(toolLabels[action.kind])}</span>
+            {action.reports !== undefined && (
+              <span>
+                {t("新增关联简报 {count} 篇", { count: action.reports })}
+              </span>
+            )}
+            {action.linked !== undefined && (
+              <span>
+                {t("已关联 {count} 篇简报", { count: action.linked })}
+              </span>
+            )}
             {action.approval && (
               <span>
                 {t(

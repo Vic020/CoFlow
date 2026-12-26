@@ -14,7 +14,7 @@ CoFlow 以成员及其 Agent 持续上报、推进和修改为主要工作方式
 - 涉及协作时，可说明：“需要设计负责人确认筛选行为，这会影响验收。我会先继续验证其他部分；当前授权若包含 CoFlow 提醒，我会记录具体请求，并在确认写入后告知你。”只记录实际已发送或已保存的结果，不声称对方已接手。
 - 保持联系体现为当前运行与后续获授权恢复时的检查和同步，不代表后台常驻、自动启动其他 Agent 或自动建定时任务；无变化不刷屏，连接失败明确区分工作结果与未同步记录。
 
-这些规则随 Skill 1.1.0 提供。应用发版后部署实例需单独更新。CLI 0.8.3 可在使用时自动更新已登记的原版 Skill，详见 [Skill 更新说明](../skills/coflow/references/installation.md#updating-an-existing-installation)。使用前核对实例和整套 Skill 文件版本。
+这些规则随 Skill 1.1.0 提供。应用发版后部署实例需单独更新。CLI 0.8.4 可在使用时自动更新已登记的原版 Skill，详见 [Skill 更新说明](../skills/coflow/references/installation.md#updating-an-existing-installation)。使用前核对实例和整套 Skill 文件版本。
 
 ### 上报同时补齐任务
 

@@ -55,6 +55,7 @@ import {
 } from "./ui/dialog";
 import {
   chatFailureMessage,
+  pendingContextTask,
   chatErrorLabel,
   safeAssistantLink,
   safeWebSourceLink,
@@ -67,8 +68,7 @@ import {
 } from "@/lib/assistant";
 import { request } from "@/lib/types";
 import { TurnDetails } from "./assistant-run";
-import { AssistantOperations } from "./assistant-operations";
-import { operationActive } from "@/lib/ai-operations";
+import { AssistantOperations, ContextTaskNotice, OperationBadge } from "./assistant-operations";
 import { publicDemo } from "@/lib/runtime";
 
 function ApprovalModeMenu() {
@@ -123,7 +123,6 @@ export function AssistantWorkspace({ compact = false }: { compact?: boolean }) {
   const [page, setPage] = useState<AssistantToolsPage | "chat" | "operations">(
     "chat",
   );
-  const activeOperations = ai.operations.filter(operationActive).length;
   const navigation = [
     { id: "operations", label: "运行任务", Icon: Activity },
     { id: "templates", label: "任务模板", Icon: ListChecks },
@@ -166,9 +165,7 @@ export function AssistantWorkspace({ compact = false }: { compact?: boolean }) {
             >
               <Icon size={15} />
               {tr(label)}
-              {id === "operations" && activeOperations > 0 && (
-                <span className="ai-operation-count">{activeOperations}</span>
-              )}
+              {id === "operations" && <OperationBadge />}
             </button>
           ))}
         </nav>
@@ -238,6 +235,8 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
     count + (turn.actions?.filter((action) => action.state === "pending").length || 0), 0);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const config = ai.configs.find((c) => c.id === ai.configID);
+  const contextTask = ai.current && !ai.busy && !ai.pending && !ai.turns.length &&
+    pendingContextTask(ai.current) ? ai.current : null;
   const sourceChanged =
     !!ai.current?.config_snapshot?.revision &&
     ai.current.config_snapshot.revision !== config?.revision;
@@ -441,11 +440,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
           >
             <Activity size={15} />
             <span className="ai-operations-label">{tr("运行任务")}</span>
-            {ai.operations.filter(operationActive).length > 0 && (
-              <span className="ai-operation-count">
-                {ai.operations.filter(operationActive).length}
-              </span>
-            )}
+            <OperationBadge />
           </Button>
           <span className="ai-team-name">
             {auth.me?.teams.find((t) => t.id === auth.me?.current_team)?.name ||
@@ -520,7 +515,8 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
       <div className="ai-messages" ref={messages} onScroll={({ currentTarget }) => {
         setReadingHistory(currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop > 36);
       }}>
-        {!ai.turns.length && !ai.busy && !ai.pending && (
+        {contextTask && <ContextTaskNotice key={contextTask.id} conversation={contextTask} />}
+        {!ai.turns.length && !ai.busy && !ai.pending && !contextTask && (
           <div className="ai-welcome">
             {card ? (
               <div className="ai-review-intro">
@@ -986,6 +982,8 @@ function ActionCard({
             <ChangeSummary
               change={action.payload.milestone}
               recorded={action.result?.recorded_count}
+              reports={action.payload.collected_reports}
+              linked={action.result?.linked_count}
             />
           )}
           {!!action.payload.uncovered_dates?.length && (
@@ -1234,28 +1232,23 @@ export function AssistantTrigger() {
   const ai = useAssistant(),
     { t: tr } = useI18n();
   if (ai.panel) return null;
+  const count = ai.unreadFailures.length;
+  const label = count
+    ? tr("打开 AI 助手") + " · " + tr("未读失败任务 {count} 项", { count })
+    : tr("打开 AI 助手");
   return (
     <Button
       className="ai-edge-trigger"
       variant="outline"
       onClick={() => ai.setPanel(true)}
-      aria-label={tr("打开 AI 助手")}
-      title={tr("打开 AI 助手")}
+      aria-label={label}
+      title={label}
       aria-controls="ai-assistant-panel"
       aria-expanded={false}
     >
       <MessageSquare size={16} />
       <span>{tr("AI 助手")}</span>
-      {ai.operations.some(operationActive) && (
-        <span
-          className="ai-operation-count"
-          aria-label={tr("{count} 个 AI 任务运行中", {
-            count: ai.operations.filter(operationActive).length,
-          })}
-        >
-          {ai.operations.filter(operationActive).length}
-        </span>
-      )}
+      <OperationBadge />
     </Button>
   );
 }

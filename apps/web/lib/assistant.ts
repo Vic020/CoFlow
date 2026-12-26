@@ -29,6 +29,7 @@ export type AIAction = {
   payload: {
     uncovered_dates?: string[];
     milestone?: import("./milestone").Change;
+    collected_reports?: { id: string; title: string; date?: string }[];
     knowledge?: import("./context").ContextEntry;
     context_id?: string;
     board_revision?: number;
@@ -55,6 +56,7 @@ export type AIAction = {
     error?: string;
     approval_mode?: "saved" | "auto";
     recorded_count?: number;
+    linked_count?: number;
     error_code?: string;
   };
 };
@@ -89,6 +91,8 @@ export function chatFailureMessage(code?: string): string {
       return "已达到个人任务 Token 预算，请调整预算后继续";
     case "tool_budget":
       return "工具步骤已达上限，请缩小请求范围";
+    case "result_too_large":
+      return "查询结果过大，请缩小项目或时间范围";
     case "interrupted":
       return "模型流已中断，请重试同一请求";
     default:
@@ -134,6 +138,13 @@ export type AIPendingRequest = {
 };
 export type AIConversation = {
   unanswered?: AIPendingRequest;
+  context_auto?: boolean;
+  context_task?: {
+    id: string;
+    status: import("./assistant-tasks").AssistantTask["status"];
+    step_index: number;
+    step_status: import("./ai-operations").AIOperationStep["state"];
+  };
   last_failure?: ChatFailure;
   parameters?: Record<string, string>;
   revision: number;
@@ -146,6 +157,26 @@ export type AIConversation = {
   title: string;
   config_id: string;
   turns?: AITurn[];
+};
+// Older one-click requests pin the template server-side. Replaying their
+// internal prompt as ordinary chat cannot resume the source-scoped job.
+export function pendingContextTask(c: AIConversation) {
+  return (
+    !!c.unanswered &&
+    !c.turns?.length &&
+    (c.context_auto === true ||
+      (c.context_auto === undefined &&
+        c.template?.id === "context-one-click" &&
+        !c.unanswered.template_id &&
+        c.unanswered.context?.page === "/context"))
+  );
+}
+export type MilestoneScope = {
+  milestone_action: "collect" | "organize";
+  project: string;
+  domain: string;
+  member: string;
+  milestone: string;
 };
 export const aiProviders = [
   {
@@ -312,6 +343,7 @@ export function templateTitle(
   return tr(
     (
       {
+        "context-one-click": "Context 提取与整理",
         "builtin-wiki": "整理 Context Wiki",
         "builtin-context-init": "初始化 Context",
         "builtin-knowledge": "记住决定",

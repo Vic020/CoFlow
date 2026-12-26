@@ -157,3 +157,55 @@ export function wikiIntroduction(
     body: `# ${name}\n\n## ${tr("概览")}\n\n## ${tr("目标与范围")}\n\n## ${tr("协作约定")}\n\n## ${tr("参考资料")}\n`,
   };
 }
+
+type MergeCandidate = Pick<
+  ContextEntry,
+  "id" | "title" | "revision" | "updated_at" | "creator_id" | "project_id"
+> & { source_count: number };
+export type ContextDuplicateGroup = {
+  preview: string;
+  required_target_id?: string;
+  items: MergeCandidate[];
+};
+
+// A directory may show only part of a server group, e.g. when filtered by author.
+// Never include hidden documents or move a link away from its required target.
+export function visibleDuplicateGroups(
+  groups: ContextDuplicateGroup[],
+  ids?: string[],
+  keep?: string,
+) {
+  const visible = ids && new Set(ids);
+  return groups.flatMap((group) => {
+    const items = group.items.filter(
+      (item) => !visible || visible.has(item.id),
+    );
+    const required = group.required_target_id || keep;
+    if (
+      items.length < 2 ||
+      (keep && keep !== required) ||
+      (required && !items.some((item) => item.id === required))
+    )
+      return [];
+    return [{ ...group, items, required_target_id: required }];
+  });
+}
+
+export function contextMergeSelection(
+  group: ContextDuplicateGroup,
+  targetID: string,
+  excluded: string[],
+) {
+  if (group.required_target_id && group.required_target_id !== targetID)
+    return null;
+  const target = group.items.find((item) => item.id === targetID);
+  const duplicates = group.items
+    .filter((item) => item.id !== targetID && !excluded.includes(item.id))
+    .map(({ id, revision }) => ({ id, expected_revision: revision }));
+  if (!target || duplicates.length === 0) return null;
+  return {
+    target_id: target.id,
+    expected_revision: target.revision,
+    duplicates,
+  };
+}

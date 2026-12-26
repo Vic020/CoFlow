@@ -20,6 +20,7 @@ import {
   Circle,
   ArrowUpRight,
   RefreshCw,
+  ListPlus,
 } from "lucide-react";
 import { useI18n } from "./i18n-provider";
 import { ContextDialog } from "./context-workspace";
@@ -278,11 +279,15 @@ function Detail({
   m,
   edit,
   ask,
+  collect,
+  busy,
 }: {
   meta: Meta;
   m: Milestone;
   edit: (v: Edit) => void;
   ask: (v: string) => void;
+  collect: () => void;
+  busy: boolean;
 }) {
   const { t, date, fmt, num } = useLabels(),
     { timeZone } = useI18n();
@@ -331,7 +336,7 @@ function Detail({
             <strong> · {t("{count} 项逾期", { count: late })}</strong>
           )}
         </span>
-        <div className="ms-tools">
+        <div className="ms-tools ms-detail-actions">
           {can && (
             <Button
               variant="ghost"
@@ -340,6 +345,18 @@ function Detail({
             >
               <Pencil size={14} />
               {t("编辑")}
+            </Button>
+          )}
+          {can && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              title={t("查询最新简报和进展，确认后关联")}
+              onClick={collect}
+            >
+              <ListPlus size={14} />
+              {t("AI 收集")}
             </Button>
           )}
           <Button
@@ -644,7 +661,7 @@ function Detail({
                   {members(h.actor)} {h.agent}
                 </small>
                 <strong>{t(actions[h.change.action])}</strong>
-                <ChangeSummary change={h.change} />
+                <ChangeSummary change={h.change} reports={m.reports} />
               </div>
             ))}
         </div>
@@ -678,9 +695,13 @@ function Detail({
 export function ChangeSummary({
   change: c,
   recorded,
+  reports,
+  linked,
 }: {
   change: Change;
   recorded?: number;
+  reports?: Pick<Ref, "id" | "title" | "date">[];
+  linked?: number;
 }) {
   const { t, date, locale } = useI18n(),
     s = c.spec,
@@ -734,6 +755,27 @@ export function ChangeSummary({
               .map((v) => v.title + " (" + (v.offset || 0) + ")")
               .join(" / ")}
           </p>
+        </>
+      )}
+      {c.action === "collect" && !!c.report_ids?.length && (
+        <>
+          <strong>
+            {linked == null
+              ? t("新增关联简报 {count} 篇", { count: c.report_ids.length })
+              : t("已关联 {count} 篇简报", { count: linked })}
+          </strong>
+          <ul className="ms-checkins ms-collection">
+            {c.report_ids.map((id, index) => {
+              const report = reports?.find((item) => item.id === id);
+              return (
+                <li key={id}>
+                  <Link href={"/?report=" + encodeURIComponent(id)}>
+                    {report?.title || `Timeline #${index + 1}`} ↗
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
         </>
       )}
       {points.length > 0 && (
@@ -892,6 +934,10 @@ export function MilestoneWorkspace({ meta }: { meta: Meta }) {
     router.push(shared.href("/milestone?" + params), { scroll: false });
   }
   function ask(text: string, m?: Milestone) {
+    if (ai.busy) {
+      ai.setPanel(true);
+      return;
+    }
     ai.newConversation();
     ai.setInput(
       text +
@@ -901,6 +947,25 @@ export function MilestoneWorkspace({ meta }: { meta: Meta }) {
         (m?.project_id || project),
     );
     ai.setPanel(true);
+  }
+  function organize(m?: Milestone) {
+    ai.startMilestone(
+      m
+        ? t(
+            "只收集「{title}」的最新进展。核对同项目简报和已有记录，按统计日补齐有来源的实测值，列出缺口和冲突。只提交一份新增关联与进展草稿供我确认，不新建里程碑。",
+            { title: m.title },
+          )
+        : t(
+            "整理当前工作范围内的里程碑。先核对已有目标、任务、排期和最新简报，为进行中的目标收集尚未关联的上报和实测进展。仅在确有遗漏且依据充分时拟定新里程碑，关联已有任务和排期。逐项提交草稿供我确认。",
+          ),
+      {
+        milestone_action: m ? "collect" : "organize",
+        project: m?.project_id || project,
+        domain,
+        member,
+        milestone: m?.id || "",
+      },
+    );
   }
   function cardAction(m: Milestone) {
     if (!m.editable || m.status !== "active") return null;
@@ -945,16 +1010,12 @@ export function MilestoneWorkspace({ meta }: { meta: Meta }) {
             <Button
               size="sm"
               variant="outline"
-              onClick={() =>
-                ask(
-                  t(
-                    "读取当前项目的任务、简报和日历，按日期绑定已有任务或具体期次，拟定里程碑和验收目标。只为明确要求重复的任务设置周期，提交我确认。",
-                  ),
-                )
-              }
+              disabled={ai.busy || !ai.ready}
+              title={t("先收集已有目标的进展，再为遗漏的目标拟定里程碑")}
+              onClick={() => organize()}
             >
               <Sparkles size={14} />
-              {t("AI 制定")}
+              {t("AI 整理")}
             </Button>
             <Button
               size="sm"
@@ -1037,6 +1098,8 @@ export function MilestoneWorkspace({ meta }: { meta: Meta }) {
                       meta={meta}
                       edit={set}
                       ask={(text) => ask(text, m)}
+                      collect={() => organize(m)}
+                      busy={ai.busy || !ai.ready}
                     />
                   </MilestoneCard>
                 );

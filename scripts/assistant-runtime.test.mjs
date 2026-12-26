@@ -253,6 +253,44 @@ test("diagnostic counts distinguish repeated drafts, gaps, missing receipts and 
   assert.equal(result().uncovered, 0);
 });
 
+test("collection diagnostics compare links and measurements separately and omit source details", () => {
+  const action = {
+    kind: "propose_milestone",
+    state: "done",
+    payload: {
+      milestone: {
+        action: "collect",
+        report_ids: ["private-id"],
+        points: [{}, {}],
+      },
+      collected_reports: [{ title: "private-title" }],
+    },
+    result: { linked_count: 0, recorded_count: 2 },
+  };
+  const report = () =>
+    runDiagnostics({ turn: { actions: [action] }, number: 1 });
+  assert.equal(report().mismatch, true);
+  action.result.linked_count = 1;
+  assert.equal(report().mismatch, false);
+  assert.equal(report().actions[0].reports, 1);
+  assert.equal(report().actions[0].recorded, 2);
+  assert.doesNotMatch(JSON.stringify(report()), /private/);
+  delete action.payload.milestone.points;
+  action.result.recorded_count = 0;
+  assert.equal(report().actions[0].recorded, undefined);
+  const context = runDiagnostics({
+    number: 1,
+    workflow: "context",
+    failure: "result_too_large",
+  });
+  assert.equal(context.failure, "result_too_large");
+  assert.equal(context.workflow, "context");
+  assert.equal(
+    runDiagnostics({ number: 1, workflow: "private" }).workflow,
+    undefined,
+  );
+});
+
 test("portable diagnostics drop private content, arbitrary MCP names and untrusted fields", () => {
   const secret = "sensitive";
   const turn = {

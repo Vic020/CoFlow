@@ -329,40 +329,6 @@ input[type="checkbox"] {
   gap: 8px;
   flex-wrap: wrap;
 }
-.filter-select {
-  border: 1px solid #e3e8e9;
-  display: inline-flex;
-  align-items: center;
-  border-radius: 7px;
-  min-height: 35px;
-  padding: 0 9px;
-  gap: 2px;
-  font-size: 11px;
-  background: #fff;
-  position: relative;
-}
-.filter-select > span {
-  color: #828b94;
-  white-space: nowrap;
-}
-.filter-select .choice-trigger {
-  min-height: 0;
-  min-width: 0;
-  max-width: 150px;
-  padding: 5px 0;
-  gap: 4px;
-  font: inherit;
-  font-weight: 500;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  outline: none;
-  color: var(--ui-ink);
-}
-.filter-select:focus-within {
-  outline: 2px solid #228e71;
-  outline-offset: 2px;
-}
 .domain-chips {
   display: flex;
   gap: 8px;
@@ -934,18 +900,19 @@ input[type="checkbox"] {
   inset: auto 0 0;
   border-radius: 18px 18px 0 0;
   padding: 28px 22px;
+  max-height: 100dvh;
+  overflow-y: auto;
 }
 .mobile-filter-fields {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
-.mobile-filter-fields .filter-select {
-  height: 44px;
-  font-size: 13px;
-}
-.mobile-filter-fields .filter-select .choice-trigger {
-  flex: 1;
+.mobile-filter-fields > .choice-trigger {
+  width: 100%;
   max-width: none;
+  min-height: 44px;
+  font-size: 13px;
 }
 .text-action {
   display: flex;
@@ -1014,9 +981,6 @@ input[type="checkbox"] {
   }
   .desktop-filters {
     gap: 6px;
-  }
-  .filter-select {
-    font-size: 10px;
   }
 }
 @media (max-width: 1020px) {
@@ -2453,15 +2417,13 @@ input[type="checkbox"] {
   gap: 6px;
   align-items: center;
 }
-.desktop-filters .filter-select {
+.desktop-filters > .choice-trigger {
+  width: clamp(112px, 18cqi, 156px);
   min-height: 28px;
-  padding: 0 7px;
-  gap: 5px;
-  border-radius: 5px;
-}
-.desktop-filters .filter-select .choice-trigger { max-width: 130px; }
-.desktop-filters .filter-select svg {
-  width: 12px;
+  padding: 4px 8px;
+  gap: 6px;
+  border-radius: 6px;
+  font-size: 11px;
 }
 .catalog-pending-link {
   margin-left: auto;
@@ -2589,6 +2551,8 @@ input[type="checkbox"] {
 }
 .mobile-filter-fields .scope-shortcuts {
   justify-self: start;
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 .mobile-filter-fields .scope-shortcuts button {
   min-height: 34px;
@@ -3992,13 +3956,6 @@ input[type="checkbox"] {
   flex-shrink: 0;
 }
 /* Active filters use the same accent as selected domain chips. */
-.filter-select.is-active {
-  background: #e8f5ef;
-  border-color: #9bcbb8;
-}
-.filter-select.is-active > span,
-.filter-select.is-active .choice-trigger,
-.filter-select.is-active svg,
 .filter-unread.is-active {
   color: #08674f;
   font-weight: 600;

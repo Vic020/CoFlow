@@ -36,6 +36,7 @@ func conversationActionStates(ctx context.Context, tx pgx.Tx, p identity.Princip
 		state := map[string]any{"action_id": a.ID, "kind": a.Kind, "title": a.Title, "state": a.State}
 		var receipt struct {
 			Recorded  *int   `json:"recorded_count"`
+			Linked    *int   `json:"linked_count"`
 			ErrorCode string `json:"error_code"`
 			Approval  string `json:"approval_mode"`
 		}
@@ -48,6 +49,9 @@ func conversationActionStates(ctx context.Context, tx pgx.Tx, p identity.Princip
 			}
 			if a.State == "done" && receipt.Recorded != nil {
 				state["recorded_count"] = *receipt.Recorded
+			}
+			if a.State == "done" && receipt.Linked != nil {
+				state["linked_count"] = *receipt.Linked
 			}
 		}
 		if a.Kind == "propose_task_change" && target != nil {
@@ -67,7 +71,10 @@ func conversationActionStates(ctx context.Context, tx pgx.Tx, p identity.Princip
 			if json.Unmarshal(a.Payload, &draft) == nil && draft.Milestone != nil {
 				state["milestone_id"] = draft.Milestone.ID
 				state["action"] = draft.Milestone.Action
-				if draft.Milestone.Action == "checkin" {
+				if draft.Milestone.Action == "collect" {
+					state["proposed_report_count"] = len(draft.Milestone.ReportIDs)
+				}
+				if draft.Milestone.Action == "checkin" || draft.Milestone.Action == "collect" {
 					state["observation_dates"] = measurementDates(draft.Milestone)
 					state["prepared_count"] = len(draft.Milestone.Observations())
 					if len(draft.UncoveredDates) > 0 {

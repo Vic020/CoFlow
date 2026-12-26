@@ -472,6 +472,14 @@
 .ms-detail .ms-tools {
   gap: 8px;
 }
+.ms-detail .ms-detail-actions {
+  gap: 6px;
+  min-width: 0;
+}
+.ms-detail-actions [data-ui="button"] {
+  gap: 5px;
+  padding-inline: 9px;
+}
 .ms-detail .ms-detail-head,
 .ms-detail .ms-bottom {
   padding: 0 6px;
@@ -760,6 +768,15 @@
 }
 .ms-checkins time {
   margin-right: auto;
+}
+.ms-collection {
+  max-height: 10rem;
+  margin-block: 4px;
+}
+.ms-collection a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .ms-checkins p {
   width: 100%;

@@ -51,8 +51,19 @@ func (c MilestoneChange) authorize(p identity.Principal) error {
 	if !milestoneAccess(p) || !p.Can("milestones:write") {
 		return identity.Denied("需要里程碑读写权限")
 	}
-	if (c.Point != nil || c.Points != nil) != (c.Action == "checkin") ||
-		c.Points != nil && (c.Point != nil || len(c.Points) == 0 || len(c.Points) > MaxMilestonePoints) {
+	if c.Action == "collect" {
+		// Only trusted in-process assistant drafts can combine bindings and
+		// observations. A direct API request cannot opt itself into this path.
+		if p.SourceAgent == "" || p.Kind != "session" || !p.Can("reports:read") {
+			return identity.Denied("需要里程碑读写权限")
+		}
+		if c.Point != nil || c.EditBindings || len(c.ReportIDs)+len(c.Points) == 0 || len(c.ReportIDs) > 200 {
+			return identity.Invalid("里程碑操作无效")
+		}
+	} else if c.ReportIDs != nil || (c.Point != nil || c.Points != nil) != (c.Action == "checkin") {
+		return identity.Invalid("里程碑操作无效")
+	}
+	if c.Points != nil && (c.Point != nil || len(c.Points) == 0 || len(c.Points) > MaxMilestonePoints) {
 		return identity.Invalid("里程碑操作无效")
 	}
 	if (c.Binding != nil) != (c.Action == "bind" || c.Action == "unbind") {

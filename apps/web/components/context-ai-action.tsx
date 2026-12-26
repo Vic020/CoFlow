@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Sparkles,
   Square,
@@ -8,6 +9,7 @@ import {
   LoaderCircle,
 } from "lucide-react";
 import { ContextExtractionPlan } from "./context-extraction-plan";
+import { ContextMergePlan } from "./context-merge-plan";
 import { useAssistant } from "./assistant-provider";
 import { useI18n } from "./i18n-provider";
 import { ActionFeedback } from "./ui/action-feedback";
@@ -40,11 +42,13 @@ export function ContextAIAction({
   onSaved,
   contextIDs,
   contextTitles,
+  directory,
 }: {
   meta?: Meta;
   scope: ContextAIScope;
   contextIDs?: string[];
   contextTitles?: Record<string, string>;
+  directory?: { name: string; teamOnly: boolean };
   label?: string;
   size?: "sm" | "icon";
   variant?: "default" | "outline" | "ghost";
@@ -85,6 +89,15 @@ export function ContextAIAction({
     return () => clearTimeout(timer);
   }, [job?.id, job?.status]);
   const planGeneration = useRef(0);
+  const canMerge = scope.mode === "organize" && !publicDemo;
+  const [showMerge, setShowMerge] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const [archived, setArchived] = useState(0);
+  useEffect(() => {
+    if (!archived) return;
+    const timer = setTimeout(() => setArchived(0), 3000);
+    return () => clearTimeout(timer);
+  }, [archived]);
   const [plan, setPlan] = useState<{
     fingerprint: string;
     configID: string;
@@ -104,18 +117,20 @@ export function ContextAIAction({
   const pickSources =
     scope.mode === "extract" && !scope.source_id && !contextIDs;
   async function prepare() {
-    if (!config) {
+    if (!config && !canMerge) {
       ai.openSettings("personal");
       return;
     }
     if (busy || plan) return;
+    setArchived(0);
+    setShowMerge(!config);
     const generation = ++planGeneration.current;
     const base = {
       fingerprint,
-      configID: config.id,
-      configRevision: config.revision,
-      configName: config.name,
-      model: config.model,
+      configID: config?.id || "",
+      configRevision: config?.revision || 0,
+      configName: config?.name || "",
+      model: config?.model || "",
       sources: null,
       titles: {},
       error: "",
@@ -148,7 +163,7 @@ export function ContextAIAction({
       return;
     }
     setPlan(base);
-    if (pickSources) return;
+    if (pickSources || !config) return;
     try {
       const prepared = await planContextSources(request, {
         scope,
@@ -343,7 +358,7 @@ export function ContextAIAction({
         <Dialog
           open
           onOpenChange={(open) => {
-            if (!open) closePlan();
+            if (!open && !merging) closePlan();
           }}
         >
           <DialogContent
@@ -356,12 +371,75 @@ export function ContextAIAction({
             <DialogTitle>
               {tr(scope.mode === "organize" ? "AI 整理计划" : "AI 提取计划")}
             </DialogTitle>
-            <DialogDescription className={pickSources ? "sr-only" : undefined}>
+            <DialogDescription
+              className={pickSources || canMerge ? "sr-only" : undefined}
+            >
               {pickSources
                 ? tr("按当前项目、领域和成员筛选。确认后才会调用模型。")
                 : explanation}
             </DialogDescription>
-            {pickSources && !plan.retryID && !plan.error ? (
+            {canMerge && (
+              <div
+                className="extraction-modes"
+                role="group"
+                aria-label={tr("整理方式")}
+              >
+                <button
+                  type="button"
+                  disabled={merging}
+                  aria-pressed={!showMerge}
+                  onClick={() => setShowMerge(false)}
+                >
+                  {tr("整理文档")}
+                </button>
+                <button
+                  type="button"
+                  disabled={merging}
+                  aria-pressed={showMerge}
+                  onClick={() => setShowMerge(true)}
+                >
+                  {tr("合并重复")}
+                </button>
+              </div>
+            )}
+            {canMerge && showMerge ? (
+              <ContextMergePlan
+                key={JSON.stringify([
+                  meta?.team.id,
+                  meta?.current_user,
+                  scope,
+                  directory,
+                ])}
+                meta={meta}
+                scope={scope}
+                directory={directory}
+                contextIDs={contextIDs}
+                busy={merging}
+                setBusy={setMerging}
+                onClose={closePlan}
+                onMerged={(entry, count) => {
+                  closePlan();
+                  setArchived(count);
+                  onSaved?.(entry);
+                  window.dispatchEvent(new Event("coflow-knowledge-change"));
+                }}
+              />
+            ) : !plan.configID ? (
+              <div className="ai-form-actions">
+                <Button type="button" variant="outline" onClick={closePlan}>
+                  {tr("取消")}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    closePlan();
+                    ai.openSettings("personal");
+                  }}
+                >
+                  {tr("配置 AI 服务")}
+                </Button>
+              </div>
+            ) : pickSources && !plan.retryID && !plan.error ? (
               <ContextExtractionPlan
                 meta={meta}
                 scope={scope}
@@ -505,6 +583,14 @@ export function ContextAIAction({
           </DialogContent>
         </Dialog>
       )}
+      {archived > 0 &&
+        createPortal(
+          <div className="toast" role="status">
+            <Check size={16} />
+            {tr("合并完成，已归档 {count} 篇副本", { count: archived })}
+          </div>,
+          document.body,
+        )}
       {hasFeedback && (
         <span className="sr-only" role={failed ? "alert" : "status"}>
           {message}

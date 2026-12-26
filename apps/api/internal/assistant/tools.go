@@ -31,6 +31,8 @@ type Action struct {
 }
 type ToolArgs struct {
 	UncoveredDates       []string                   `json:"uncovered_dates,omitempty"`
+	CollectedReports     []workspace.MilestoneRef   `json:"collected_reports,omitempty"`
+	OrganizedMilestone   bool                       `json:"organized_milestone,omitempty"`
 	Repeat               *workspace.RepeatRule      `json:"repeat,omitempty"`
 	RepeatDates          []string                   `json:"repeat_dates,omitempty"`
 	MilestoneID          string                     `json:"milestone_id,omitempty"`
@@ -660,8 +662,9 @@ func (s *Service) execute(ctx context.Context, p identity.Principal, id, kind st
 		if a.Milestone == nil {
 			return nil, invalid("请填写里程碑信息")
 		}
+		a.Milestone.AvoidDuplicate = a.OrganizedMilestone
 		view, err := s.Workspace.ChangeMilestone(ctx, p, "assistant:"+id, *a.Milestone, false)
-		if a.Milestone.Action == "checkin" && errors.Is(err, store.ErrNotFound) {
+		if (a.Milestone.Action == "checkin" || a.Milestone.Action == "collect") && errors.Is(err, store.ErrNotFound) {
 			return nil, invalid("请核对里程碑和同项目来源简报")
 		}
 		return view, err

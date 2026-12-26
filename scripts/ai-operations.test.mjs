@@ -1,11 +1,216 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  pendingContextTask,
+  chatFailureMessage,
+} from "../apps/web/lib/assistant.ts";
+import {
   AIOperationStore,
+  failureKeys,
+  failureReadKey,
+  readFailureKeys,
+  unreadFailureConversationIDs,
+  conversationStep,
   planContextSources,
   previewExtraction,
   allExtractionRows,
 } from "../apps/web/lib/ai-operations.ts";
+
+test("failure reminders follow the latest run and never persist chat content", async () => {
+  const chat = {
+    id: "turn-one",
+    kind: "chat",
+    conversation_id: "thread",
+    updated_at: "2026-06-01",
+    status: "failed",
+    preview: "synthetic preview",
+    error: "synthetic failure",
+  };
+  let job = {
+    id: "source",
+    kind: "context",
+    status: "failed",
+    started_at: "2026-06-01",
+    updated_at: "2026-06-02",
+    steps: [],
+  };
+  const store = new AIOperationStore(
+    async (path, init) => {
+      assert.equal(path, "/assistant/runs");
+      assert.equal(init.method, undefined);
+      return { items: [chat, job] };
+    },
+    () => {},
+    () => {},
+    false,
+    true,
+  );
+  const alerts = (digest = null) =>
+    failureKeys(store.alertableOperations, store.failedChats, digest);
+  await store.syncTasks();
+  const seen = alerts({ id: "brief", state: "partial" });
+  assert.equal(seen.length, 3);
+  assert.equal(alerts({ id: "brief", state: "failed" }).length, 3);
+  assert.equal(alerts({ id: "brief", state: "done" }).length, 2);
+  assert(!JSON.stringify([seen, store.snapshot()]).includes("synthetic"));
+  store.observeChat({ ...chat, status: "running", updated_at: "2026-06-02" });
+  assert.equal(alerts().length, 1);
+  store.observeChat({ ...chat, updated_at: "2026-06-03" });
+  assert.equal(alerts().filter((v) => !seen.includes(v)).length, 1);
+  store.observeChat({
+    ...chat,
+    id: "turn-two",
+    status: "completed",
+    updated_at: "2026-06-04",
+  });
+  job = { ...job, status: "completed", updated_at: "2026-06-03" };
+  await store.syncTasks();
+  assert.deepEqual(alerts(), []); // older, stale chat response cannot revive a failure
+  store.dispose();
+});
+
+test("history flags only conversations tied to unread failed chat runs and failed Context steps", () => {
+  const batch = {
+    id: "task",
+    status: "failed",
+    updated_at: "2026-06-01",
+    conversations: ["unknown-step"],
+    steps: [
+      { state: "completed", conversation_id: "saved" },
+      { state: "failed", conversation_id: "first" },
+      { state: "failed" },
+      { state: "failed", conversation_id: "second" },
+      { state: "failed", conversation_id: "first" },
+      { state: "unconfirmed", conversation_id: "unconfirmed" },
+    ],
+  };
+  const chat = {
+    id: batch.id,
+    updated_at: batch.updated_at,
+    conversation_id: "chat",
+  };
+  const keys = failureKeys([batch], [chat], { id: "brief", state: "partial" });
+  const ids = (unread) => unreadFailureConversationIDs([batch], [chat], unread);
+  assert.deepEqual(ids(keys), new Set(["first", "second", "chat"]));
+  assert.deepEqual(ids(keys.slice(1)), new Set(["chat"]));
+  assert.deepEqual(ids(keys.slice(0, 1)), new Set(["first", "second"]));
+  assert.deepEqual(ids(keys.slice(2)), new Set());
+  assert.deepEqual(ids([]), new Set());
+  assert.deepEqual(
+    unreadFailureConversationIDs(
+      [{ ...batch, status: "running" }],
+      [{ ...chat, updated_at: "2026-06-02" }],
+      keys,
+    ),
+    new Set(),
+  );
+  assert.deepEqual(
+    unreadFailureConversationIDs(
+      [{ ...batch, updated_at: "2026-06-02" }],
+      [],
+      keys,
+    ),
+    new Set(),
+  );
+});
+
+test("acknowledgements are scoped by account and team, and an old snapshot is not a live failure", () => {
+  const keys = ["team:u:t", "team:v:t", "team:u:other", "demo:u:t"].map(
+    failureReadKey,
+  );
+  assert.equal(new Set(keys).size, keys.length);
+  assert.deepEqual(readFailureKeys("broken"), []);
+  assert.deepEqual(readFailureKeys('[false, "digest:run"]'), ["digest:run"]);
+  const store = new AIOperationStore(
+    () => {},
+    () => {},
+    () => {},
+    false,
+    true,
+  );
+  store.restore([
+    {
+      id: "old",
+      kind: "organize",
+      fingerprint: "old",
+      status: "failed",
+      started_at: "2026-01-01",
+      updated_at: "2026-01-01",
+      origin: "/context",
+      steps: [],
+    },
+  ]);
+  assert.equal(store.records.length, 1);
+  assert.deepEqual(store.alertableOperations, []);
+});
+
+test("only an unanswered one-click source uses the Context task recovery path", () => {
+  const c = {
+    template: { id: "context-one-click" },
+    unanswered: { context: { page: "/context" } },
+  };
+  assert.equal(pendingContextTask(c), true);
+  assert.equal(pendingContextTask({ ...c, context_auto: false }), false);
+  assert.equal(pendingContextTask({ ...c, template: undefined }), false);
+  assert.equal(
+    pendingContextTask({
+      ...c,
+      unanswered: { ...c.unanswered, template_id: "context-one-click" },
+    }),
+    false,
+  );
+  assert.equal(pendingContextTask({ ...c, turns: [{}] }), false);
+  assert.equal(
+    pendingContextTask({ ...c, context_auto: true, unanswered: undefined }),
+    false,
+  );
+  assert.equal(
+    pendingContextTask({ context_auto: true, unanswered: {} }),
+    true,
+  );
+  assert.equal(
+    chatFailureMessage("result_too_large"),
+    "查询结果过大，请缩小项目或时间范围",
+  );
+});
+
+test("context history fetches just the original batch without resuming or matching another source", async () => {
+  const c = { id: "source-two", context_task: { id: "batch", step_index: 1 } };
+  const batch = {
+    id: "batch",
+    kind: "context",
+    status: "failed",
+    steps: [
+      { conversation_id: "source-one", results: ["saved"], state: "completed" },
+      { results: [], state: "failed" },
+    ],
+  };
+  const calls = [];
+  const store = new AIOperationStore(
+    async (path, init) => {
+      calls.push([path, init.method ?? "GET"]);
+      return batch;
+    },
+    () => {},
+    () => assert.fail("opening a task must not change business data"),
+    false,
+    true,
+  );
+  assert.equal(await store.loadOperation("batch"), true);
+  assert.deepEqual(calls, [["/assistant/runs/batch", "GET"]]);
+  assert.equal(store.records[0].saved, 1);
+  assert.equal(conversationStep(store.records[0], c), 1);
+  assert.equal(conversationStep({ ...batch, id: "other" }, c), -1);
+  assert.equal(conversationStep(batch, { id: c.id }), -1);
+  batch.steps[1].conversation_id = "another-attempt";
+  assert.equal(conversationStep(batch, c), -1);
+  batch.steps[1].conversation_id = c.id;
+  assert.equal(conversationStep(batch, { id: c.id }), 1);
+  assert.equal(await store.loadOperation("different-id"), false);
+  batch.kind = "chat";
+  assert.equal(await store.loadOperation("batch"), false);
+  assert.equal(store.records.length, 1);
+});
 const input = {
   scope: { mode: "organize" },
   contextIDs: ["one", "two"],

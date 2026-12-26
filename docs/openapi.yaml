@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.8.3
+  version: 0.8.4
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -610,6 +610,109 @@ paths:
                   total:
                     type: integer
         '403':
+          $ref: '#/components/responses/Error'
+  /context-duplicates:
+    get:
+      operationId: listContextDuplicates
+      summary: Review groups of writable documents with identical bodies
+      description: >-
+        Browser sessions and isolated local demo only. Checks the entire matching
+        directory. Body matching normalizes line endings and trims outer whitespace.
+        Project, domains, parent, type, visibility, state and validity and review dates
+        must agree. Referenced documents may be retained but cannot be archived.
+      security: [{sessionCookie: []}]
+      parameters:
+      - {name: project, in: query, schema: {type: string}}
+      - {name: team_only, in: query, description: Only documents without a project, schema: {type: boolean}}
+      - {name: domain, in: query, schema: {type: string}}
+      - {name: member, in: query, schema: {type: string}}
+      - {name: state, in: query, schema: {type: string}}
+      - {name: kind, in: query, schema: {type: string}}
+      - {name: source, in: query, schema: {type: string}}
+      - {name: q, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Compatible groups in the visible scope
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [groups]
+                properties:
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      required: [preview, source_count, items]
+                      properties:
+                        preview: {type: string, maxLength: 160}
+                        source_count: {type: integer, description: Unique sources for the entire group}
+                        required_target_id: {type: string, description: Linked document that must be retained when present}
+                        items:
+                          type: array
+                          minItems: 2
+                          items:
+                            type: object
+                            required: [id, title, revision, creator_id, updated_at, source_count]
+                            properties:
+                              id: {type: string}
+                              title: {type: string}
+                              revision: {type: integer}
+                              creator_id: {type: string}
+                              updated_at: {type: string, format: date-time}
+                              source_count: {type: integer}
+                              project_id: {type: string}
+                              domains: {type: [array, 'null'], items: {type: string}}
+                              parent_id: {type: string}
+                              visibility: {type: string}
+                              kind: {type: string}
+                              state: {type: string}
+        '403':
+          $ref: '#/components/responses/Error'
+  /context-merge:
+    post:
+      operationId: mergeContextDuplicates
+      summary: Merge sources and archive selected identical copies atomically
+      description: >-
+        Browser sessions and isolated local demo only. Preserves the target title
+        and body and records history for every participant. Rechecks access,
+        revisions, inbound links and compatibility. Up to 20 unique sources.
+        Reuse the operation ID and identical selection on a transport retry.
+      security: [{sessionCookie: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation_id, target_id, expected_revision, duplicates]
+              properties:
+                operation_id: {type: string, minLength: 1, maxLength: 160}
+                target_id: {type: string}
+                expected_revision: {type: integer, minimum: 1}
+                duplicates:
+                  type: array
+                  minItems: 1
+                  maxItems: 999
+                  items:
+                    type: object
+                    required: [id, expected_revision]
+                    properties:
+                      id: {type: string}
+                      expected_revision: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Retained document with merged sources and history
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContextEntry'}
+        '400':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
           $ref: '#/components/responses/Error'
   /context:
     get:
@@ -1352,7 +1455,11 @@ paths:
     get:
       operationId: assistantConversation
       security: [{sessionCookie: []}]
-      description: Private conversation detail. An unanswered prompt may have last_failure with a server-defined code and run events. Completed turns can include run events, the preceding unanswered prompt in previous, and diagnose_turn for a read-only diagnosis. Action results may include error_code on failure or recorded_count for a committed milestone check-in. A missing count is unknown. Action drafts, edits and execution states are refreshed from their authoritative records, including decided_at and current result availability (available). Deleted or inaccessible source objects keep execution evidence but lose navigation.
+      description: |
+        Private conversation detail. An unanswered prompt may have last_failure with a server-defined code and run events. Completed turns can include run events, the preceding unanswered prompt in previous, and diagnose_turn for a read-only diagnosis.
+        For an unanswered one-click Context template, context_auto=true identifies the original extraction request. A matching task in this login can supply context_task with id, status, zero-based step_index and step_status. Inspect or resume the original run instead of replaying the prompt in chat. A missing failure record does not establish a cause.
+        A milestone collection card includes new milestone.report_ids and/or milestone.points in its payload. collected_reports provides link labels. Results may include error_code on failure, recorded_count for committed measurements and linked_count for new report links. A missing count is unknown. Collection always requires explicit confirmation and is not an action of the public milestones endpoint.
+        Action drafts, edits and execution states are refreshed from their authoritative records, including decided_at and current result availability (available). Deleted or inaccessible source objects keep execution evidence but lose navigation.
       responses:
         '200': {description: 'Conversation metadata and turns, each containing request_id, user, reply, actions and server-generated object links.'}
         '404': {$ref: '#/components/responses/Error'}
@@ -1606,6 +1713,8 @@ paths:
                     page: {type: string}
                     digest_card: {type: string, description: Private Activity summary card for this interactive turn. The server resolves the current user's card and rechecks all sources. Does not mark it reviewed.}
                     digest_source: {type: string, description: Optional highlighted activity ID within digest_card. A changed or unavailable reference prevents the model call.}
+                    milestone: {type: string, description: Selected milestone ID. Required for collect and empty for organize.}
+                    milestone_action: {type: string, enum: [collect, organize], description: Optional Milestone page shortcut. Requires manual approval. Collect adds evidence to the selected milestone. Organize considers the current work scope and may also propose missing milestones.}
                     project: {type: string}
                     domain: {type: string}
                     member: {type: string}

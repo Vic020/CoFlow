@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,71 @@ type TaskStep struct {
 	Replan       bool     `json:"replan,omitempty"`
 	Attempt      int      `json:"attempt,omitempty"`
 }
+
+// ContextTaskRef is a private navigation hint, never an authorization to
+// retry. Other steps, cumulative model events and sealed inputs stay on the run.
+type ContextTaskRef struct {
+	ID         string `json:"id"`
+	Status     string `json:"status"`
+	StepIndex  int    `json:"step_index"`
+	StepStatus string `json:"step_status"`
+}
+
+func contextRequestID(task string, index, attempt int) string {
+	return fmt.Sprintf("batch-%s-%d-%d", task[:40], index, attempt)
+}
+
+// SessionConversation also resolves legacy extractions whose failed step
+// never saved a conversation ID. Match the exact private batch, step and
+// attempt; never attribute a sibling's error or the whole run's trace to it.
+func (s *Service) SessionConversation(ctx context.Context, p identity.Principal, session, id string) (Conversation, error) {
+	c, err := s.Conversation(ctx, p, id)
+	if err != nil || c.ContextAuto == nil || !*c.ContextAuto || c.ArchivedAt != nil || p.Kind != "session" || session == "" {
+		return c, err
+	}
+	request := c.Unanswered.RequestID
+	parts := strings.Split(request, "-")
+	if len(parts) != 4 || parts[0] != "batch" || len(parts[1]) != 40 {
+		return c, nil
+	}
+	index, err := strconv.Atoi(parts[2])
+	if err != nil || index < 0 || index > 2147483647 {
+		return c, nil
+	}
+	var ref ContextTaskRef
+	var step TaskStep
+	err = s.Pool.QueryRow(ctx, `SELECT progress->>'id',status,progress->'steps'->($6::int)
+ FROM assistant_tasks WHERE team_id=$1 AND owner_id=$2 AND session_hash=$3 AND kind='context'
+ AND config_id=$4 AND left(id,40)=$5 AND jsonb_array_length(progress->'steps')>$6`,
+		p.TeamID, p.UserID, session, c.ConfigID, parts[1], index).Scan(&ref.ID, &ref.Status, &step)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	if step.Conversation != "" && step.Conversation != c.ID {
+		return c, nil
+	}
+	// Older workers advanced Attempt immediately on output truncation
+	// and left Conversation empty until a subsequent manual retry.
+	attempt := step.Attempt
+	if step.Conversation == "" && step.State == "failed" && step.Error == outputLimitMessage && attempt > 0 {
+		attempt--
+	}
+	if request != contextRequestID(parts[1], index, attempt) {
+		return c, nil
+	}
+	ref.StepIndex, ref.StepStatus = index, step.State
+	c.ContextTask = &ref
+	if c.LastFailure == nil && step.State == "failed" && step.Error != "" {
+		if failure := runFailure(context.Background(), errors.New(step.Error), nil); failure.Code != "unknown" {
+			c.LastFailure = &failure
+		}
+	}
+	return c, nil
+}
+
 type TaskProgress struct {
 	MissingUsage bool       `json:"missing_usage,omitempty"`
 	ID           string     `json:"id"`
@@ -466,11 +532,13 @@ func (x *execution) run(ctx context.Context, input []byte) error {
 		}
 		step.State = "running"
 		step.Error = ""
+		step.Conversation = ""
 		if err = x.save(ctx); err != nil {
 			return err
 		}
-		v.RequestID = fmt.Sprintf("batch-%s-%d-%d", x.id[:40], i, step.Attempt)
+		v.RequestID = contextRequestID(x.id, i, step.Attempt)
 		result, e := x.svc.AutoContext(ctx, x.p, v)
+		step.Conversation = result.ConversationID
 		if e != nil {
 			if ctx.Err() != nil {
 				step.State = "pending"
@@ -480,7 +548,6 @@ func (x *execution) run(ctx context.Context, input []byte) error {
 			step.Error = taskFailure(e)
 			return e
 		}
-		step.Conversation = result.ConversationID
 		step.State = "completed"
 		for _, entry := range result.Items {
 			if !has(step.Results, entry.ID) {
@@ -500,7 +567,9 @@ func (x *execution) run(ctx context.Context, input []byte) error {
 				// already-confirmed drafts or silently duplicating the saved changes.
 				step.Replan = true
 			}
-			if !step.Replan {
+			// Truncation left an unanswered header and no drafts. Resume
+			// that exact request instead of orphaning it on each retry.
+			if !step.Replan && step.Error != outputLimitMessage {
 				step.Attempt++
 			}
 		}

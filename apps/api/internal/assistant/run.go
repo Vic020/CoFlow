@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"net"
 	"strings"
-	"time"
 
 	"coflow/api/internal/identity"
 	"coflow/api/internal/store"
 	"github.com/jackc/pgx/v5"
 )
+
+const resultLimitMessage = "查询结果过大，请缩小项目或时间范围"
 
 // RunEvent deliberately excludes arguments, tool output and provider text.
 type RunEvent struct {
@@ -73,15 +74,20 @@ func runFailure(ctx context.Context, err error, run []RunEvent) Failure {
 		code = "timeout"
 	case err.Error() == usageMissingMessage:
 		code = "usage_missing"
-	case err.Error() == outputLimitMessage:
+	case err.Error() == outputLimitMessage || err.Error() == "模型回复过长":
 		code = "output_length"
+	case err.Error() == resultLimitMessage:
+		code = "result_too_large"
 	case err.Error() == taskBudgetMessage:
 		code = "task_tokens"
 	case strings.HasPrefix(err.Error(), "工具步骤已达上限"):
 		code = "tool_budget"
-	case strings.Contains(err.Error(), "模型流已中断"):
+	case strings.Contains(err.Error(), "模型流已中断"), err.Error() == "模型流返回错误或未完成":
 		code = "interrupted"
-	case strings.Contains(err.Error(), "模型返回格式无效"), strings.Contains(err.Error(), "没有返回可用回复"), err.Error() == "模型工具参数无效":
+	case strings.Contains(err.Error(), "模型返回格式无效"), strings.Contains(err.Error(), "没有返回可用回复"),
+		err.Error() == "模型工具参数无效", strings.HasPrefix(err.Error(), "模型工具请求过多"), err.Error() == "模型工具参数过长",
+		err.Error() == "模型流格式无效", err.Error() == "模型回复未完成", err.Error() == "模型未按要求汇总，请重试",
+		strings.HasPrefix(err.Error(), "模型未完成请求"):
 		code = "invalid_response"
 	case strings.Contains(err.Error(), "模型连接"), strings.Contains(err.Error(), "模型域名"), network != nil:
 		code = "network"
@@ -96,8 +102,6 @@ func runFailure(ctx context.Context, err error, run []RunEvent) Failure {
 // Called only before any action inserts, under the conversation row lock.
 // Keep the existing document and do not commit generated drafts on error.
 func saveUnanswered(ctx context.Context, tx pgx.Tx, id string, input ChatInput, failure Failure) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
 	_, err := tx.Exec(ctx, `UPDATE assistant_conversations SET document=document || jsonb_build_object('initial_request',$2::jsonb,'last_failure',$3::jsonb),updated_at=now(),revision=revision+1 WHERE id=$1`, id, mustJSON(input), mustJSON(failure))
 	if err != nil {
 		return err

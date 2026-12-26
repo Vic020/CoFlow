@@ -30,9 +30,9 @@ import type {
   AIMCP,
 } from "@/lib/assistant";
 import { TemplateParameters } from "./template-parameters";
-import { operationActive } from "@/lib/ai-operations";
-import { AssistantOperations } from "./assistant-operations";
-import { Plus, Search } from "lucide-react";
+import { operationActive, unreadFailureConversationIDs } from "@/lib/ai-operations";
+import { AssistantOperations, OperationBadge } from "./assistant-operations";
+import { CircleAlert, Plus, Search } from "lucide-react";
 
 type Page = "history" | "templates" | "jobs" | "mcp" | "operations";
 export type AssistantToolsPage = Exclude<Page, "history" | "operations">;
@@ -106,6 +106,7 @@ export function AssistantManager({
               onClick={() => ai.setManager(id)}
             >
               {tr(label)}
+              {id === "operations" && <OperationBadge />}
             </button>
           ))}
         </div>
@@ -229,6 +230,11 @@ export function AssistantHistory({
     });
   }, [ai.conversations, q, state]);
   const running = ai.busy || ai.operations.some(operationActive);
+  const failedThreads = unreadFailureConversationIDs(
+    ai.operations,
+    ai.failedChats,
+    ai.unreadFailures,
+  );
   useEffect(() => {
     if (!running) return;
     const first = setTimeout(() => void load().catch(() => {}), 350);
@@ -296,7 +302,7 @@ export function AssistantHistory({
                 highlightCurrent && ai.current?.id === c.id ? "page" : undefined
               }
               type="button"
-              title={c.title}
+              title={failedThreads.has(c.id) ? tr("有未读失败任务") + " · " + c.title : c.title}
               disabled={op.busy || ai.busy || state === "deleted"}
               onClick={() =>
                 void op.run(async () => {
@@ -305,7 +311,12 @@ export function AssistantHistory({
                 })
               }
             >
-              <strong>{c.title}</strong>
+              <strong>
+                {failedThreads.has(c.id) && (
+                  <CircleAlert className="ai-history-failure" size={13} role="img" aria-label={tr("有未读失败任务")} />
+                )}
+                {c.title}
+              </strong>
               {!inline && (
                 <small>
                   {new Date(c.updated_at).toLocaleString(locale, { timeZone })}

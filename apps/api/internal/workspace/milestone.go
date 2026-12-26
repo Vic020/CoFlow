@@ -75,22 +75,36 @@ type Milestone struct {
 	History  []MilestoneHistory `json:"history"`
 }
 type MilestoneChange struct {
-	Binding      *MilestoneBinding `json:"binding,omitempty"`
-	EditBindings bool              `json:"edit_bindings,omitempty"`
-	ID           string            `json:"id,omitempty"`
-	Action       string            `json:"action"`
-	Revision     int               `json:"expected_revision,omitempty"`
-	Spec         *MilestoneSpec    `json:"spec,omitempty"`
-	Plan         *MilestonePlan    `json:"plan,omitempty"`
-	Point        *MilestonePoint   `json:"point,omitempty"`
-	Points       []MilestonePoint  `json:"points,omitempty"`
-	Original     string            `json:"original,omitempty"`
-	Date         string            `json:"date,omitempty"`
-	Future       bool              `json:"future,omitempty"`
-	Revisions    map[string]int    `json:"task_revisions,omitempty"`
+	// The organizer checks again under the write lock in case another
+	// user confirmed a matching milestone after the AI preview.
+	AvoidDuplicate bool              `json:"-"`
+	Binding        *MilestoneBinding `json:"binding,omitempty"`
+	EditBindings   bool              `json:"edit_bindings,omitempty"`
+	ID             string            `json:"id,omitempty"`
+	Action         string            `json:"action"`
+	Revision       int               `json:"expected_revision,omitempty"`
+	Spec           *MilestoneSpec    `json:"spec,omitempty"`
+	Plan           *MilestonePlan    `json:"plan,omitempty"`
+	Point          *MilestonePoint   `json:"point,omitempty"`
+	Points         []MilestonePoint  `json:"points,omitempty"`
+	ReportIDs      []string          `json:"report_ids,omitempty"`
+	Original       string            `json:"original,omitempty"`
+	Date           string            `json:"date,omitempty"`
+	Future         bool              `json:"future,omitempty"`
+	Revisions      map[string]int    `json:"task_revisions,omitempty"`
 }
 
 const MaxMilestonePoints = 120
+
+func (s MilestoneSpec) SameGoal(other MilestoneSpec) bool {
+	if s.Project != other.Project || s.Start != other.Start || s.End != other.End {
+		return false
+	}
+	same := func(a, b string) bool {
+		return strings.TrimSpace(a) != "" && strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+	}
+	return same(s.Title, other.Title) || same(s.Metric, other.Metric)
+}
 
 func (c MilestoneChange) Observations() []MilestonePoint {
 	if c.Point != nil {
@@ -612,6 +626,13 @@ func (s *Service) ChangeMilestone(ctx context.Context, p identity.Principal, op 
 			if c.ID != "" || c.Revision != 0 || c.Spec == nil {
 				return identity.Invalid("请填写里程碑信息")
 			}
+			if c.AvoidDuplicate {
+				for _, other := range b.Milestones {
+					if c.Spec.SameGoal(other.MilestoneSpec) {
+						return identity.Invalid("同一项目和日期已有相同目标，请收集已有里程碑的进展")
+					}
+				}
+			}
 			b.Milestones = append(b.Milestones, Milestone{ID: store.ID(), Creator: p.UserID, Status: "active", Periods: []MilestonePeriod{}})
 			m = &b.Milestones[len(b.Milestones)-1]
 		} else {
@@ -701,7 +722,15 @@ func (s *Service) ChangeMilestone(ctx context.Context, p identity.Principal, op 
 			if e := msPlan(ctx, tx, b, p, m, c.Plan); e != nil {
 				return e
 			}
-		case "checkin":
+		case "collect", "checkin":
+			// A collection adds evidence and measurements under one revision.
+			// Never replace the spec or detach old sources (including period tasks).
+			if len(c.ReportIDs) > 0 {
+				m.Reports = append(slices.Clone(m.Reports), c.ReportIDs...)
+				if e := validateMilestone(ctx, tx, b, p, m); e != nil {
+					return e
+				}
+			}
 			if e := validateCheckin(ctx, tx, b, p, m, c); e != nil {
 				return e
 			}
@@ -727,6 +756,11 @@ func (s *Service) ChangeMilestone(ctx context.Context, p identity.Principal, op 
 		}
 		// The chart reads the live projection, not the raw history. Do not
 		// commit a partial projection if a source disappeared during the write.
+		for _, id := range c.ReportIDs {
+			if !msIncludes(out.MilestoneSources.Reports, id) {
+				return store.ErrNotFound
+			}
+		}
 		for _, pt := range c.Observations() {
 			if !slices.ContainsFunc(out.Points, func(v MilestonePoint) bool {
 				sameValue := v.Value == nil && pt.Value == nil || v.Value != nil && pt.Value != nil && *v.Value == *pt.Value
