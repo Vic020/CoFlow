@@ -2,6 +2,25 @@
 
 以下按验收时间倒序记录结果。各节的版本、发布状态和限制均以当次验收为准。
 
+## 0.8.3 工作区交互与 CLI、Skill 更新（2026-12-26）
+
+[Release v0.8.3](https://github.com/Vic020/CoFlow/releases/tag/v0.8.3) 对应源码 [`4050c8b120b6b33e8a38b8682ba13cda10b29985`](https://github.com/Vic020/CoFlow/commit/4050c8b120b6b33e8a38b8682ba13cda10b29985)。[主分支 CI](https://github.com/Vic020/CoFlow/actions/runs/51943935616) 的 Web、三个 API 分组、Linux 和 macOS CLI 共六项通过。
+
+| 范围 | 验收结果 |
+| --- | --- |
+| 本地 | 138 项 JavaScript 测试、6 项本地团队环境检查、23 项 Rust 测试、格式、Clippy、类型及双构建通过。Go 三组竞态检查覆盖 103 个 HTTP 用例及其余包。另验 CLI 与周期任务、排期、甘特、里程碑及跨空间权限联动。 |
+| 界面 | 合成团队和离线演示共 46 个桌面与窄屏布局、11 组菜单交互、12 个延迟加载场景和 48 项 HTTP 检查通过。测试了快速切换、筛选、刷新位置和指标空值。复制回调用模拟剪贴板验证。 |
+| 升级 | 同一隔离 PostgreSQL 17 数据库由 0.8.2 升级到 0.8.3，切回旧应用后再升级。29 个迁移摘要一致，会话、任务与简报关联、阻塞、日历及多日指标保留。 |
+| [CLI 与 Skill](https://github.com/Vic020/CoFlow/actions/runs/51945236102) | 下载 Linux x64 和 macOS arm64 两组归档及校验文件，SHA-256 核对通过。macOS 临时安装返回 0.8.3。用该版本识别 1.7.0 原版 Skill，按正式标签升到 1.8.0，再次同步命中缓存。Linux 安装未在本机运行。 |
+| [镜像](https://github.com/Vic020/CoFlow/actions/runs/51945374889) | 匿名读取 API 和 Web 镜像索引、Linux amd64 清单和配置，核对各层摘要、平台、版本和源码标签。 |
+| 团队实例 | 备份完整解码，API 与 Web 按摘要切换。健康版本、运行镜像、29 项迁移、业务与配置保留、备份定时器及匿名权限边界核验通过。未调用付费模型或独立联网服务。 |
+| [Pages](https://github.com/Vic020/CoFlow/actions/runs/51945291603) | 两站共 70 项 HTTP 检查，包含 Skill 入口、七份参考文档、更新清单、安装脚本与 OpenAPI。浏览器复核正式站匿名入口、公开文档与合成演示，演示未连接业务 API。 |
+
+| 镜像 | 部署引用 |
+| --- | --- |
+| API | `ghcr.io/vic020/coflow-api@sha256:6c0f376176cc0ea7618e8bc0ca1e1a1a371dc840e58e9df32f623f154e1e246a` |
+| Web | `ghcr.io/vic020/coflow-web@sha256:6df584623d19e542a0cfef319c558d0abe71d685063928ead3f4adb050f6db5b` |
+
 ## 0.8.2 里程碑多日指标与 AI 对话排查（2026-12-20）
 
 [Release v0.8.2](https://github.com/Vic020/CoFlow/releases/tag/v0.8.2) 对应源码 [`15debd437e64ffbeb5cf41e202e3759f9c1f32ab`](https://github.com/Vic020/CoFlow/commit/15debd437e64ffbeb5cf41e202e3759f9c1f32ab)。[源码 CI](https://github.com/Vic020/CoFlow/actions/runs/50586129806) 的 Web、三组 Go 与 PostgreSQL 竞态检查、Linux 和 macOS CLI 共六项通过。
