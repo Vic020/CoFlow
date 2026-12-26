@@ -5,6 +5,7 @@ import { useAssistant } from "./assistant-provider";
 import { useAuth } from "./auth-gate";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
+import { SelectMenu } from "./ui/select-menu";
 import { ContentSkeleton } from "./ui/loading-status";
 import {
   Dialog,
@@ -310,10 +311,12 @@ function WebForm({
         <div className="ai-form-grid">
           <label>
             {t("服务商")}
-            <select
+            <SelectMenu
+              variant="field"
+              label={t("服务商")}
               value={provider}
-              onChange={(e) => {
-                const next = e.target.value;
+              disabled={saving}
+              onChange={(next) => {
                 setProvider(next);
                 setModelID(
                   next !== "deepseek"
@@ -325,37 +328,35 @@ function WebForm({
                 setKey("");
                 setError("");
               }}
-            >
-              {webProviders.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+              options={webProviders.map((p) => ({ value: p.id, label: p.name }))}
+            />
           </label>
           {provider === "deepseek" && (models.length > 0 || modelID) && (
             <label>
               {t("密钥来源")}
-              <select
+              <SelectMenu
+                variant="field"
+                label={t("密钥来源")}
                 value={modelID}
-                onChange={(e) => {
-                  setModelID(e.target.value);
+                disabled={saving}
+                onChange={(id) => {
+                  setModelID(id);
                   setKey("");
                   setError("");
                 }}
-              >
-                {modelID && !model && (
-                  <option disabled value={modelID}>
-                    {t("原配置不可用，请重新选择")}
-                  </option>
-                )}
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {t("复用")} · {m.name} · {m.model}
-                  </option>
-                ))}
-                <option value="">{t("单独填写 API Key")}</option>
-              </select>
+                options={[
+                  ...(modelID && !model ? [{
+                    value: modelID,
+                    label: t("原配置不可用，请重新选择"),
+                    disabled: true,
+                  }] : []),
+                  ...models.map((m) => ({
+                    value: m.id,
+                    label: `${t("复用")} · ${m.name} · ${m.model}`,
+                  })),
+                  { value: "", label: t("单独填写 API Key") },
+                ]}
+              />
             </label>
           )}
           {!modelID && (

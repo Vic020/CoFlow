@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Eye, EyeOff, Loader2, Upload } from "lucide-react";
 import { useAuth } from "@/components/auth-gate";
 import { useI18n } from "@/components/i18n-provider";
@@ -86,6 +86,7 @@ function PasswordField({
 
 export function PersonalProfile({ onClose }: { onClose: () => void }) {
   const auth = useAuth();
+  const timezoneId = useId();
   const { t, timeZone, setTimeZone } = useI18n();
   const [tab, setTab] = useState("profile");
   const [name, setName] = useState(auth.me?.user.name || "");
@@ -248,8 +249,9 @@ export function PersonalProfile({ onClose }: { onClose: () => void }) {
               </Button>
             </form>
             <div className="workspace-form profile-timezone">
-              <label htmlFor="display-timezone">{t("展示时区")}</label>
+              <label htmlFor={timezoneId}>{t("展示时区")}</label>
               <TimezonePicker
+                inputId={timezoneId}
                 value={timeZone}
                 zones={zones}
                 disabled={busy}

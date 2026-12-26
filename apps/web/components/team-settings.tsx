@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { CatalogManager } from "@/components/catalog-manager";
 import { Button } from "@/components/ui/button";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { Meta, request } from "@/lib/types";
 type Invite = {
   id: string;
@@ -311,16 +312,18 @@ export function TeamSettings({
                     )}
                   </div>
                   {meta.mode !== "local-demo" && meta.role === "admin" && (
-                    <select
+                    <SelectMenu
+                      variant="field"
                       className="member-role-select"
-                      aria-label={tr("{0} 的角色", { 0: m.name })}
+                      label={tr("{0} 的角色", { 0: m.name })}
                       value={m.role}
                       disabled={busy}
-                      onChange={(e) => void changeRole(m.id, e.target.value)}
-                    >
-                      <option value="member">{tr("成员")}</option>
-                      <option value="admin">{tr("管理员")}</option>
-                    </select>
+                      onChange={(role) => void changeRole(m.id, role)}
+                      options={[
+                        { value: "member", label: tr("成员") },
+                        { value: "admin", label: tr("管理员") },
+                      ]}
+                    />
                   )}
                   {meta.mode !== "local-demo" &&
                     meta.role === "admin" &&

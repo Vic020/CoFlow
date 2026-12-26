@@ -336,7 +336,6 @@ function AccountForm({
         <strong>CoFlow</strong>
       </div>
       <section className="account-card">
-        <span className="eyebrow">WORK TOGETHER WITH AGENTS</span>
         <h1>
           {invite
             ? tr("加入团队")
@@ -494,7 +493,6 @@ function AccountForm({
           </a>
         )}
       </section>
-      <p className="account-footer">{tr("AI 时代的工作协作方式")}</p>
     </main>
   );
 }

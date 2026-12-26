@@ -13,6 +13,10 @@ import {
 } from "react";
 import {
   CalendarDays,
+  Rows3,
+  ListChecks,
+  Library,
+  Sparkles,
   Flag,
   ChartNoAxesCombined,
   BookOpen,
@@ -39,6 +43,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SelectMenu } from "./ui/select-menu";
 import { DeleteAction, TrashList } from "@/components/content-actions";
 import { defaultColumnName, type Todo, type TodoBoardData } from "@/lib/todo";
 import {
@@ -49,6 +54,8 @@ import {
 import { GlobalFilters, useSharedFilters } from "./shared-filters";
 import { Avatar, Status, ReportDetail } from "./report-detail";
 import { closeReportURL, reportLinkTarget, type ReportTarget } from "@/lib/report-preview";
+import { QuickSwitch, type Destination } from "./quick-switch";
+import { TimelineDay } from "./timeline-day";
 import { TimelineEntry } from "./timeline-entry";
 import { CalendarWorkspace } from "@/components/calendar-workspace";
 import { MilestoneWorkspace } from "./milestone-workspace";
@@ -116,19 +123,15 @@ function SelectFilter({
   return (
     <label className={`filter-select${value ? " is-active" : ""}`}>
       <span>{tr(label)}</span>
-      <select
-        aria-label={tr(label)}
+      <SelectMenu
+        label={tr(label)}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        <option value="">{tr("全部")}</option>
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.name}
-          </option>
-        ))}
-      </select>
-      <ChevronDown size={14} />
+        onChange={onChange}
+        options={[
+          { value: "", label: tr("全部") },
+          ...options.map((option) => ({ value: option.id, label: option.name })),
+        ]}
+      />
     </label>
   );
 }
@@ -149,8 +152,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
   const credentialsPage = pathname === "/credentials";
   const settingsPage = pathname === "/settings";
   const newTeamPage = pathname === "/teams/new";
-  const timelinePage = useRef(false);
-  timelinePage.current =
+  const isTimeline =
     !inboxPage && !assistantPage &&
     !contextPage &&
     !statisticsPage &&
@@ -159,6 +161,8 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     !credentialsPage &&
     !settingsPage &&
     !newTeamPage;
+  const timelinePage = useRef(isTimeline);
+  timelinePage.current = isTimeline;
   const auth = useAuth();
   const shared = useSharedFilters();
   const activeTeam = useRef(auth.me?.current_team);
@@ -179,6 +183,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     }[]
   >([]);
   const [collaborations, setCollaborations] = useState<Collaboration[]>([]);
+  const [compact, setCompact] = useState(false);
   const [scope, setScope] = useState<"all" | "related" | "todo">("all");
   const [meta, setMeta] = useState<Meta | null>(null),
     [reports, setReports] = useState<Report[]>([]),
@@ -575,17 +580,17 @@ export function Workspace({ children }: { children: React.ReactNode }) {
       />
       <label className={`filter-select${filters.days ? " is-active" : ""}`}>
         <span>{tr("日期")}</span>
-        <select
-          aria-label={tr("日期")}
+        <SelectMenu
+          label={tr("日期")}
           value={filters.days}
-          onChange={(e) => updateFilter("days", e.target.value)}
-        >
-          <option value="1">{tr("最近 24 小时")}</option>
-          <option value="7">{tr("最近 7 天")}</option>
-          <option value="30">{tr("最近 30 天")}</option>
-          <option value="">{tr("全部时间")}</option>
-        </select>
-        <ChevronDown size={14} />
+          onChange={(days) => updateFilter("days", days)}
+          options={[
+            { value: "1", label: tr("最近 24 小时") },
+            { value: "7", label: tr("最近 7 天") },
+            { value: "30", label: tr("最近 30 天") },
+            { value: "", label: tr("全部时间") },
+          ]}
+        />
       </label>
       <div className="filter-personal">
         <div
@@ -632,6 +637,31 @@ export function Workspace({ children }: { children: React.ReactNode }) {
       </div>
     </>
   );
+  const modules: Destination[] = [
+    { label: "Activity", alias: tr("最近动态"), href: "/inbox", icon: Bell, active: inboxPage },
+    { label: "Timeline", alias: tr("团队动态"), href: shared.href("/"), icon: Clock3, active: isTimeline },
+    { label: "Todo", alias: tr("任务"), href: shared.href("/todo"), icon: ListChecks, active: todoPage },
+    ...(publicDemo ? [] : [{ label: "Milestone", alias: tr("里程碑"), href: shared.href("/milestone"), icon: Flag, active: milestonePage }]),
+    { label: "Calendar", alias: tr("排期"), href: shared.href("/calendar"), icon: CalendarDays, active: calendarPage },
+    { label: "Context", alias: tr("知识"), href: shared.href("/context"), icon: Library, active: contextPage },
+    { label: tr("Data"), alias: tr("数据统计"), href: shared.href("/statistics"), icon: ChartNoAxesCombined, active: statisticsPage },
+    { label: tr("AI"), alias: tr("AI 助手"), href: shared.href("/assistant"), icon: Sparkles, active: assistantPage },
+  ];
+  const tools: Destination[] = [
+    { label: tr("协作指南"), href: "/docs", icon: BookOpen, active: false },
+    { label: tr("Agent 凭证"), href: "/credentials", icon: KeyRound, active: credentialsPage },
+    { label: tr("团队设置"), href: "/settings", icon: Settings2, active: settingsPage },
+  ];
+  function navLink({ href, label, icon: Icon, active }: Destination) {
+    return (
+      <Link key={href} href={href} className={active ? "nav-active" : ""}
+        aria-current={active ? "page" : undefined} title={label} aria-label={label}
+        onClick={() => setNav(false)}>
+        <Icon size={18} />
+        <span className="nav-label">{label}</span>
+      </Link>
+    );
+  }
   const navigation = (
     <>
       <div className="brand-row">
@@ -673,142 +703,10 @@ export function Workspace({ children }: { children: React.ReactNode }) {
         }
         onNavigate={() => setNav(false)}
       />
-      <nav>
-        <Link href="/inbox" className={inboxPage ? "nav-active" : ""}
-          aria-current={inboxPage ? "page" : undefined} aria-label="Activity"
-          title="Activity" onClick={() => setNav(false)}>
-          <Bell size={18} />
-          <span className="nav-label">Activity</span>
-        </Link>
-        <Link
-          href={shared.href("/")}
-          className={
-            !inboxPage && !assistantPage &&
-            !contextPage &&
-            !statisticsPage &&
-            !todoPage &&
-            !calendarPage && !milestonePage &&
-            !credentialsPage &&
-            !settingsPage
-              ? "nav-active"
-              : ""
-          }
-          aria-current={
-            !inboxPage && !assistantPage &&
-            !contextPage &&
-            !statisticsPage &&
-            !todoPage &&
-            !calendarPage && !milestonePage &&
-            !credentialsPage &&
-            !settingsPage
-              ? "page"
-              : undefined
-          }
-          aria-label="Timeline"
-          title="Timeline"
-          onClick={() => setNav(false)}
-        >
-          <Clock3 size={18} />
-          <span className="nav-label">Timeline</span>
-        </Link>
-        <Link
-          href={shared.href("/todo")}
-          className={todoPage ? "nav-active" : ""}
-          aria-current={todoPage ? "page" : undefined}
-          title="Todo"
-          aria-label="Todo"
-          onClick={() => setNav(false)}
-        >
-          <Check size={18} />
-          <span className="nav-label">Todo</span>
-        </Link>
-        {!publicDemo && <Link
-          href={shared.href("/milestone")}
-          className={milestonePage ? "nav-active" : ""}
-          aria-current={milestonePage ? "page" : undefined}
-          title="Milestone" aria-label="Milestone"
-          onClick={() => setNav(false)}
-        >
-          <Flag size={18} />
-          <span className="nav-label">Milestone</span>
-        </Link>}
-        <Link
-          href={shared.href("/calendar")}
-          className={calendarPage ? "nav-active" : ""}
-          aria-current={calendarPage ? "page" : undefined}
-          title="Calendar"
-          aria-label="Calendar"
-          onClick={() => setNav(false)}
-        >
-          <CalendarDays size={18} />
-          <span className="nav-label">Calendar</span>
-        </Link>
-        <Link
-          href={shared.href("/context")}
-          className={contextPage ? "nav-active" : ""}
-          aria-current={contextPage ? "page" : undefined}
-          title="Context"
-          aria-label="Context"
-          onClick={() => setNav(false)}
-        >
-          <BookOpen size={18} />
-          <span className="nav-label">Context</span>
-        </Link>
-        <Link
-          href={shared.href("/statistics")}
-          className={statisticsPage ? "nav-active" : ""}
-          aria-current={statisticsPage ? "page" : undefined}
-          title={tr("Data")}
-          aria-label={tr("Data")}
-          onClick={() => setNav(false)}
-        >
-          <ChartNoAxesCombined size={18} />
-          <span className="nav-label">{tr("Data")}</span>
-        </Link>
-        <Link
-          href={shared.href("/assistant")}
-          className={assistantPage ? "nav-active" : ""}
-          aria-current={assistantPage ? "page" : undefined}
-          title={tr("AI")}
-          aria-label={tr("AI")}
-          onClick={() => setNav(false)}
-        >
-          <MessageCircle size={18} />
-          <span className="nav-label">{tr("AI")}</span>
-        </Link>
-      </nav>
+      {!nav && <QuickSwitch pages={[...modules, ...tools]} />}
+      <nav aria-label={tr("工作空间导航")}>{modules.map(navLink)}</nav>
       <div className="nav-bottom">
-        <Link
-          href="/docs"
-          aria-label={tr("协作指南")}
-          title={tr("协作指南")}
-          onClick={() => setNav(false)}
-        >
-          <BookOpen size={18} />
-          <span className="nav-label">{tr("协作指南")}</span>
-        </Link>
-        <Link
-          href="/credentials"
-          aria-label={tr("Agent 凭证")}
-          title={tr("Agent 凭证")}
-          className={credentialsPage ? "nav-active" : ""}
-          aria-current={credentialsPage ? "page" : undefined}
-          onClick={() => setNav(false)}
-        >
-          <KeyRound size={18} />
-          <span className="nav-label">{tr("Agent 凭证")}</span>
-        </Link>
-        <Link
-          href="/settings"
-          aria-label={tr("团队设置")}
-          title={tr("团队设置")}
-          className={settingsPage ? "nav-active" : ""}
-          aria-current={settingsPage ? "page" : undefined}
-          onClick={() => setNav(false)}
-        >
-          <Settings2 size={18} />
-          <span className="nav-label">{tr("团队设置")}</span>
-        </Link>
+        {tools.map(navLink)}
         <AccountMenu
           avatar={<Avatar member={member(meta?.current_user || "")} small />}
           name={
@@ -855,8 +753,9 @@ export function Workspace({ children }: { children: React.ReactNode }) {
       {children}
       <AssistantPanel />
       {!assistantPage && <AssistantTrigger />}
+      <a className="skip-to-content" href="#workspace-main">{tr("跳到主要内容")}</a>
       <aside className="sidebar">{navigation}</aside>
-      <main className={`main-shell${todoPage ? " todo-main" : ""}`}>
+      <main id="workspace-main" tabIndex={-1} className={`main-shell${todoPage ? " todo-main" : ""}`}>
         {publicDemo && (
           <div className="public-demo-banner" role="note">
             <span>
@@ -912,30 +811,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                               : settingsPage
                                 ? tr("团队设置")
                                 : tr("团队动态")}
-                  {!inboxPage && !assistantPage &&
-                    !contextPage &&
-                    !statisticsPage &&
-                    !todoPage &&
-                    !calendarPage && !milestonePage &&
-                    !credentialsPage &&
-                    !settingsPage && <span className="heading-dot" />}
                 </h1>
-                {todoPage && (
-                  <span className="heading-caption">
-                    {tr("多人、多 Agent 协同交付")}
-                  </span>
-                )}
-                {!inboxPage && !assistantPage &&
-                  !contextPage &&
-                  !statisticsPage &&
-                  !todoPage &&
-                  !calendarPage && !milestonePage &&
-                  !credentialsPage &&
-                  !settingsPage && (
-                    <span className="heading-caption">
-                      {tr("每一次推进，都在这里汇合。")}
-                    </span>
-                  )}
               </div>
             </div>
             {milestonePage && <div id="ms-header-actions" className="top-actions" />}
@@ -954,18 +830,13 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                 className="top-actions context-header-actions"
               />
             )}
-            {!inboxPage && !assistantPage &&
-              !contextPage &&
-              !statisticsPage &&
-              !todoPage &&
-              !calendarPage && !milestonePage &&
-              !credentialsPage &&
-              !settingsPage && (
-                <div className="top-actions">
+            {isTimeline && (
+                <div className="top-actions timeline-actions">
                   <LoadingStatus active={loading && timelineReady.current} />
                   <label className="search">
                     <Search size={16} />
                     <input
+                      onKeyDown={e => { if (e.key === "Escape" && !e.nativeEvent.isComposing) setQuery(""); }}
                       aria-label={tr("搜索动态")}
                       placeholder={tr("搜索动态、项目或成员…")}
                       value={query}
@@ -979,7 +850,6 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                         <X size={14} />
                       </button>
                     )}
-                    <kbd>{tr("搜索")}</kbd>
                   </label>
                   {meta?.mode !== "local-demo" && meta ? (
                     <NotificationCenter key={`${meta.team.id}:${meta.current_user}:${meta.role}`} team={meta.team.id} />
@@ -1081,7 +951,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
             </div>
           ) : (
             <>
-              <div className="feed-column">
+              <div className="feed-column" data-compact={compact && view === "all"}>
                 <div className="viewbar">
                   <div className="view-tabs">
                     <button
@@ -1097,6 +967,12 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                       {tr("日报汇总")}
                     </button>
                   </div>
+                  <button className="feed-density" type="button"
+                    aria-label={tr("紧凑视图")} title={tr("紧凑视图")}
+                    aria-pressed={compact} disabled={view !== "all"}
+                    onClick={() => setCompact(v => !v)}>
+                    <Rows3 size={16} />
+                  </button>
                   {auth.mode !== "local-demo" && (
                     <button
                       type="button"
@@ -1268,15 +1144,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                   </div>
                 ) : (
                   groups.map(([date, rows]) => (
-                    <section className="day-group" key={date}>
-                      <div className="day-heading">
-                        <h2>{dayLabel(date)}</h2>
-                        <span>
-                          {tr("{count} 条更新", {
-                            count: rows.length,
-                          })}
-                        </span>
-                      </div>
+                    <TimelineDay key={[meta?.team.id, meta?.current_user, date, view].join(":")} label={dayLabel(date)} count={rows.length}>
                       {view === "daily" && (
                         <div className="daily-summary">
                           <span>
@@ -1404,7 +1272,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                           />
                         ))
                       )}
-                    </section>
+                    </TimelineDay>
                   ))
                 )}
               </div>

@@ -24,6 +24,7 @@ import {
 } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { LoadingStatus } from "./ui/loading-status";
+import { SelectMenu } from "./ui/select-menu";
 
 export type Edit = {
   kind?: Spec["kind"];
@@ -192,16 +193,6 @@ export function MilestoneEditor({
       setBusy(false);
     }
   }
-  const members = (
-    <>
-      <option value="">{t("未分配")}</option>
-      {meta.members.map((u) => (
-        <option key={u.id} value={u.id}>
-          {u.name}
-        </option>
-      ))}
-    </>
-  );
   const range = (
     a: string,
     b: string,
@@ -305,52 +296,62 @@ export function MilestoneEditor({
                     <div className="ms-pair">
                       <label>
                         {t("项目")}
-                        <select
+                        <SelectMenu
+                          variant="field"
+                          label={t("项目")}
                           value={s.project_id}
                           disabled={
                             !!m || !!edit.report || !!edit.todo || !!edit.event
                           }
                           required
-                          onChange={(e) =>
+                          onChange={(id) =>
                             set({
                               ...s,
-                              project_id: e.target.value,
+                              project_id: id,
                               todo_ids: [],
                               event_ids: [],
                               report_ids: [],
                               context_ids: [],
                             })
                           }
-                        >
-                          <option value="">{t("选择项目")}</option>
-                          {meta.projects.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name}
-                            </option>
-                          ))}
-                        </select>
+                          options={[
+                            { value: "", label: t("选择项目") },
+                            ...meta.projects.map((p) => ({
+                              value: p.id,
+                              label: p.name,
+                            })),
+                          ]}
+                        />
                       </label>
                       <label>
                         {t("负责人")}
-                        <select
+                        <SelectMenu
+                          variant="field"
+                          label={t("负责人")}
                           value={s.assignee_id}
-                          onChange={(e) => field("assignee_id", e.target.value)}
-                        >
-                          {members}
-                        </select>
+                          onChange={(id) => field("assignee_id", id)}
+                          options={[
+                            { value: "", label: t("未分配") },
+                            ...meta.members.map((u) => ({
+                              value: u.id,
+                              label: u.name,
+                            })),
+                          ]}
+                        />
                       </label>
                     </div>
                     <label>
                       {t("领域")}
-                      <select
+                      <SelectMenu
+                        variant="field"
+                        label={t("领域")}
                         value={s.domain}
-                        onChange={(e) => field("domain", e.target.value)}
-                      >
-                        <option value="">{t("未归属")}</option>
-                        {meta.domains.map((d) => (
-                          <option key={d}>{d}</option>
-                        ))}
-                      </select>
+                        onChange={(domain) => field("domain", domain)}
+                        options={[
+                          { value: "", label: t("未归属") },
+                          ...meta.domains.map((d) => ({ value: d, label: d })),
+                        ]}
+                      />
                     </label>
                     {range(
                       s.start,
@@ -394,18 +395,18 @@ export function MilestoneEditor({
                           </label>
                           <label>
                             {t("记录方式")}
-                            <select
+                            <SelectMenu
+                              variant="field"
+                              label={t("记录方式")}
                               value={s.aggregate}
-                              onChange={(e) =>
-                                field(
-                                  "aggregate",
-                                  e.target.value as Spec["aggregate"],
-                                )
+                              onChange={(v) =>
+                                field("aggregate", v as Spec["aggregate"])
                               }
-                            >
-                              <option value="latest">{t("取最新值")}</option>
-                              <option value="sum">{t("基线加累计增量")}</option>
-                            </select>
+                              options={[
+                                { value: "latest", label: t("取最新值") },
+                                { value: "sum", label: t("基线加累计增量") },
+                              ]}
+                            />
                           </label>
                         </div>
                         <div className="ms-three">
@@ -596,27 +597,28 @@ export function MilestoneEditor({
                 {m.todos.length > 0 && (
                   <label>
                     {t("关联任务或期次")}
-                    <select
+                    <SelectMenu
+                      variant="field"
+                      label={t("关联任务或期次")}
                       value={pointTask}
-                      onChange={(e) => {
-                        pickTask(e.target.value);
+                      onChange={(id) => {
+                        pickTask(id);
                         const d = taskDay(
-                          m.todos.find((x) => x.id === e.target.value)
-                            ?.schedule,
+                          m.todos.find((x) => x.id === id)?.schedule,
                           timeZone,
                         );
                         if (d >= m.start && d <= m.end) date(d);
                       }}
-                    >
-                      <option value="">{t("不关联")}</option>
-                      {m.todos
-                        .filter((x) => !x.archived)
-                        .map((x) => (
-                          <option key={x.id} value={x.id}>
-                            {taskLabel(x, timeZone)}
-                          </option>
-                        ))}
-                    </select>
+                      options={[
+                        { value: "", label: t("不关联") },
+                        ...m.todos
+                          .filter((x) => !x.archived)
+                          .map((x) => ({
+                            value: x.id,
+                            label: taskLabel(x, timeZone),
+                          })),
+                      ]}
+                    />
                   </label>
                 )}
                 <label>
@@ -645,17 +647,22 @@ export function MilestoneEditor({
                 )}
                 <label>
                   {t("关联简报")}
-                  <select value={rid} onChange={(e) => select(e.target.value)}>
-                    <option value="">{t("不关联")}</option>
-                    {rid && !reportChoices.some((r) => r.id === rid) && (
-                      <option value={rid}>{t("当前简报")}</option>
-                    )}
-                    {reportChoices.map((r) => (
-                      <option value={r.id} key={r.id}>
-                        {r.title}
-                      </option>
-                    ))}
-                  </select>
+                  <SelectMenu
+                    variant="field"
+                    label={t("关联简报")}
+                    value={rid}
+                    onChange={select}
+                    options={[
+                      { value: "", label: t("不关联") },
+                      ...(rid && !reportChoices.some((r) => r.id === rid)
+                        ? [{ value: rid, label: t("当前简报") }]
+                        : []),
+                      ...reportChoices.map((r) => ({
+                        value: r.id,
+                        label: r.title,
+                      })),
+                    ]}
+                  />
                 </label>
                 <label>
                   {t("进展说明")}

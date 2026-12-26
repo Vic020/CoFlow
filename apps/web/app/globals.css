@@ -8,15 +8,15 @@
   --color-foreground: var(--foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: #fff;
-  --color-muted: #f4f6f6;
-  --color-muted-foreground: #77818b;
-  --color-border: #e7ebed;
-  --font-sans: Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --color-muted: var(--ui-canvas);
+  --color-muted-foreground: var(--ui-muted);
+  --color-border: var(--ui-line);
+  --font-sans: var(--ui-font);
 }
 :root {
-  --background: #fff;
-  --foreground: #17212d;
-  --primary: #09664e;
+  --background: var(--ui-surface);
+  --foreground: var(--ui-ink);
+  --primary: var(--ui-accent);
 }
 * {
   box-sizing: border-box;
@@ -25,7 +25,7 @@ body {
   margin: 0;
   background: #fff;
   color: var(--foreground);
-  font-family: Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: var(--ui-font);
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
 }
@@ -259,13 +259,6 @@ input[type="checkbox"] {
   align-items: center;
   line-height: 1.2;
 }
-.heading-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #1e8467;
-  margin-top: 10px;
-}
 .page-heading p {
   font-size: 13px;
   color: #7b858f;
@@ -352,21 +345,19 @@ input[type="checkbox"] {
   color: #828b94;
   white-space: nowrap;
 }
-.filter-select select {
-  appearance: none;
-  border: none;
-  outline: none;
-  background: none;
-  max-width: 130px;
-  padding: 8px 17px 8px 0;
-  color: #35414c;
+.filter-select .choice-trigger {
+  min-height: 0;
+  min-width: 0;
+  max-width: 150px;
+  padding: 5px 0;
+  gap: 4px;
+  font: inherit;
   font-weight: 500;
-}
-.filter-select svg {
-  pointer-events: none;
-  position: absolute;
-  right: 8px;
-  color: #6c7980;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  color: var(--ui-ink);
 }
 .filter-select:focus-within {
   outline: 2px solid #228e71;
@@ -784,7 +775,7 @@ input[type="checkbox"] {
 .comment-form textarea,
 .compose-fields input,
 .compose-fields textarea,
-.compose-fields select {
+.compose-fields .choice-field {
   width: 100%;
   border: 1px solid #e0e8e2;
   background: #fff;
@@ -798,7 +789,7 @@ input[type="checkbox"] {
 .comment-form textarea:focus,
 .compose-fields input:focus,
 .compose-fields textarea:focus,
-.compose-fields select:focus {
+.compose-fields .choice-field:focus {
   border-color: #77ad90;
   box-shadow: 0 0 0 2px #e9f5ee;
 }
@@ -952,7 +943,7 @@ input[type="checkbox"] {
   height: 44px;
   font-size: 13px;
 }
-.mobile-filter-fields .filter-select select {
+.mobile-filter-fields .filter-select .choice-trigger {
   flex: 1;
   max-width: none;
 }
@@ -1029,13 +1020,14 @@ input[type="checkbox"] {
   }
 }
 @media (max-width: 1020px) {
-  .right-rail {
-    display: none;
-  }
   .workspace-content {
     display: block;
     max-width: 900px;
   }
+}
+@container workspace (max-width: 780px) {
+  .right-rail { display: none; }
+  .feed-column { grid-column: 1 / -1; }
   .attention-mobile {
     display: flex;
     align-items: center;
@@ -1192,7 +1184,7 @@ input[type="checkbox"] {
     padding: 26px 22px calc(26px + env(safe-area-inset-bottom));
   }
   .compose-fields input,
-  .compose-fields select,
+  .compose-fields .choice-field,
   .compose-fields textarea {
     font-size: 16px;
   }
@@ -1351,7 +1343,7 @@ input[type="checkbox"] {
   }
 }
 
-/* Compact content heading: title, caption and actions share the page layout. */
+/* Compact content heading and actions share the page layout. */
 .workspace-content {
   max-width: none;
   margin: 0;
@@ -1384,17 +1376,6 @@ input[type="checkbox"] {
   white-space: nowrap;
   margin: 0;
   letter-spacing: -0.6px;
-}
-.heading-dot {
-  margin-top: 5px;
-}
-.heading-caption {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: #a0aaa4;
-  font-size: 12px;
-  white-space: nowrap;
 }
 .page-heading .top-actions {
   flex-shrink: 0;
@@ -1488,9 +1469,6 @@ input[type="checkbox"] {
   .brand-row .brand img {
     width: 32px;
   }
-  .heading-caption {
-    font-size: 10px;
-  }
 }
 @media (max-width: 1020px) {
   .workspace-content {
@@ -1515,9 +1493,6 @@ input[type="checkbox"] {
   .page-heading h1 {
     font-size: 23px;
     margin: 0;
-  }
-  .heading-caption {
-    font-size: 10px;
   }
   .page-heading .top-actions {
     width: 100%;
@@ -1610,7 +1585,7 @@ input[type="checkbox"] {
 }
 .account-form input,
 .token-form input,
-.token-form select,
+.token-form .choice-field,
 .settings-team-select select,
 .invite-form input,
 .existing-credential input {
@@ -1624,7 +1599,7 @@ input[type="checkbox"] {
 }
 .account-form input:focus,
 .token-form input:focus,
-.token-form select:focus,
+.token-form .choice-field:focus,
 .invite-form input:focus,
 .existing-credential input:focus {
   border-color: #6eaa87;
@@ -1853,7 +1828,7 @@ input[type="checkbox"] {
   }
   .account-form input,
   .token-form input,
-  .token-form select,
+  .token-form .choice-field,
   .invite-form input,
   .existing-credential input,
   .settings-team-select select {
@@ -1987,9 +1962,9 @@ input[type="checkbox"] {
   font-size: 12px;
 }
 .workspace-form input,
-.workspace-form select,
+.workspace-form .choice-field,
 .workspace-form textarea,
-.merge-box select {
+.merge-box .choice-field {
   width: 100%;
   min-width: 0;
   padding: 10px 11px;
@@ -2484,12 +2459,8 @@ input[type="checkbox"] {
   gap: 5px;
   border-radius: 5px;
 }
-.desktop-filters .filter-select select {
-  max-width: 100px;
-  padding: 5px 15px 5px 0;
-}
+.desktop-filters .filter-select .choice-trigger { max-width: 130px; }
 .desktop-filters .filter-select svg {
-  right: 6px;
   width: 12px;
 }
 .catalog-pending-link {
@@ -2535,11 +2506,6 @@ input[type="checkbox"] {
   .heading-copy h1 {
     flex-shrink: 0;
     white-space: nowrap;
-  }
-  .heading-caption {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 }
 
@@ -2715,7 +2681,7 @@ input[type="checkbox"] {
 .credential-scope-list > span {
   padding: 2px 6px;
   border-radius: 4px;
-  background: var(--muted);
+  background: var(--color-muted);
   overflow-wrap: anywhere;
 }
 .credential-upgrade { display: block; margin-top: 5px; color: #98620b; }
@@ -2851,8 +2817,10 @@ input[type="checkbox"] {
 .team-switch-menu {
   position: absolute;
   z-index: 60;
-  top: calc(100% - 18px);
+  top: calc(100% + 5px);
   left: 0;
+  max-height: min(360px, 60dvh);
+  overflow-y: auto;
   min-width: 220px;
   max-width: min(290px, 80vw);
   padding: 5px;
@@ -3713,8 +3681,8 @@ input[type="checkbox"] {
   right: 24px;
   z-index: 30;
 }
-.account-language select,
-.inline-language select {
+.account-language .choice-field,
+.inline-language .choice-field {
   border: 1px solid var(--color-border);
   border-radius: 6px;
   padding: 6px 10px;
@@ -4029,7 +3997,7 @@ input[type="checkbox"] {
   border-color: #9bcbb8;
 }
 .filter-select.is-active > span,
-.filter-select.is-active select,
+.filter-select.is-active .choice-trigger,
 .filter-select.is-active svg,
 .filter-unread.is-active {
   color: #08674f;
@@ -4115,9 +4083,7 @@ input[type="checkbox"] {
   align-items: center;
   margin-bottom: 20px;
 }
-.todo-filters select,
-.todo-filters > button,
-.todo-card-moves select {
+.todo-filters > button {
   border: 1px solid var(--color-border);
   border-radius: 7px;
   padding: 6px 9px;
@@ -4279,7 +4245,7 @@ input[type="checkbox"] {
   border-top: 1px solid var(--color-border);
   padding: 5px 9px;
 }
-.todo-card-moves select {
+.todo-card-moves .choice-field {
   flex: 1;
   min-width: 0;
   border: none;
@@ -4403,7 +4369,7 @@ input[type="checkbox"] {
   justify-content: space-between;
   gap: 8px;
 }
-.todo-report-picker > div select {
+.todo-report-picker > div .choice-field {
   max-width: 155px;
   font-size: 12px;
 }
@@ -4495,10 +4461,10 @@ input[type="checkbox"] {
 }
 .choice-popup {
   z-index: 80;
-  min-width: max(180px, var(--radix-select-trigger-width));
+  min-width: min(max(168px, var(--radix-select-trigger-width)), 100vw - 24px);
   max-width: calc(100vw - 24px);
   max-height: min(320px, var(--radix-select-content-available-height));
-  overflow: auto;
+  overflow: hidden;
   padding: 5px;
   background: #fff;
   border: 1px solid #dfe7e2;
@@ -4509,11 +4475,11 @@ input[type="checkbox"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  gap: 12px;
   min-height: 34px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  color: #40564a;
+  padding: 7px 10px;
+  border-radius: 7px;
+  color: var(--ui-ink);
   font-size: 12px;
   cursor: pointer;
   outline: none;
@@ -4526,10 +4492,8 @@ input[type="checkbox"] {
   color: #08674f;
   font-weight: 600;
 }
-.choice-option > span:last-child:not(.choice-detail) {
-  display: flex;
-  align-items: center;
-}
+.choice-option > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.choice-option > span:nth-child(2) { display: flex; flex: none; }
 .action-menu {
   position: relative;
   flex-shrink: 0;
@@ -4557,6 +4521,9 @@ input[type="checkbox"] {
   top: calc(100% + 5px);
   z-index: 25;
   min-width: 180px;
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   display: flex;
   flex-direction: column;
@@ -4848,7 +4815,7 @@ input[type="checkbox"] {
   min-width: 0;
 }
 .todo-field-editor input,
-.todo-field-editor select,
+.todo-field-editor .choice-field,
 .todo-field-editor textarea {
   width: 100%;
 }
@@ -5251,7 +5218,7 @@ input[type="checkbox"] {
 .calendar-toolbar { justify-content: space-between; margin: 8px 0 18px; }
 .calendar-navigation h2 { min-width: 130px; text-align: center; font-size: 16px; font-weight: 600; }
 .calendar-filters { margin-bottom: 8px; }
-.calendar-filters input, .calendar-filters select { height: 32px; max-width: 155px; min-width: 0; padding: 4px 8px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--background); font-size: 12px; }
+.calendar-filters input:not([type=checkbox]) { height: 32px; max-width: 155px; min-width: 0; padding: 4px 8px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--background); font-size: 12px; }
 .calendar-zone, .calendar-caption { color: var(--color-muted-foreground); font-size: 12px; }
 .calendar-caption { margin: 8px 0 16px; }
 .calendar-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); border: 1px solid var(--color-border); border-radius: 10px; overflow: hidden; }
@@ -5289,7 +5256,7 @@ input[type="checkbox"] {
 .calendar-input-row { align-items: end; }
 .calendar-input-row > label { flex: 1; min-width: 130px; }
 .schedule-editor { display: grid; gap: 10px; }
-.schedule-editor input, .schedule-editor select { width: 100%; min-width: 0; border: 1px solid var(--color-border); border-radius: 6px; padding: 8px; background: var(--background); }
+.schedule-editor input, .schedule-editor .choice-field { width: 100%; min-width: 0; border: 1px solid var(--color-border); border-radius: 6px; padding: 8px; background: var(--background); }
 .calendar-validity { height: 1px; padding: 0 !important; opacity: 0; }
 .calendar-event-detail { display: grid; gap: 16px; font-size: 14px; }
 .calendar-related { display: flex; flex-wrap: wrap; gap: 12px; color: var(--primary); }
@@ -5407,7 +5374,7 @@ input[type="checkbox"] {
   .calendar-agenda-item { grid-template-columns: 65px 1fr; }
   .calendar-agenda-item > span:last-child { grid-column: 2; }
   .calendar-agenda-report { gap: 6px; }
-  .calendar-filters input, .calendar-filters select { max-width: 130px; }
+
   .calendar-toolbar { gap: 8px; }
   .calendar-toolbar .view-tabs button { padding: 6px 8px; font-size: 12px; }
   .calendar-actions { gap: 6px; }
@@ -5571,7 +5538,7 @@ input[type="checkbox"] {
 .web-config-name input {margin-top:6px;}
 .ai-form-grid {display:grid;grid-template-columns:1fr 1fr;gap:12px;}
 .ai-config-form label {display:flex;flex-direction:column;gap:6px;font-size:12px;color:#728277;}
-.ai-config-form input:not([type=checkbox]),.ai-config-form select,.ai-config-form textarea,.ai-action-card>input,.ai-action-card>textarea {width:100%;border:1px solid #dce5df;border-radius:7px;padding:9px 10px;color:#223a2c;background:white;font-size:13px;}
+.ai-config-form input:not([type=checkbox]),.ai-config-form .choice-field,.ai-config-form textarea,.ai-action-card>input,.ai-action-card>textarea {width:100%;border:1px solid #dce5df;border-radius:7px;padding:9px 10px;color:#223a2c;background:white;font-size:13px;}
 .ai-config-form .ai-checkbox {flex-direction:row;align-items:center;gap:8px;}
 .ai-checkbox input {width:14px;height:14px;accent-color:#168361;}
 .ai-form-actions {display:flex;justify-content:flex-end;gap:8px;margin-top:10px;}
@@ -6007,8 +5974,8 @@ input[type="checkbox"] {
 .blocker-row a {
   overflow-wrap: anywhere;
 }
-.context-filters select,
-.context-actions select {
+.context-filters .choice-field,
+.context-actions .choice-field {
   max-width: 100%;
 }
 .context-card-open:focus-visible {
@@ -6314,7 +6281,7 @@ input[type="checkbox"] {
 .context-page-heading .context-header-actions { width: auto; flex: 1; min-width: 0; gap: 12px; }
 .context-header-search { width: 220px; max-width: 240px; height: 30px; padding: 5px 8px; flex: 0 1 220px; }
 .context-header-actions .context-create-actions { flex-shrink: 0; flex-wrap: nowrap; }
-@media(max-width:600px) {
+@container workspace (max-width: 635px) {
  .context-page-heading { display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-rows: 40px 30px; gap: 12px 8px; }
  .context-page-heading .heading-start { grid-column: 1; grid-row: 1; }
  .context-page-heading .context-header-actions { display: contents; }
@@ -6344,17 +6311,10 @@ input[type="checkbox"] {
 .module-header-tools .todo-actions > button { height: 30px; padding: 5px 8px; font-size: 12px; white-space: nowrap; }
 .module-header-tools .calendar-filters { margin: 0; justify-content: flex-end; gap: 6px; }
 .module-header-tools .calendar-filters > input { width: 108px; }
-.module-header-tools .calendar-filters input,
-.module-header-tools .calendar-filters select,
+.module-header-tools .calendar-filters input:not([type=checkbox]),
 .module-header-tools .calendar-filters > button { height: 30px; min-height: 30px; padding: 4px 8px; font-size: 12px; }
-.module-header-tools .calendar-zone { width: 160px; min-width: 100px; }
+.module-header-tools .calendar-zone { min-width: 0; }
 .module-header-tools .calendar-zone input { width: 100%; }
-@media(max-width:1100px) {
- .todo-page-heading .heading-caption { display: none; }
- .calendar-page-heading { flex-wrap: wrap; }
- .calendar-page-heading .module-header-tools { flex-basis: 100%; }
- .calendar-page-heading .calendar-filters { justify-content: flex-start; }
-}
 @media(max-width:800px) {
  .todo-page-heading { flex-wrap: wrap; }
  .todo-page-heading .module-header-tools { flex-basis: 100%; }
@@ -6618,13 +6578,13 @@ input[type="checkbox"] {
 .personal-inbox-list li { border-bottom: 1px solid var(--color-border); }
 .activity-row { display: flex; align-items: center; gap: 8px; padding: 0 8px; }
 .activity-edits { margin: 0 0 10px 36px; }
-.activity-edits summary { cursor: pointer; font-size: 12px; color: var(--muted-foreground); }
+.activity-edits summary { cursor: pointer; font-size: 12px; color: var(--color-muted-foreground); }
 .activity-row.unread { background: #f4f8f6; }
 .personal-inbox-list a { display: flex; align-items: center; gap: 12px; padding: 12px 4px; flex: 1; min-width: 0; color: inherit; }
 .personal-inbox-list a:hover strong { text-decoration: underline; }
 .personal-inbox-list a svg { flex: none; }
 .personal-inbox-list a > span { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; }
-.personal-inbox-list small { color: var(--muted-foreground); }
+.personal-inbox-list small { color: var(--color-muted-foreground); }
 
 .ai-approval-options .action-menu-panel { width: min(230px, 70vw); }
 .ai-approval-options .action-menu-panel p { margin: 4px 8px 6px; font-size: 12px; }
@@ -6652,7 +6612,7 @@ input[type="checkbox"] {
 }
 .credential-scope-matrix thead th {
   padding-block: 8px;
-  background: var(--muted);
+  background: var(--color-muted);
   font-weight: 500;
 }
 .credential-scope-matrix thead th:first-child {
@@ -6662,7 +6622,7 @@ input[type="checkbox"] {
   border-top-right-radius: 7px;
 }
 .credential-scope-matrix tbody tr:hover {
-  background: var(--muted);
+  background: var(--color-muted);
 }
 .credential-scope-matrix tbody tr > * {
   border-top: 1px solid var(--color-border);
@@ -6682,7 +6642,7 @@ input[type="checkbox"] {
 .credential-scope-matrix th small {
   display: block;
   margin-top: 2px;
-  color: var(--muted-foreground);
+  color: var(--color-muted-foreground);
   font-size: 11px;
   font-weight: 400;
 }
@@ -6708,7 +6668,7 @@ input[type="checkbox"] {
   outline-offset: 2px;
 }
 .credential-scope-unavailable, .credential-scope-help {
-  color: var(--muted-foreground);
+  color: var(--color-muted-foreground);
 }
 .credential-scope-unavailable {
   display: inline-block;

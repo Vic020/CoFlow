@@ -37,14 +37,13 @@ import {
   states,
   totals,
   metricProgress,
-  metricScale,
-  trend,
   type Milestone,
   type Ref,
   type Change,
 } from "@/lib/milestone";
 import { publicDemo } from "@/lib/runtime";
 import { BoardStats, MilestoneCard, Progress } from "./milestone-board";
+import { MilestoneTrend, dataHref } from "./milestone-review";
 import { Markdown } from "./markdown";
 
 function usePlans(project: string, id = "") {
@@ -111,194 +110,14 @@ function useLabels() {
     new Intl.NumberFormat(locale, { maximumFractionDigits: 3 }).format(n);
   return { t, date, fmt, num };
 }
-function MilestoneTrend({
-  m,
-  from,
-  to,
-}: {
-  m: Milestone;
-  from: string;
-  to: string;
-}) {
-  const { t, fmt, num } = useLabels();
-  const { timeZone } = useI18n();
-  const ai = useAssistant();
-  const [span, set] = useState(7);
-  const [page, setPage] = useState(0);
-  const a = from < m.start ? m.start : from,
-    b = to > m.end ? m.end : to;
-  const pageDays = span * 52;
-  const maxPage = Math.max(
-    0,
-    Math.floor((Date.parse(b) - Date.parse(a)) / (86400000 * pageDays)),
-  );
-  const currentPage = Math.min(maxPage, page);
-  const first = addDays(a, currentPage * pageDays),
-    lastDay = addDays(first, pageDays - 1);
-  const rows = trend(m, first, lastDay < b ? lastDay : b, span, timeZone);
-  const last = rows.filter((r) => r.points).slice(-2);
-  return (
-    <div className="ms-trend">
-      <div className="ms-bar">
-        <strong>
-          {m.metric || t("执行进度")} · {t("周期回顾")}
-        </strong>
-        <div className="segmented">
-          {[1, 7, 14].map((v) => (
-            <button
-              key={v}
-              className={span === v ? "active" : ""}
-              onClick={() => {
-                set(v);
-                setPage(0);
-              }}
-            >
-              {v === 1 ? t("1 天") : t("{n} 天", { n: v })}
-            </button>
-          ))}
-        </div>
-      </div>
-      {maxPage > 0 && (
-        <div className="ms-bar">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!currentPage}
-            onClick={() => setPage(currentPage - 1)}
-          >
-            {t("上一页")}
-          </Button>
-          <span>
-            {currentPage + 1} / {maxPage + 1}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={currentPage >= maxPage}
-            onClick={() => setPage(currentPage + 1)}
-          >
-            {t("下一页")}
-          </Button>
-        </div>
-      )}
-      <div className="ms-chart">
-        {rows.map((r) => (
-          <div className="ms-chart-item" key={r.start}>
-            <b>{r.points ? num(r.amount) : "—"}</b>
-            <span>
-              <i
-                style={{
-                  height:
-                    (r.points
-                      ? Math.max(
-                          4,
-                          Math.min(
-                            100,
-                            100 *
-                              (m.metric
-                                ? metricScale(m, r.amount).ratio
-                                : r.done / (r.total || 1)),
-                          ),
-                        )
-                      : 0) + "%",
-                }}
-              />
-            </span>
-            <small>{fmt(r.start)}</small>
-          </div>
-        ))}
-      </div>
-      <div className="ms-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>{t("周期")}</th>
-              <th>{t("排期任务完成")}</th>
-              <th>Timeline</th>
-              <th>{m.metric || t("已完成")}</th>
-              <th>Data</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.start}>
-                <td>
-                  {fmt(r.start)} – {fmt(r.end)}
-                </td>
-                <td>
-                  {r.done} / {r.total}
-                </td>
-                <td>{r.reports}</td>
-                <td>{r.points ? num(r.amount) + " " + m.unit : "—"}</td>
-                <td>
-                  <Link href={dataHref(m, r.start, r.end)}>
-                    {t("查看数据")} ↗
-                  </Link>
-                  <button
-                    className="ms-link"
-                    style={{ marginLeft: 12 }}
-                    onClick={() => {
-                      ai.newConversation();
-                      ai.setInput(
-                        t(
-                          "汇总关联简报、任务和指标。对比上个周期，说明差距原因、证据和下一步建议。",
-                        ) +
-                          "\n" +
-                          m.title +
-                          " · " +
-                          r.start +
-                          " – " +
-                          r.end +
-                          "\nmilestone_id=" +
-                          m.id +
-                          "\nproject_id=" +
-                          m.project_id,
-                      );
-                      ai.setPanel(true);
-                    }}
-                  >
-                    {t("复盘本期")}
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {!rows.length ? (
-        <small>{t("当前时间范围没有交集")}</small>
-      ) : (
-        <small>
-          {m.metric
-            ? last.length === 2
-              ? t("较上个有记录周期变化 {value}", {
-                  value: num(last[1].amount - last[0].amount) + " " + m.unit,
-                })
-              : t("缺失数值显示为横线，不计为零")
-            : t("周期任务按期次统计，其他任务按排期开始日统计")}
-        </small>
-      )}
-    </div>
-  );
-}
-function dataHref(m: Milestone, start: string, end: string) {
-  return (
-    "/statistics?" +
-    new URLSearchParams({
-      filters: "1",
-      project: m.project_id,
-      milestone: m.id,
-      from: start,
-      to: addDays(end, 1),
-    })
-  );
-}
 export function MilestoneData({
   id,
   project,
   from,
   to,
+  zone,
 }: {
+  zone: string;
   id: string;
   project: string;
   from: string;
@@ -315,10 +134,18 @@ export function MilestoneData({
         Milestone · {m.title} ↗
       </Link>
       <Progress m={m} />
-      <MilestoneTrend m={m} from={from} to={addDays(to, -1)} />
+      <MilestoneTrend
+        key={m.id}
+        m={m}
+        from={from}
+        to={addDays(to, -1)}
+        zone={zone}
+      />
     </section>
   ) : error ? (
     <small role="alert">{t(error)}</small>
+  ) : items ? (
+    <small>{t("暂无匹配记录")}</small>
   ) : (
     <PageLoading variant="list" />
   );
@@ -546,6 +373,23 @@ function Detail({
           )}
         </div>
       </div>
+      <details className="ms-block ms-review" open={!!m.metric}>
+        <summary>{t("进展与数据")}</summary>
+        {m.metric && (
+          <small>
+            {t(m.aggregate === "sum" ? "基线加累计增量" : "取最新值")} ·{" "}
+            {t("目标差距")} {num(Math.max(0, metricProgress(m).gap))} {m.unit}
+          </small>
+        )}
+        <MilestoneTrend
+          m={m}
+          from={m.start}
+          to={m.end}
+          record={
+            can ? (day) => edit({ action: "checkin", m, day }) : undefined
+          }
+        />
+      </details>
       <section className="ms-block">
         <div className="ms-bar">
           <h3>
@@ -785,16 +629,6 @@ function Detail({
           )}
         </div>
       </section>
-      <details className="ms-block">
-        <summary>{t("进展与数据")}</summary>
-        {m.metric && (
-          <small>
-            {t(m.aggregate === "sum" ? "基线加累计增量" : "取最新值")} ·{" "}
-            {t("目标差距")} {num(Math.max(0, metricProgress(m).gap))} {m.unit}
-          </small>
-        )}
-        <MilestoneTrend m={m} from={m.start} to={m.end} />
-      </details>
       <details className="ms-block">
         <summary>
           {t("历史")} <small>{m.history.length}</small>

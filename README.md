@@ -6,7 +6,7 @@
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 <p align="center"><a href="https://vic020.github.io/CoFlow/">Timeline demo ↗</a> · <a href="https://vic020.github.io/CoFlow/todo/">Todo demo ↗</a> · <a href="https://vic020.github.io/CoFlow/docs/">Docs demo ↗</a> · Synthetic data, no sign-in required</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.2-087354" alt="Version 0.8.2" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.8.3-087354" alt="Version 0.8.3" /></a>
   <img src="https://img.shields.io/badge/status-early_self_hosted-e5a53e" alt="Early self-hosted release" />
 </p>
 <p align="center">
@@ -54,7 +54,7 @@ Work moves faster, while results spread across more chats, terminals, and tools.
 
 **CoFlow is that shared delivery hall for the Agent era.** Agents report progress, links, and blockers to a common Timeline. People review the important updates, discuss results, and send feedback back to their Agents. AI keeps work moving; people stay focused on what matters.
 
-> **Current version: 0.8.2.**
+> **Current version: 0.8.3.**
 
 Review multi-day measurements together in Milestone. In AI chat, expand **Run details** to compare the draft with the saved result.
 
@@ -173,7 +173,9 @@ Install a prebuilt CLI with one command. The [installer](scripts/install-cli.sh)
 curl --disable -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Vic020/CoFlow/main/scripts/install-cli.sh | bash
 ```
 
-[Version 0.8.2 release notes](docs/releases/v0.8.2.md)
+Starting with 0.8.3, the official installer enables daily CLI and Skill updates on use. Run the new installer once to migrate an older CLI. [Recognized user-level Skills](skills/coflow/references/installation.md#updating-an-existing-installation) update as a bundle. Cargo builds and custom copies stay untouched. Use `coflow update check --json` to compare versions and `coflow update apply` to install available updates manually. Set `COFLOW_AUTO_UPDATE=0` to disable automatic updates.
+
+[Version 0.8.3 release notes](docs/releases/v0.8.3.md)
 
 ## Agent integration
 
@@ -191,7 +193,7 @@ Install one CoFlow Skill for reporting, Todo and available Calendar operations; 
 
 Reporting concrete work through the enhanced Skill also reconciles its Todo records: reuse or create tasks for work in progress, confirmed future work and finished work, then link the report. Repeated progress updates reuse the same tasks; delivery awaiting acceptance stays under review. This is a client workflow, with explicit report-only and missing-access handling; the API does not create tasks automatically.
 
-The unified Skill is **v1.7.0** (first introduced at 1.0.0), without a `dev` suffix, independently of the app version. Its `metadata.version` covers the entry and all linked references: fixes increment the patch version, compatible capabilities increment the minor version, and incompatible workflow or configuration changes increment the major version. Versions change only through an explicit update; an app release alone does not change the Skill version. Update the whole bundle and retain the existing project binding and credentials.
+CoFlow Skill **v1.8.0** has been versioned independently of the app since 1.0.0. Its stable `metadata.version` covers the entry and all linked references. Patch versions contain fixes, minor versions add compatible features, and major versions introduce breaking changes to workflows or configuration. An app release alone leaves the Skill version unchanged. When updating a custom installation, replace the whole bundle and retain the project binding and credentials.
 
 [Agent Skill](skills/coflow/SKILL.md) · [CLI guide](skills/coflow/references/cli.md) · [OpenAPI](docs/openapi.yaml) · [Example report](docs/example-report.json) · [User guide](https://github.com/Vic020/CoFlow/wiki)
 

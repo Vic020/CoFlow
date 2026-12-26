@@ -16,6 +16,7 @@ import { planDates, repeatDates } from "../apps/web/lib/task-dates.ts";
 import {
   boardStats,
   metricProgress,
+  reviewWindow,
   totals,
   trend,
 } from "../apps/web/lib/milestone.ts";
@@ -457,4 +458,45 @@ test("Milestone backfills plot measurement dates, preserving gaps and real zeroe
   assert.deepEqual(daily(), [0, null, 18, null, 24, null, null]);
   const [week] = trend(m, "2026-04-01", "2026-04-07", 7, "UTC");
   assert.deepEqual([week.amount, week.points, week.reports], [24, 3, 1]);
+});
+
+test("Milestone daily pages preserve leap days, partial months and pinned fortnight boundaries", () => {
+  const start = "2027-12-25", end = "2028-05-13";
+  assert.deepEqual(reviewWindow(start, end, "2028-02-20", 1), {
+    day: "2028-02-20", first: "2028-02-01", last: "2028-02-29",
+  });
+  assert.deepEqual(reviewWindow(start, end, "2027-03-10", 1), {
+    day: start, first: start, last: "2027-12-31",
+  });
+  assert.deepEqual(reviewWindow(start, end, "2029-02-20", 1), {
+    day: end, first: "2028-05-01", last: end,
+  });
+  const next = addDays(start, 8 * 14);
+  assert.equal(reviewWindow(start, end, addDays(next, -1), 14).last, addDays(next, -1));
+  assert.equal(reviewWindow(start, end, next, 14).first, next);
+  assert.equal(reviewWindow(end, start, next, 1), null);
+});
+
+test("Metric evidence keeps original sources, note-only gaps and distinct publishing days", () => {
+  const m = {
+    metric: "Test", aggregate: "sum", baseline: 5,
+    points: [
+      { date: "2028-01-31", value: 2, report_id: "a" },
+      { date: "2028-02-01", value: 0, report_id: "a" },
+      { date: "2028-02-02", value: null, note: "pending" },
+    ],
+    todos: [{ id: "prep", schedule: { start_date: "2028-01-31" } }],
+    periods: [{ date: "2028-02-01", tasks: ["prep"] }],
+    reports: [{ id: "a", date: "2028-02-02T17:30:00Z" }],
+  };
+  const [first, second, third] = trend(m, "2028-02-01", "2028-02-03", 1, "Asia/Shanghai");
+  assert.equal(first.observations[0].report_id, "a");
+  assert.equal(first.amount, 7);
+  assert.equal(first.points, 1);
+  assert.equal(first.reports, 0);
+  assert.equal(first.tasks[0].id, "prep");
+  assert.equal(second.observations[0].note, "pending");
+  assert.equal(second.points, 0);
+  assert.equal(third.publications[0].id, "a");
+  assert.equal(third.points, 0);
 });

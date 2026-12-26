@@ -140,7 +140,7 @@ fn command_registry_help_and_typo_contract() {
     let data = value(command(&home).args(["help", "--json"]).output().unwrap());
     assert_eq!(data["version"], env!("CARGO_PKG_VERSION"));
     let entries = data["commands"].as_array().unwrap();
-    assert_eq!(entries.len(), 144);
+    assert_eq!(entries.len(), 146);
     let item = entries
         .iter()
         .find(|entry| entry["name"] == "catalog merge")
@@ -693,4 +693,39 @@ fn milestone_preview_never_posts_to_an_older_server() {
         "CAPABILITY_UNAVAILABLE",
     );
     thread.join().unwrap();
+}
+
+#[test]
+fn updater_opt_out_is_offline_and_does_not_touch_configuration() {
+    let home = TempDir::new().unwrap();
+    let output = command(&home)
+        .env("COFLOW_AUTO_UPDATE", "0")
+        .args(["update", "sync", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    assert_eq!(value(output)["status"], "disabled");
+    let invalid = command(&home)
+        .args([
+            "update",
+            "check",
+            "--server",
+            "https://example.invalid",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    error(invalid, 2, "INVALID_FLAG");
+    let unsafe_path = command(&home)
+        .args([
+            "update",
+            "apply",
+            "--skill-dir",
+            "./skills/coflow",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    error(unsafe_path, 2, "INVALID_FLAG");
+    assert!(!home.path().join(".config").exists());
 }

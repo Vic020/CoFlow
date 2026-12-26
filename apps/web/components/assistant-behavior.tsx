@@ -6,6 +6,7 @@ import { request } from "@/lib/types";
 import { useAuth } from "./auth-gate";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
+import { SelectMenu } from "./ui/select-menu";
 import { ContentSkeleton } from "./ui/loading-status";
 
 type Behavior = {
@@ -118,23 +119,22 @@ export function AssistantBehavior() {
       </p>
       <label>
         {t("模型自动重试次数")}
-        <select
-          value={settings.model_retries}
+        <SelectMenu
+          variant="field"
+          label={t("模型自动重试次数")}
+          value={String(settings.model_retries)}
           disabled={busy}
-          onChange={(event) => {
+          onChange={(value) => {
             setSaved(false);
             setSettings({
               ...settings,
-              model_retries: Number(event.target.value),
+              model_retries: Number(value),
             });
           }}
-        >
-          {[0, 1, 2, 3, 4, 5].map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
+          options={["0", "1", "2", "3", "4", "5"].map((value) => ({
+            value, label: value,
+          }))}
+        />
       </label>
       <p className="muted">
         {t(

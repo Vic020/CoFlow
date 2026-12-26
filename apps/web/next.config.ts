@@ -35,6 +35,10 @@ const config: NextConfig = {
                 { key: "X-Content-Type-Options", value: "nosniff" },
               ],
             },
+            {
+              source: "/agent/coflow/manifest.json",
+              headers: [{ key: "Content-Type", value: "application/json; charset=utf-8" }],
+            },
           ];
         },
         async rewrites() {

@@ -16,8 +16,8 @@ export function DialogContent({
   const { t: tr } = useI18n();
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-slate-950/30 backdrop-blur-[2px]" />
-      <DialogPrimitive.Content
+      <DialogPrimitive.Overlay data-ui="overlay" className="fixed inset-0 z-40 bg-slate-950/30 backdrop-blur-[2px]" />
+      <DialogPrimitive.Content data-ui="dialog"
         className={cn(
           "fixed z-50 bg-background shadow-xl border border-border outline-none",
           className,
@@ -25,7 +25,7 @@ export function DialogContent({
         {...props}
       >
         {children}
-        <DialogPrimitive.Close
+        <DialogPrimitive.Close data-ui="close"
           aria-label={tr("关闭")}
           className="absolute right-4 top-4 rounded-md p-2 text-muted-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary"
         >

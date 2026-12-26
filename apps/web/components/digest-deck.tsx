@@ -83,16 +83,27 @@ function CardText({ card, focused }: { card: Tile; focused: boolean }) {
       </div>
       {focused && pages > 1 && (
         <div className="digest-pages">
+          <button
+            aria-label={t("上一页")}
+            disabled={page === 0}
+            onClick={() => el.current?.scrollTo({
+              left: (page - 1) * el.current.clientWidth,
+              behavior: reduce() ? "instant" : "smooth",
+            })}
+          >
+            <ChevronLeft size={14} />
+          </button>
           {page + 1} / {pages}
           <button
+            aria-label={t("下一页")}
+            disabled={page + 1 === pages}
             onClick={() =>
               el.current?.scrollTo({
-                left: ((page + 1) % pages) * el.current.clientWidth,
+                left: (page + 1) * el.current.clientWidth,
                 behavior: reduce() ? "instant" : "smooth",
               })
             }
           >
-            {t("翻页")}
             <ChevronRight size={14} />
           </button>
         </div>
@@ -343,8 +354,8 @@ export function DigestDeck({
   return (
     <div className="digest-deck" data-focus={focused}>
       <div className="digest-controls">
-        <div className="digest-progress" aria-live="polite">
-          <span>
+        <div className="digest-progress">
+          <span aria-live="polite">
             {focused
               ? index + 1 + " / " + items.length
               : t("已阅 {done} / {total}", {
@@ -352,7 +363,20 @@ export function DigestDeck({
                   total: items.length,
                 })}
           </span>
-          <progress value={total} max={items.length} />
+          <progress value={total} max={items.length} aria-label={t("已阅 {done} / {total}", {done: total, total: items.length})} />
+          {items.length > 1 && items.length <= 14 && (
+            <div className="digest-index" role="group" aria-label={t("总结卡片")}>
+              {items.map((item) => (
+                <button type="button" key={item.id}
+                  disabled={saving}
+                  title={item.title}
+                  aria-label={t("专注查看 {title}", { title: item.title })}
+                  aria-current={item.id === current ? "step" : undefined}
+                  data-read={reviewed.includes(item.id)}
+                  onClick={() => transition(item.id)} />
+              ))}
+            </div>
+          )}
         </div>
         <div>
           <button

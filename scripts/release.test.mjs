@@ -221,6 +221,8 @@ test("full pipeline and resume use only simulated GitHub/registry/hooks; plan pe
     "docs/releases/v0.4.1.md": "# Synthetic release\n",
     "docs/openapi.yaml": "openapi: 3.1.0\n",
     "skills/coflow/SKILL.md": "# Synthetic skill\n",
+    "skills/coflow/manifest.json": "{}\n",
+    "scripts/install-cli.sh": "# Synthetic installer\n",
     ...Object.fromEntries(
       ["installation.md", "reporting.md", "todos.md", "calendar.md"].map(
         (n) => ["skills/coflow/references/" + n, "# " + n + "\n"],
@@ -288,7 +290,7 @@ else if(args[0]==='api'){
  const b=JSON.stringify({manifests:[{platform:{architecture:'amd64',os:'linux'}}]});return new Response(b,{headers:{'docker-content-digest':'sha256:'+createHash('sha256').update(b).digest('hex')}});
  }if(u.hostname==='example.github.io'){
  if(u.pathname.endsWith('/api/v1/meta'))return new Response('',{status:404});
- const relative=u.pathname.replace('/project/agent/coflow/','skills/coflow/').replace('/project/agent/openapi.yaml','docs/openapi.yaml');return new Response(fs.readFileSync(relative));
+ const relative=u.pathname.replace('/project/agent/coflow/','skills/coflow/').replace('/project/agent/openapi.yaml','docs/openapi.yaml').replace('/project/agent/install-cli.sh','scripts/install-cli.sh');return new Response(fs.readFileSync(relative));
  }throw Error('Network access forbidden in synthetic release test');};`,
     { mode: 0o600 },
   );

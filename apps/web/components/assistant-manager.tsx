@@ -11,6 +11,7 @@ import {
   DialogDescription,
 } from "./ui/dialog";
 import { Button } from "./ui/button";
+import { ActionMenu } from "./ui/action-menu";
 import { ContentSkeleton, LoadingStatus } from "./ui/loading-status";
 import { SelectMenu } from "./ui/select-menu";
 import { civilDay } from "@/lib/calendar";
@@ -295,6 +296,7 @@ export function AssistantHistory({
                 highlightCurrent && ai.current?.id === c.id ? "page" : undefined
               }
               type="button"
+              title={c.title}
               disabled={op.busy || ai.busy || state === "deleted"}
               onClick={() =>
                 void op.run(async () => {
@@ -310,7 +312,7 @@ export function AssistantHistory({
                 </small>
               )}
             </button>
-            <div className="ai-item-actions">
+            <ActionMenu label={tr("更多操作") + " · " + c.title} className="ai-history-options">
               {(state === "deleted"
                 ? [["restore", "恢复"]]
                 : state === "archived"
@@ -327,6 +329,7 @@ export function AssistantHistory({
                 <button
                   key={a}
                   type="button"
+                  role="menuitem"
                   disabled={op.busy}
                   onClick={() => {
                     setEdit(c);
@@ -337,7 +340,7 @@ export function AssistantHistory({
                   {tr(label)}
                 </button>
               ))}
-            </div>
+            </ActionMenu>
           </div>
         </div>
       ))}

@@ -23,6 +23,7 @@ import {
 import type { Meta } from "@/lib/types";
 
 export function ContextDirectory({
+  hidden,
   nodes,
   loading,
   meta,
@@ -32,6 +33,7 @@ export function ContextDirectory({
   onOpen,
   onCreate,
 }: {
+  hidden: boolean;
   nodes: ContextNode[];
   loading: boolean;
   meta: Meta;
@@ -124,7 +126,7 @@ export function ContextDirectory({
     );
   }
   return (
-    <aside className="context-directory">
+    <aside id="context-directory" className="context-directory" hidden={hidden}>
       <div className="context-directory-heading">
         <BookOpen size={15} />
         <strong>{tr("目录")}</strong>

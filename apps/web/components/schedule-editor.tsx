@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useI18n } from "./i18n-provider";
+import { SelectMenu } from "./ui/select-menu";
 import {
   localTime,
   wallTimeCandidates,
@@ -55,16 +56,17 @@ export function ScheduleEditor({
   }
   return (
     <div className="schedule-editor">
-      <select
-        aria-label={tr("排期类型")}
+      <SelectMenu
+        variant="field"
+        label={tr("排期类型")}
         value={value?.kind || ""}
-        onChange={(e) => {
+        onChange={(kind) => {
           setError("");
           setPending(null);
           onChange(
-            e.target.value === "date-range"
+            kind === "date-range"
               ? { kind: "date-range", start_date: "", end_date: "" }
-              : e.target.value
+              : kind
                 ? {
                     kind: "time-range",
                     start_at: "",
@@ -74,11 +76,12 @@ export function ScheduleEditor({
                 : null,
           );
         }}
-      >
-        <option value="">{tr("未排期")}</option>
-        <option value="date-range">{tr("全天日期")}</option>
-        <option value="time-range">{tr("具体时间")}</option>
-      </select>
+        options={[
+          { value: "", label: tr("未排期") },
+          { value: "date-range", label: tr("全天日期") },
+          { value: "time-range", label: tr("具体时间") },
+        ]}
+      />
       {value?.kind === "date-range" && (
         <div className="calendar-input-row">
           <label>
@@ -152,20 +155,19 @@ export function ScheduleEditor({
           {pending && (
             <label>
               {tr("此时间出现两次，请选择时刻")}
-              <select
+              <SelectMenu
+                variant="field"
+                label={tr("此时间出现两次，请选择时刻")}
                 required
-                defaultValue=""
-                onChange={(e) => {
-                  if (e.target.value) apply(pending.field, e.target.value);
+                value=""
+                onChange={(at) => {
+                  if (at) apply(pending.field, at);
                 }}
-              >
-                <option value="">{tr("请选择")}</option>
-                {pending.choices.map((at) => (
-                  <option key={at} value={at}>
-                    {at}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: "", label: tr("请选择") },
+                  ...pending.choices.map((at) => ({ value: at, label: at })),
+                ]}
+              />
             </label>
           )}
         </>

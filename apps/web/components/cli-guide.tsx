@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { ArrowRight, Check, Copy, Download, Terminal } from "lucide-react";
-import { useState } from "react";
-import { DocsHeader, ModuleSupportLink } from "./docs-header";
+import { useEffect, useState } from "react";
+import { DocsContents, DocsHeader, ModuleSupportLink } from "./docs-header";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { publicDemo, repositoryURL } from "@/lib/runtime";
+import { coflowSkillVersion } from "@/lib/skill-version";
+import appPackage from "@/package.json";
 
 const installerURL = "https://raw.githubusercontent.com/Vic020/CoFlow/main/scripts/install-cli.sh";
 const installCommand = `curl --disable -fsSL --proto '=https' --proto-redir '=https' ${installerURL} | bash`;
@@ -14,29 +16,59 @@ const cliReference = `${repositoryURL}/blob/main/skills/coflow/references`;
 
 const sections = [
   ["download", "下载与安装"],
+  ["updates", "版本与更新"],
   ["connect", "连接团队"],
   ["commands", "常用命令"],
 ] as const;
 
+function Command({ value, copyLabel }: { value: string; copyLabel?: string }) {
+  const { t } = useI18n();
+  const [status, setStatus] = useState<"ready" | "copied" | "failed">("ready");
+  useEffect(() => {
+    if (status !== "copied") return;
+    const timer = setTimeout(() => setStatus("ready"), 2400);
+    return () => clearTimeout(timer);
+  }, [status]);
+  return (
+    <>
+      <div className="cli-snippet cli-install-command">
+        <pre><code>{value}</code></pre>
+        <Button variant="outline" size="sm" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(value);
+            setStatus("copied");
+          } catch {
+            setStatus("failed");
+          }
+        }}>
+          {status === "copied" ? <Check /> : <Copy />}
+          <span aria-live="polite">{status === "copied" ? t("已复制") : copyLabel ?? t("复制")}</span>
+        </Button>
+      </div>
+      {status === "failed" && <p role="status">{t("请选中内容手动复制。")}</p>}
+    </>
+  );
+}
+
 export function CLIGuide() {
   const { t } = useI18n();
-  const [copyStatus, setCopyStatus] = useState<"ready" | "copied" | "failed">("ready");
+  const toc = <DocsContents sections={sections.map(([id, title]) => ({id, title: t(title)}))} />;
   return (
     <div className="collaboration-docs">
       <DocsHeader page="cli" />
       <div className="docs-layout">
         <aside className="docs-toc">
           <p>{t("本页目录")}</p>
-          <nav aria-label={t("本页目录")}>
-            {sections.map(([id, title]) => (
-              <a key={id} href={`#${id}`}>
-                {t(title)}
-              </a>
-            ))}
-          </nav>
+          {toc}
         </aside>
         <main className="docs-article cli-guide">
           <div className="docs-intro">
+            <span>
+              {t("本站版本 · CoFlow / CLI v{app} · Skill v{skill}", {
+                app: appPackage.version,
+                skill: coflowSkillVersion,
+              })}
+            </span>
             <h1>CoFlow CLI</h1>
             <p>
               {t(
@@ -44,6 +76,10 @@ export function CLIGuide() {
               )}
             </p>
           </div>
+          <details className="docs-mobile-toc">
+            <summary>{t("本页目录")}</summary>
+            {toc}
+          </details>
           <article>
             <section aria-labelledby="download">
               <h2 id="download">{t("下载与安装")}</h2>
@@ -76,35 +112,31 @@ export function CLIGuide() {
                   {t("查看安装脚本")}
                 </a>
               </p>
-              <div className="cli-snippet cli-install-command">
-                <pre><code>{installCommand}</code></pre>
-                <Button variant="outline" size="sm" onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(installCommand);
-                    setCopyStatus("copied");
-                  } catch {
-                    setCopyStatus("failed");
-                  }
-                }}>
-                  {copyStatus === "copied" ? <Check /> : <Copy />}
-                  {t(copyStatus === "copied" ? "已复制" : "复制")}
-                </Button>
-              </div>
-              {copyStatus === "failed" && <p role="status">{t("请选中内容手动复制。")}</p>}
+              <Command value={installCommand} />
               <h3>{t("从源码安装")}</h3>
               <p>
                 {t(
                   "在 CoFlow 仓库根目录运行。构建需要 Rust 1.83 或更新版本，安装后的 coflow 可独立运行。",
                 )}
               </p>
-              <pre className="cli-snippet">
-                <code>
-                  cargo install --path apps/cli --locked --root "$HOME/.coflow"
-                </code>
-              </pre>
+              <Command value={'cargo install --path apps/cli --locked --root "$HOME/.coflow"'} />
               <p>
                 <a href={`${repositoryURL}/blob/main/docs/CLI_RELEASE.md`}>
                   {t("查看归档校验说明")}
+                </a>
+              </p>
+            </section>
+            <section aria-labelledby="updates">
+              <h2 id="updates">{t("版本与更新")}</h2>
+              <p>
+                {t("使用 CLI 时，默认每天最多检查一次新版本，自动更新通过官方脚本安装的 CLI 和已登记的原版 Skill。设置 COFLOW_AUTO_UPDATE=0 可关闭自动更新。")}
+              </p>
+              <Command value="coflow update check --json" copyLabel={t("复制检查命令")} />
+              <Command value="coflow update apply" copyLabel={t("复制更新命令")} />
+              <p className="docs-skill-note">
+                {t("检查命令只对比本机版本与最新正式版。关闭自动更新后仍可手动更新。旧版 CLI 若不支持 update，请重新运行安装脚本。")}{" "}
+                <a href={`${cliReference}/installation.md#updating-an-existing-installation`}>
+                  {t("如何登记 Skill")}
                 </a>
               </p>
             </section>
@@ -115,13 +147,7 @@ export function CLIGuide() {
                   "将示例地址换成你的 CoFlow 团队站点。打开终端显示的网页，输入配对码并核对账号、空间和权限。默认只读。",
                 )}
               </p>
-              <pre className="cli-snippet">
-                <code>
-                  {
-                    "export COFLOW_URL=https://coflow.example.com\ncoflow auth login\ncoflow whoami"
-                  }
-                </code>
-              </pre>
+              <Command value={"export COFLOW_URL=https://coflow.example.com\ncoflow auth login\ncoflow whoami"} />
               {publicDemo ? (
                 <p>{t("公开演示仅供浏览。请在自己的 CoFlow 实例中登录。")}</p>
               ) : (

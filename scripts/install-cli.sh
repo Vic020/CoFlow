@@ -7,7 +7,8 @@ bin_dir="${COFLOW_INSTALL_DIR:-$HOME/.coflow/bin}"
 update_path=true
 usage() {
   printf '%s\n' 'Usage: bash install-cli.sh [--version vX.Y.Z] [--bin-dir DIRECTORY] [--no-path]' \
-    'Installs CoFlow from GitHub Releases and configures PATH for Bash, Zsh, or Fish.'
+    'Installs CoFlow from GitHub Releases and configures PATH for Bash, Zsh, or Fish.' \
+    'Managed installs update automatically by default. Set COFLOW_AUTO_UPDATE=0 to disable.'
 }
 die() { printf 'coflow install: %s\n' "$*" >&2; exit 1; }
 
@@ -51,8 +52,17 @@ name="coflow-v$version-$platform"
 url="$repo/releases/download/v$version/$name.tar.gz"
 work="$(mktemp -d)"
 staged=''
+publishing=false
 cleanup() {
-  if [[ -n "$staged" ]]; then rm -f -- "$staged"; fi
+  # Publish the binary last. If its rename failed, restore the old marker.
+  if $publishing && [[ -e "$staged/coflow" && ! -e "$staged/.coflow-managed" ]]; then
+    if [[ -e "$staged/previous" ]]; then
+      mv -f -- "$staged/previous" "$marker"
+    else
+      rm -f -- "$marker"
+    fi
+  fi
+  if [[ -n "$staged" ]]; then rm -rf -- "$staged"; fi
   rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -73,10 +83,25 @@ chmod 755 "$work/coflow"
 mkdir -p -- "$bin_dir"
 bin_dir="$(cd -- "$bin_dir" && pwd)"
 [[ ! -d "$bin_dir/coflow" ]] || die "$bin_dir/coflow is a directory."
-staged="$(mktemp "$bin_dir/.coflow.XXXXXX")"
-install -m 755 "$work/coflow" "$staged"
-mv -f -- "$staged" "$bin_dir/coflow"
+marker="$bin_dir/.coflow-managed"
+[[ ! -L "$marker" && ( ! -e "$marker" || -f "$marker" ) ]] || die "Invalid management marker at $marker."
+staged="$(mktemp -d "$bin_dir/.coflow.XXXXXX")"
+install -m 755 "$work/coflow" "$staged/coflow"
+binary_sum="$(checksum "$staged/coflow")"
+binary_hash="${binary_sum%% *}"
+[[ "$binary_hash" =~ ^[0-9a-f]{64}$ ]] || die "Could not checksum the installed executable."
+printf '%s\n' "$binary_hash" > "$staged/.coflow-managed"
+chmod 600 "$staged/.coflow-managed"
+if [[ -f "$marker" ]]; then ln "$marker" "$staged/previous"; fi
+publishing=true
+mv -f -- "$staged/.coflow-managed" "$marker"
+mv -f -- "$staged/coflow" "$bin_dir/coflow"
 printf 'Installed CoFlow %s at %s/coflow\n' "$version" "$bin_dir"
+case "$version" in
+  0.[0-7].*|0.8.[0-2]) printf '%s\n' 'Automatic updates require CLI 0.8.3 or newer.' ;;
+  *) printf '%s\n' 'Managed installs check daily and update automatically by default. Set COFLOW_AUTO_UPDATE=0 to disable.' \
+      'Check manually with coflow update check or install updates with coflow update apply.' ;;
+esac
 
 add_startup_line() {
   local file="$1" line="$2"

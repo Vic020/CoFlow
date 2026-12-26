@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { useAgentPrompt } from "@/lib/agent-prompt";
 import { credentialCapabilities, isActiveAgentToken as isActive } from "@/lib/report-prompt";
 import { Meta, request } from "@/lib/types";
@@ -234,30 +235,33 @@ export function TokenManager() {
         </label>
         <label>
           {tr("有效期")}
-          <select
+          <SelectMenu
+            variant="field"
+            label={tr("有效期")}
             value={days}
-            onChange={(e) => setDays(e.target.value)}
+            onChange={setDays}
             disabled={busy}
-          >
-            {[7, 30, 90, 365].map((d) => (
-              <option key={d} value={d}>
-                {tr("{count} 天", {
-                  count: d,
-                })}
-              </option>
-            ))}
-            <option value="never">{tr("永久")}</option>
-          </select>
+            options={[
+              ...[7, 30, 90, 365].map((count) => ({
+                value: String(count), label: tr("{count} 天", { count }),
+              })),
+              { value: "never", label: tr("永久") },
+            ]}
+          />
         </label>
         <fieldset className="credential-scope-fields" disabled={busy} aria-describedby="credential-scope-help">
-          <legend>{tr("权限")}</legend>
+          <legend>
+            {tr("权限")}
+            <span role="status" className="scope-count">
+              {tr("已选 {count} 项", { count: scopes.length })}
+            </span>
+          </legend>
           <table className="credential-scope-matrix">
             <thead>
               <tr>
                 <th scope="col">{tr("模块")}</th>
                 <th scope="col">{tr("读取")}</th>
                 <th scope="col">{tr("写入")}</th>
-                <th scope="col">{tr("删除")}</th>
               </tr>
             </thead>
             <tbody>
@@ -285,13 +289,13 @@ export function TokenManager() {
                       </td>
                     );
                   })}
-                  <td><span className="credential-scope-unavailable" aria-label={tr("不可授权")}>—</span></td>
                 </tr>
               ))}
             </tbody>
           </table>
           <p id="credential-scope-help" className="credential-scope-help">
-            {tr("请至少选择简报、任务、里程碑、日历或 Context 中的一项读取权限。关联工作需要对应模块的读取权限，批量排期需要任务读写权限。")}
+            {!hasReadScope && <strong>{tr("请至少选择一项业务模块的读取权限。")} </strong>}
+            {tr("关联工作需有对应模块的读取权限。批量排期需读写任务。凭证不授予删除权限。")}
           </p>
         </fieldset>
         <Button type="submit" disabled={busy || !name.trim() || !hasReadScope}>

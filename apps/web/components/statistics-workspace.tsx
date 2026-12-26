@@ -2,7 +2,16 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { RefreshCw } from "lucide-react";
+import {
+  AlarmClock,
+  ArrowUpRight,
+  CircleCheck,
+  CircleDashed,
+  FileText,
+  RefreshCw,
+  Sparkles,
+  SlidersHorizontal,
+} from "lucide-react";
 import { request, invalidateReadCache, type Meta } from "@/lib/types";
 import { addDays, civilDay, validCivilDay } from "@/lib/calendar";
 import { statisticLabels, type StatisticsResult } from "@/lib/statistics";
@@ -16,6 +25,144 @@ import { SearchPicker, TimezonePicker } from "./timezone-picker";
 import { publicDemo } from "@/lib/runtime";
 
 import { MilestoneData } from "./milestone-workspace";
+const metrics = [
+  { key: "reports_created", icon: FileText },
+  { key: "todos_completed", icon: CircleCheck },
+  { key: "todos_open", icon: CircleDashed },
+  { key: "todos_overdue", icon: AlarmClock },
+];
+const durationBuckets = [
+  ["under_day", "少于 1 天"],
+  ["one_to_seven_days", "1–7 天"],
+  ["over_seven_days", "超过 7 天"],
+  ["missing", "缺少周期历史"],
+];
+
+function DailyComparison({
+  value,
+  busy,
+  explore,
+}: {
+  value: StatisticsResult;
+  busy: boolean;
+  explore: (
+    button: HTMLButtonElement,
+    key: string,
+    group?: string,
+    day?: string,
+  ) => void;
+}) {
+  const { t, date, locale } = useI18n();
+  const fmt = new Intl.NumberFormat(locale);
+  const [selected, select] = useState("");
+  const series = ["reports_created", "todos_completed"].filter((key) =>
+    value.metrics.some((m) => m.key === key),
+  );
+  const { trend } = value;
+  const day = trend.find((d) => d.day === selected) || trend.at(-1);
+  const chart = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = chart.current;
+    const active = el?.querySelector<HTMLElement>("[aria-pressed=true]");
+    if (el && active) {
+      if (active.offsetLeft < el.scrollLeft) el.scrollLeft = active.offsetLeft;
+      if (
+        active.offsetLeft + active.offsetWidth >
+        el.scrollLeft + el.clientWidth
+      )
+        el.scrollLeft = active.offsetLeft + active.offsetWidth - el.clientWidth;
+    }
+  }, [day?.day, value.from, value.to]);
+  if (!day || !series.length) return null;
+  const peak = Math.max(
+    0,
+    ...trend.flatMap((d) => series.map((k) => d.values[k] || 0)),
+  );
+  const dayLabel = (iso: string) =>
+    date(iso + "T12:00:00Z", {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    });
+  return (
+    <section className="statistics-panel statistics-comparison">
+      <div className="statistics-section-heading">
+        <h2>{t("进展与完成趋势")}</h2>
+        <small>{t("单日峰值 {count}", { count: fmt.format(peak) })}</small>
+      </div>
+      <div
+        className="statistics-trend"
+        ref={chart}
+        role="group"
+        aria-label={t("每天新增进展与完成任务数量")}
+      >
+        {trend.map((d) => {
+          const title = [
+            dayLabel(d.day),
+            ...series.map(
+              (k) => t(statisticLabels[k]) + " " + fmt.format(d.values[k] || 0),
+            ),
+          ].join(" · ");
+          return (
+            <button
+              type="button"
+              key={d.day}
+              className="statistics-day"
+              aria-label={title}
+              title={title}
+              aria-pressed={day === d}
+              onClick={() => select(d.day)}
+            >
+              <span className="statistics-bars" aria-hidden="true">
+                {series.map((k) => (
+                  <span
+                    key={k}
+                    data-metric={k}
+                    style={{
+                      height: (100 * (d.values[k] || 0)) / (peak || 1) + "%",
+                    }}
+                  />
+                ))}
+              </span>
+              <small>
+                {date(d.day + "T12:00:00Z", {
+                  month: "numeric",
+                  day: "numeric",
+                  timeZone: "UTC",
+                })}
+              </small>
+            </button>
+          );
+        })}
+      </div>
+      <div className="statistics-day-summary">
+        <time dateTime={day.day}>{dayLabel(day.day)}</time>
+        {series.map((k) => (
+          <button
+            key={k}
+            data-metric={k}
+            disabled={busy}
+            onClick={(e) => explore(e.currentTarget, k, "", day.day)}
+            aria-label={
+              dayLabel(day.day) +
+              " · " +
+              t(statisticLabels[k]) +
+              " " +
+              fmt.format(day.values[k] || 0) +
+              " · " +
+              t("查看来源")
+            }
+          >
+            {t(statisticLabels[k])}
+            <b>{fmt.format(day.values[k] || 0)}</b>
+            <ArrowUpRight size={13} />
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function StatisticsWorkspace({ meta }: { meta: Meta }) {
   const { t, date, timeZone, locale } = useI18n(),
     shared = useSharedFilters(),
@@ -23,10 +170,21 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
     router = useRouter(),
     ai = useAssistant();
   const number = (n: number) => new Intl.NumberFormat(locale).format(n);
-  const today = civilDay(new Date(), timeZone);
+  const zones = ["UTC", ...Intl.supportedValuesOf("timeZone")];
+  const displayZone = search.get("timezone") || timeZone;
+  const today = civilDay(
+    new Date(),
+    zones.includes(displayZone) ? displayZone : timeZone,
+  );
+  const applied = [
+    search.get("agent"),
+    search.get("model"),
+    displayZone !== timeZone,
+  ].filter(Boolean).length;
+  const [filtersOpen, setFiltersOpen] = useState(!!applied);
   const from = search.get("from") || addDays(today, -6),
     to = search.get("to") || addDays(today, 1),
-    zone = search.get("timezone") || timeZone,
+    zone = displayZone,
     groupBy = search.get("group_by") || "project",
     metric = search.get("metric") || "",
     group = search.get("group");
@@ -38,6 +196,8 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
   const [loadedView, setLoadedView] = useState({
     metric: "",
     groupBy: "project",
+    group: "",
+    query: "",
   });
   const params = new URLSearchParams({
     from,
@@ -52,7 +212,62 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
   for (const k of ["agent", "model", "offset", "revision"])
     if (search.get(k)) params.set(k, search.get(k)!);
   const query = params.toString();
+  const details = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const pending = useRef(false);
+  const originalRange = useRef<{ from: string; to: string } | null>(null);
+  function showDetails() {
+    pending.current = false;
+    details.current?.focus({ preventScroll: true });
+    details.current?.scrollIntoView({ block: "start" });
+  }
+  function explore(
+    button: HTMLButtonElement,
+    key: string,
+    selectedGroup = "",
+    day = "",
+  ) {
+    trigger.current = button;
+    if (
+      loadedView.query === query &&
+      metric === key &&
+      selectedGroup === (group || "") &&
+      (!day || (day === from && to === addDays(day, 1)))
+    ) {
+      showDetails();
+      return;
+    }
+    pending.current = true;
+    if (day && !originalRange.current) originalRange.current = { from, to };
+    update({
+      metric: key,
+      group: selectedGroup,
+      ...(day ? { from: day, to: addDays(day, 1) } : {}),
+    });
+  }
+  function closeDetails() {
+    const range = originalRange.current;
+    originalRange.current = null;
+    update({ metric: "", group: "", ...range });
+    trigger.current?.focus({ preventScroll: true });
+    trigger.current?.scrollIntoView({ block: "nearest" });
+  }
+  useEffect(() => {
+    if (error) pending.current = false;
+    if (
+      pending.current &&
+      !busy &&
+      loadedView.query === query &&
+      loadedView.metric
+    )
+      showDetails();
+  }, [busy, error, query, loadedView]);
   function update(patch: Record<string, string>) {
+    if (
+      !pending.current &&
+      ("from" in patch || "to" in patch || "timezone" in patch)
+    )
+      originalRange.current = null;
     const p = new URLSearchParams(search.toString());
     p.delete("offset");
     p.delete("revision");
@@ -70,7 +285,7 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
       .then((v) => {
         if (active && n === sequence.current) {
           setValue(v);
-          setLoadedView({ metric, groupBy });
+          setLoadedView({ metric, groupBy, group: group || "", query });
         }
       })
       .catch((e) => {
@@ -91,15 +306,23 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
       : loadedView.groupBy === "member"
         ? meta.members.find((m) => m.id === key)?.name || key
         : key;
-  const max = Math.max(
-    1,
-    ...(value?.trend || []).map(
-      (d) => (d.values.reports_created || 0) + (d.values.todos_completed || 0),
-    ),
+  const groupColumns = [
+    "reports_created",
+    "todos_completed",
+    "todos_open",
+    "calendar_nodes",
+  ]
+    .filter((key) => value?.metrics.some((m) => m.key === key))
+    .map((key) => ({
+      key,
+      max: Math.max(1, ...(value?.groups || []).map((g) => g.values[key] || 0)),
+    }));
+  const durationTotal = durationBuckets.reduce(
+    (n, [key]) => n + (value?.duration[key] || 0),
+    0,
   );
   return (
     <section className="statistics-workspace" aria-busy={busy}>
-      {search.get("milestone")&&validCivilDay(from)&&validCivilDay(to)&&<MilestoneData id={search.get("milestone")!} project={shared.filters.project} from={from} to={to}/>}
       <div className="statistics-toolbar">
         <div className="segmented">
           {[7, 30].map((days) => (
@@ -124,7 +347,7 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
           ))}
         </div>
         <label>
-          {t("开始日期")}
+          <span>{t("开始日期")}</span>
           <input
             aria-label={t("开始日期")}
             type="date"
@@ -133,7 +356,7 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
           />
         </label>
         <label>
-          {t("结束日期")}
+          <span>{t("结束日期")}</span>
           <input
             aria-label={t("结束日期")}
             type="date"
@@ -143,33 +366,18 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
             }}
           />
         </label>
-        <TimezonePicker
-          value={zone}
-          zones={["UTC", ...Intl.supportedValuesOf("timeZone")]}
-          onSelect={(timezone) => update({ timezone })}
-        />
-        <SearchPicker
-          className="statistics-source-picker"
-          label="Agent"
-          value={search.get("agent") || ""}
-          options={value?.sources?.agents ?? []}
-          allLabel={t("全部 Agent")}
-          placeholder={t("搜索 Agent…")}
-          emptyMessage={value?.sources?.agents?.length ? t("没有匹配的来源") : t("暂无来源记录")}
-          disabled={!value}
-          onSelect={(agent) => update({ agent, group: "" })}
-        />
-        <SearchPicker
-          className="statistics-source-picker"
-          label={t("模型")}
-          value={search.get("model") || ""}
-          options={value?.sources?.models ?? []}
-          allLabel={t("全部模型")}
-          placeholder={t("搜索模型…")}
-          emptyMessage={value?.sources?.models?.length ? t("没有匹配的来源") : t("暂无来源记录")}
-          disabled={!value}
-          onSelect={(model) => update({ model, group: "" })}
-        />
+        <Button
+          variant="outline"
+          size="sm"
+          className="statistics-filter-button"
+          aria-expanded={filtersOpen}
+          aria-controls="statistics-filters"
+          onClick={() => setFiltersOpen(!filtersOpen)}
+        >
+          <SlidersHorizontal size={14} />
+          {t("筛选")}
+          {!!applied && <span>{number(applied)}</span>}
+        </Button>
         <LoadingStatus active={busy && !!value} />
         <Button
           variant="ghost"
@@ -186,7 +394,7 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
         <Button
           variant="outline"
           size="sm"
-          disabled={!value || busy || publicDemo}
+          disabled={!value || busy || publicDemo || loadedView.query !== query}
           onClick={() => {
             ai.newConversation();
             void ai.send(
@@ -207,9 +415,73 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
             ai.setPanel(true);
           }}
         >
+          <Sparkles size={14} />
           {t("AI 解读")}
         </Button>
+        <div
+          className="statistics-filter-row"
+          hidden={!filtersOpen}
+          id="statistics-filters"
+        >
+          <TimezonePicker
+            value={zone}
+            zones={zones}
+            onSelect={(timezone) => update({ timezone })}
+          />
+          <SearchPicker
+            className="statistics-source-picker"
+            label="Agent"
+            value={search.get("agent") || ""}
+            options={value?.sources?.agents ?? []}
+            allLabel={t("全部 Agent")}
+            placeholder={t("搜索 Agent…")}
+            emptyMessage={
+              value?.sources?.agents?.length
+                ? t("没有匹配的来源")
+                : t("暂无来源记录")
+            }
+            disabled={!value}
+            onSelect={(agent) => update({ agent, group: "" })}
+          />
+          <SearchPicker
+            className="statistics-source-picker"
+            label={t("模型")}
+            value={search.get("model") || ""}
+            options={value?.sources?.models ?? []}
+            allLabel={t("全部模型")}
+            placeholder={t("搜索模型…")}
+            emptyMessage={
+              value?.sources?.models?.length
+                ? t("没有匹配的来源")
+                : t("暂无来源记录")
+            }
+            disabled={!value}
+            onSelect={(model) => update({ model, group: "" })}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!applied}
+            onClick={() =>
+              update({ timezone: "", agent: "", model: "", group: "" })
+            }
+          >
+            {t("重置")}
+          </Button>
+        </div>
       </div>
+      {search.get("milestone") &&
+        (zone === timeZone || zones.includes(zone)) &&
+        validCivilDay(from) &&
+        validCivilDay(to) && (
+          <MilestoneData
+            id={search.get("milestone")!}
+            project={shared.filters.project}
+            from={from}
+            to={to}
+            zone={zone}
+          />
+        )}
       {error && (
         <p className="error-text" role="alert">
           {t(error)}
@@ -235,26 +507,30 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
             </p>
           )}
           <p className="statistics-note">
-            {t("期间事件与当前状态分别统计；点击数字查看原始记录。")}{" "}
             {value.from} – {addDays(value.to, -1)} ({value.timezone}) ·{" "}
             {date(value.generated_at, { hour: "2-digit", minute: "2-digit" })}
           </p>
           <div className="statistics-metrics">
-            {[
-              "reports_created",
-              "todos_completed",
-              "todos_open",
-              "todos_overdue",
-            ]
-              .filter((k) => value.metrics.some((m) => m.key === k))
-              .map((key) => (
+            {metrics
+              .filter(({ key }) => value.metrics.some((m) => m.key === key))
+              .map(({ key, icon: Icon }) => (
                 <button
                   key={key}
-                  className={metric === key ? "selected" : ""}
+                  data-metric={key}
+                  className={
+                    loadedView.metric === key && !loadedView.group
+                      ? "selected"
+                      : ""
+                  }
+                  aria-expanded={loadedView.metric === key && !loadedView.group}
                   disabled={busy}
-                  onClick={() => update({ metric: key, group: "" })}
+                  onClick={(e) => explore(e.currentTarget, key)}
                 >
-                  <span>{t(statisticLabels[key])}</span>
+                  <span>
+                    <Icon size={17} />
+                    {t(statisticLabels[key])}
+                  </span>
+                  <ArrowUpRight size={15} />
                   <strong>{number(count(key))}</strong>
                   <small>
                     {t(
@@ -266,58 +542,112 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
                 </button>
               ))}
           </div>
+          {loadedView.metric && (
+            <section
+              className="statistics-panel statistics-details"
+              ref={details}
+              tabIndex={-1}
+              aria-label={t("查看来源")}
+            >
+              <div className="statistics-section-heading">
+                <h2>
+                  {t(statisticLabels[loadedView.metric] || loadedView.metric)} ·{" "}
+                  {number(value.detail_total)}
+                  {value.from === addDays(value.to, -1) &&
+                    " · " +
+                      date(value.from + "T12:00:00Z", {
+                        month: "short",
+                        day: "numeric",
+                        timeZone: "UTC",
+                      })}
+                  {loadedView.group &&
+                    " · " +
+                      (loadedView.group === "__unassigned__"
+                        ? t("未指定")
+                        : name(loadedView.group))}
+                </h2>
+                <Button variant="ghost" size="sm" onClick={closeDetails}>
+                  {t("收起")}
+                </Button>
+              </div>
+              {value.details.map((r, i) => (
+                <Link key={`${r.id}-${i}`} href={r.url}>
+                  <b>{r.title}</b>
+                  <span>
+                    {date(r.at, {
+                      month: "short",
+                      day: "numeric",
+                      timeZone: value.timezone,
+                    })}{" "}
+                    ↗
+                  </span>
+                </Link>
+              ))}
+              {!value.detail_total && <p>{t("没有匹配记录")}</p>}
+              {Number(search.get("offset") || 0) > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    const p = new URLSearchParams(search.toString());
+                    pending.current = true;
+                    p.set(
+                      "offset",
+                      String(Math.max(0, Number(p.get("offset") || 0) - 50)),
+                    );
+                    p.set("revision", value.revision);
+                    router.replace("/statistics?" + p, { scroll: false });
+                  }}
+                >
+                  {t("上一页")}
+                </Button>
+              )}
+              {value.has_more && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    const p = new URLSearchParams(search.toString());
+                    pending.current = true;
+                    p.set("offset", String(value.next_offset));
+                    p.set("revision", value.revision);
+                    router.replace("/statistics?" + p, { scroll: false });
+                  }}
+                >
+                  {t("下一页")}
+                </Button>
+              )}
+            </section>
+          )}
           <div className="statistics-panels">
-            <section className="statistics-panel">
-              <h2>{t("进展与完成趋势")}</h2>
-              <div
-                className="statistics-trend"
-                role="img"
-                aria-label={t("每天新增进展与完成任务数量")}
-              >
-                {value.trend.map((d) => (
-                  <div
-                    key={d.day}
-                    className="statistics-day"
-                    title={`${d.day} · ${t("新增进展")} ${d.values.reports_created || 0} · ${t("完成任务")} ${d.values.todos_completed || 0}`}
-                  >
-                    <div className="statistics-bars">
+            <DailyComparison value={value} busy={busy} explore={explore} />
+            {value.metrics.some((m) => m.key === "todos_completed") && (
+              <section className="statistics-panel">
+                <h2>{t("完成用时")}</h2>
+                {durationBuckets.map(([k, label]) => (
+                  <div className="statistics-summary" key={k}>
+                    <span>{t(label)}</span>
+                    <span className="statistics-duration">
                       <span
+                        data-bucket={k}
                         style={{
-                          height: `${(100 * (d.values.reports_created || 0)) / max}%`,
+                          width:
+                            (100 * (value.duration[k] || 0)) /
+                              (durationTotal || 1) +
+                            "%",
                         }}
                       />
-                      <span
-                        style={{
-                          height: `${(100 * (d.values.todos_completed || 0)) / max}%`,
-                        }}
-                      />
-                    </div>
-                    <small>{d.day.slice(5)}</small>
+                    </span>
+                    <strong>{number(value.duration[k] || 0)}</strong>
                   </div>
                 ))}
-              </div>
-              <p className="statistics-legend">
-                <span>{t("新增进展")}</span>
-                <span>{t("完成任务")}</span>
-              </p>
-            </section>
-            <section className="statistics-panel">
-              <h2>{t("完成用时")}</h2>
-              {[
-                ["under_day", "少于 1 天"],
-                ["one_to_seven_days", "1–7 天"],
-                ["over_seven_days", "超过 7 天"],
-                ["missing", "缺少周期历史"],
-              ].map(([k, label]) => (
-                <div className="statistics-summary" key={k}>
-                  <span>{t(label)}</span>
-                  <strong>{number(value.duration[k] || 0)}</strong>
-                </div>
-              ))}
-              <small>
-                {t("按任务在期间内首次完成的未完成周期计算，不代表工时。")}
-              </small>
-            </section>
+                <small>
+                  {t("按任务在期间内首次完成的未完成周期计算，不代表工时。")}
+                </small>
+              </section>
+            )}
           </div>
           <section className="statistics-panel">
             <div className="statistics-section-heading">
@@ -340,43 +670,55 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
                 <thead>
                   <tr>
                     <th>{t("分组")}</th>
-                    {[
-                      "reports_created",
-                      "todos_completed",
-                      "todos_open",
-                      "calendar_nodes",
-                    ]
-                      .filter((k) => value.metrics.some((m) => m.key === k))
-                      .map((k) => (
-                        <th key={k}>{t(statisticLabels[k])}</th>
-                      ))}
+                    {groupColumns.map(({ key }) => (
+                      <th key={key}>{t(statisticLabels[key])}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
+                  {!value.groups.length && (
+                    <tr>
+                      <td colSpan={groupColumns.length + 1}>
+                        {t("没有匹配记录")}
+                      </td>
+                    </tr>
+                  )}
                   {value.groups.map((g) => (
                     <tr key={g.key}>
-                      <th>{name(g.key) || t("未指定")}</th>
-                      {[
-                        "reports_created",
-                        "todos_completed",
-                        "todos_open",
-                        "calendar_nodes",
-                      ]
-                        .filter((k) => value.metrics.some((m) => m.key === k))
-                        .map((k) => (
-                          <td key={k}>
+                      <th scope="row" title={name(g.key) || t("未指定")}>
+                        {name(g.key) || t("未指定")}
+                      </th>
+                      {groupColumns.map(({ key, max }) => {
+                        const groupKey = g.key || "__unassigned__";
+                        return (
+                          <td key={key}>
                             <button
-                              onClick={() =>
-                                update({
-                                  metric: k,
-                                  group: g.key || "__unassigned__",
-                                })
+                              data-metric={key}
+                              disabled={busy}
+                              aria-expanded={
+                                loadedView.metric === key &&
+                                loadedView.group === groupKey
+                              }
+                              aria-label={[
+                                name(g.key) || t("未指定"),
+                                t(statisticLabels[key]),
+                                number(g.values[key] || 0),
+                              ].join(" · ")}
+                              onClick={(e) =>
+                                explore(e.currentTarget, key, groupKey)
                               }
                             >
-                              {number(g.values[k] || 0)}
+                              <span
+                                style={{
+                                  width:
+                                    (100 * (g.values[key] || 0)) / max + "%",
+                                }}
+                              />
+                              {number(g.values[key] || 0)}
                             </button>
                           </td>
-                        ))}
+                        );
+                      })}
                     </tr>
                   ))}
                 </tbody>
@@ -390,7 +732,7 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
                 <button
                   key={m.key}
                   disabled={busy}
-                  onClick={() => update({ metric: m.key, group: "" })}
+                  onClick={(e) => explore(e.currentTarget, m.key)}
                 >
                   <span>{t(statisticLabels[m.key])}</span>
                   <strong>{number(m.count)}</strong>
@@ -407,65 +749,6 @@ export function StatisticsWorkspace({ meta }: { meta: Meta }) {
               ))}
             </div>
           </section>
-          {loadedView.metric && (
-            <section className="statistics-panel statistics-details">
-              <div className="statistics-section-heading">
-                <h2>
-                  {t(statisticLabels[loadedView.metric] || loadedView.metric)} ·{" "}
-                  {number(value.detail_total)}
-                </h2>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => update({ metric: "", group: "" })}
-                >
-                  {t("收起")}
-                </Button>
-              </div>
-              {value.details.map((r, i) => (
-                <Link key={`${r.id}-${i}`} href={r.url}>
-                  {r.title}
-                  <span>
-                    {date(r.at, { month: "short", day: "numeric" })} ↗
-                  </span>
-                </Link>
-              ))}
-              {!value.detail_total && <p>{t("没有匹配记录")}</p>}
-              {Number(search.get("offset") || 0) > 0 && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => {
-                    const p = new URLSearchParams(search.toString());
-                    p.set(
-                      "offset",
-                      String(Math.max(0, Number(p.get("offset") || 0) - 50)),
-                    );
-                    p.set("revision", value.revision);
-                    router.replace("/statistics?" + p, { scroll: false });
-                  }}
-                >
-                  {t("上一页")}
-                </Button>
-              )}
-              {value.has_more && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => {
-                    const p = new URLSearchParams(search.toString());
-                    p.set("offset", String(value.next_offset));
-                    p.set("revision", value.revision);
-                    router.replace("/statistics?" + p, { scroll: false });
-                  }}
-                >
-                  {t("下一页")}
-                </Button>
-              )}
-            </section>
-          )}
           <details className="statistics-panel">
             <summary>{t("统计口径与覆盖范围")}</summary>
             <p>

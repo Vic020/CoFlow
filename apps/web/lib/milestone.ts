@@ -1,4 +1,4 @@
-import { addDays, validCivilDay, civilDay } from "./calendar.ts";
+import { addDays, validCivilDay, civilDay, monthShift } from "./calendar.ts";
 import type { Schedule } from "./calendar.ts";
 export type Ref = {
   recurrence?: import("./todo").Occurrence;
@@ -184,6 +184,32 @@ export function boardStats(list: Milestone[]) {
   };
 }
 
+// Keep a calendar month together. Longer buckets stay aligned to the
+// original start even when the focus changes or the year rolls over.
+export function reviewWindow(
+  start: string,
+  end: string,
+  focus: string,
+  span: number,
+) {
+  if (end < start) return null;
+  const day = focus < start ? start : focus > end ? end : focus;
+  if (span === 1) {
+    const first = monthShift(day, 0);
+    const last = addDays(monthShift(day, 1), -1);
+    return {
+      day,
+      first: first < start ? start : first,
+      last: last > end ? end : last,
+    };
+  }
+  const width = span * 8;
+  const offset = (Date.parse(day) - Date.parse(start)) / 86400000;
+  const first = addDays(start, width * Math.floor(offset / width));
+  const last = addDays(first, width - 1);
+  return { day, first, last: last > end ? end : last };
+}
+
 export function trend(
   m: Milestone,
   from: string,
@@ -194,6 +220,10 @@ export function trend(
   const occurrences = new Map(
     m.periods.flatMap((p) => p.tasks.map((id) => [id, p.date] as const)),
   );
+  const published = m.reports.map((report) => ({
+    report,
+    day: report.date ? civilDay(report.date, zone) : "",
+  }));
   let current = m.baseline;
   const rows: {
     start: string;
@@ -203,6 +233,9 @@ export function trend(
     done: number;
     total: number;
     reports: number;
+    observations: Point[];
+    publications: Ref[];
+    tasks: Ref[];
   }[] = [];
   for (const p of m.points)
     if (p.date < from && p.value != null)
@@ -211,9 +244,13 @@ export function trend(
   for (let d = from; d <= to && validCivilDay(d); d = addDays(d, span)) {
     const next = addDays(d, span),
       end = next > to ? to : addDays(next, -1);
-    const points = m.points.filter(
-      (p) => p.date >= d && p.date <= end && p.value != null,
-    );
+    // A later report can supply several prior days. Match evidence by
+    // observation date and keep publication counts on their own dates.
+    const observations = m.points.filter((p) => p.date >= d && p.date <= end);
+    const points = observations.filter((p) => p.value != null);
+    const publications = published
+      .filter(({ day }) => day >= d && day <= end)
+      .map(({ report }) => report);
     for (const pt of points)
       if (pt.value != null)
         current = m.aggregate === "sum" ? current + pt.value : pt.value;
@@ -231,12 +268,10 @@ export function trend(
       points: m.metric ? points.length : tasks.length,
       done: tasks.filter((t) => t.done).length,
       total: tasks.length,
-      reports: m.reports.filter(
-        (r) =>
-          r.date &&
-          civilDay(r.date, zone) >= d &&
-          civilDay(r.date, zone) <= end,
-      ).length,
+      reports: publications.length,
+      publications,
+      observations,
+      tasks,
     });
   }
   return rows;

@@ -25,6 +25,7 @@ import { ApiError, request, type Meta } from "@/lib/types";
 import { useAssistant } from "./assistant-provider";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
+import { SelectMenu } from "./ui/select-menu";
 import {
   Dialog,
   DialogContent,
@@ -53,6 +54,13 @@ export function ActivityDigest({
   const [details, setDetails] = useState(false);
   const [settings, setSettings] = useState(false);
   const [filter, setFilter] = useState<Module | "all">("all");
+  const selectedModule = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    selectedModule.current?.scrollIntoView({
+      block: "nearest", inline: "nearest",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  }, [filter]);
   const [choice, setChoice] = useState("");
   const [trigger, setTrigger] = useState("manual"),
     [daily, setDaily] = useState(false),
@@ -343,41 +351,39 @@ export function ActivityDigest({
             </DialogDescription>
             <label>
               {t("AI 模型")}
-              <select
+              <SelectMenu
+                variant="field"
+                label={t("AI 模型")}
                 value={model?.id || ""}
-                onChange={(e) => setChoice(e.target.value)}
+                onChange={setChoice}
                 disabled={!verified.length}
-              >
-                {!model && (
-                  <option value="">
-                    {t(
-                      verified.length
-                        ? "请重新选择已验证的 AI 模型"
-                        : "请先配置并验证模型",
-                    )}
-                  </option>
-                )}
-                {verified.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} · {c.model}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  ...(model ? [] : [{
+                    value: "",
+                    label: t(verified.length
+                      ? "请重新选择已验证的 AI 模型"
+                      : "请先配置并验证模型"),
+                  }]),
+                  ...verified.map((c) => ({
+                    value: c.id,
+                    label: `${c.name} · ${c.model}`,
+                  })),
+                ]}
+              />
             </label>
             <label>
               {t("自动总结")}
-              <select
+              <SelectMenu
+                variant="field"
+                label={t("自动总结")}
                 value={trigger}
-                onChange={(e) => setTrigger(e.target.value)}
-              >
-                <option value="manual">{t("关闭")}</option>
-                <option value="login" disabled={!enabled}>
-                  {t("登录时自动总结")}
-                </option>
-                <option value="entry" disabled={!enabled}>
-                  {t("每次登录后首次进入总结页时")}
-                </option>
-              </select>
+                onChange={setTrigger}
+                options={[
+                  { value: "manual", label: t("关闭") },
+                  { value: "login", label: t("登录时自动总结"), disabled: !enabled },
+                  { value: "entry", label: t("每次登录后首次进入总结页时"), disabled: !enabled },
+                ]}
+              />
               <small>
                 {t("汇总上次登录到本次登录之间的变化。首次登录回看 24 小时。")}
               </small>
@@ -610,6 +616,7 @@ export function ActivityDigest({
                   return (
                     <button
                       key={id}
+                      ref={filter === id ? selectedModule : undefined}
                       aria-pressed={filter === id}
                       onClick={() => selectModule(id)}
                     >

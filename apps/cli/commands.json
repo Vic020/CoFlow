@@ -2267,12 +2267,31 @@
     "details": "Saved CLI logins stay available in coflow space list."
   },
   "update check": {
-    "usage": "coflow update check [--json]",
-    "description": "Find out if a newer stable CoFlow release is available.",
-    "flags": [],
+    "usage": "coflow update check [--skill-dir DIRECTORY] [--json]",
+    "description": "Compare local CLI and Skill versions with the latest stable GitHub release.",
+    "flags": ["--skill-dir"],
+    "required": [],
     "effect": "read",
     "scopes": [],
-    "details": "Checks the official GitHub release. Server compatibility is unknown until you read the release notes."
+    "details": "Read only. No credentials required. Server compatibility is unknown until you read the release notes."
+  },
+  "update apply": {
+    "usage": "coflow update apply [--skill-dir DIRECTORY] [--json]",
+    "description": "Check now and install verified CLI and Skill updates.",
+    "flags": ["--skill-dir"],
+    "required": [],
+    "effect": "local",
+    "scopes": [],
+    "details": "Overrides the daily interval and COFLOW_AUTO_UPDATE=0 for this invocation. Only updates installer-managed binaries and unmodified user-level Skills."
+  },
+  "update sync": {
+    "usage": "coflow update sync [--skill-dir DIRECTORY] [--json]",
+    "description": "Register a user-level CoFlow Skill and run the daily update if due.",
+    "flags": ["--skill-dir"],
+    "required": [],
+    "effect": "local",
+    "scopes": [],
+    "details": "Pass the installed coflow directory, never a project checkout. Set COFLOW_AUTO_UPDATE=0 to disable automatic checks and updates."
   },
   "activity list": {
     "method": "GET",

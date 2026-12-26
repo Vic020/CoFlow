@@ -9,6 +9,7 @@ import { skillPath, useAgentPrompt } from "@/lib/agent-prompt";
 import { publicDemo, repositoryURL, publicBasePath } from "@/lib/runtime";
 import { Meta } from "@/lib/types";
 import { coflowSkillVersion } from "@/lib/skill-version";
+import appPackage from "@/package.json";
 import type { ReportTab } from "@/components/report-hub";
 function CopyBlock({
   value,
@@ -93,6 +94,12 @@ export function AgentAccess({
   } = useAgentPrompt();
   const service = origin || tr("<服务地址>");
   const skillURL = `${service}${publicBasePath}${skillPath}`;
+  const updatesLink = (
+    <Link href="/cli#updates" target="_blank" rel="noopener noreferrer" className="report-text-link">
+      {tr("CLI 与 Skill 更新")}
+      <ExternalLink size={12} />
+    </Link>
+  );
   const project = meta.projects.find((p) => p.status !== "archived")?.id || "";
   const domain = meta.domains.includes("研发") ? "研发" : meta.domains[0] || "";
   const sample = JSON.stringify(
@@ -120,7 +127,10 @@ export function AgentAccess({
     const command = cliAction === "todo" ? "todo create" : "report upsert";
     return (
       <section className="report-method">
-        <h3>CoFlow CLI</h3>
+        <h3>
+          CoFlow CLI{" "}
+          <span className="muted">{tr("本站版本 v{version}", { version: appPackage.version })}</span>
+        </h3>
         <p className="report-method-note">
           {cliAction === "todo"
             ? tr("在终端创建任务。先查看示例和权限要求。")
@@ -132,12 +142,15 @@ export function AgentAccess({
             {tr("公开演示仅供浏览。请在自己的 CoFlow 实例中登录。")}
           </p>
         )}
-        <Button asChild size="sm" variant="outline">
-          <Link href="/cli" onClick={onClose}>
-            <Download size={15} />
-            {tr("CLI 下载与接入")}
-          </Link>
-        </Button>
+        <div className="report-method-actions flex-wrap">
+          <Button asChild size="sm" variant="outline">
+            <Link href="/cli" onClick={onClose}>
+              <Download size={15} />
+              {tr("CLI 下载与接入")}
+            </Link>
+          </Button>
+          {updatesLink}
+        </div>
       </section>
     );
   }
@@ -211,13 +224,13 @@ export function AgentAccess({
       <section className="report-method">
         <h3>
           {tr("CoFlow Skill")}{" "}
-          <span className="muted">v{coflowSkillVersion}</span>
+          <span className="muted">{tr("本站版本 v{version}", { version: coflowSkillVersion })}</span>
         </h3>
         <p className="report-method-note">
           {tr("一个入口管理任务与上报，按需读取具体说明。")}
         </p>
         <CopyBlock value={skillURL} label={tr("Skill 链接")} rows={2} />
-        <div className="report-method-actions">
+        <div className="report-method-actions flex-wrap">
           <Link
             href="/docs"
             target="_blank"
@@ -227,6 +240,7 @@ export function AgentAccess({
             {tr("阅读协作指南")}
             <ExternalLink size={12} />
           </Link>
+          {updatesLink}
           <Button asChild size="sm" variant="outline">
             <a href={`${publicBasePath}${skillPath}`} download="SKILL.md">
               <Download />

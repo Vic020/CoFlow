@@ -9,6 +9,7 @@ import {
 import { useI18n } from "@/components/i18n-provider";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { SelectMenu } from "@/components/ui/select-menu";
 import {
   Collaboration,
   Meta,
@@ -94,18 +95,17 @@ export function CollaborationPanel({
           </label>
           <label>
             {tr("负责人")}
-            <select
+            <SelectMenu
+              variant="field"
+              label={tr("负责人")}
               required
               value={assignee}
-              onChange={(e) => setAssignee(e.target.value)}
-            >
-              <option value="">{tr("选择团队成员")}</option>
-              {meta.members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+              onChange={setAssignee}
+              options={[
+                { value: "", label: tr("选择团队成员") },
+                ...meta.members.map((m) => ({ value: m.id, label: m.name })),
+              ]}
+            />
           </label>
           <label>
             {tr("说明")}
@@ -269,16 +269,15 @@ function RequestCard({
             >
               <label>
                 {tr("处理状态")}
-                <select
+                <SelectMenu
+                  variant="field"
+                  label={tr("处理状态")}
                   value={status}
-                  onChange={(e) => setStatus(e.target.value)}
-                >
-                  {Object.entries(collaborationStatuses).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {tr(label)}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setStatus}
+                  options={Object.entries(collaborationStatuses).map(
+                    ([key, label]) => ({ value: key, label: tr(label) }),
+                  )}
+                />
               </label>
               <label>
                 {tr("后续进展")}

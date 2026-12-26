@@ -39,6 +39,25 @@ test("installation declares actual scopes and keeps replacement consent opt-in",
   assert.throws(() => installationPrompt("https://coflow.example.test", "", target));
 });
 
+test("Skill registration uses a local directory and keeps automatic updates separate from credentials", () => {
+  const origin = "https://coflow.example.test";
+  const target = { team: "synthetic-team", member: "synthetic-member" };
+  for (const locale of ["en", "zh-CN"]) {
+    const setup = installationPrompt(origin, "cf_synthetic_only", target, locale);
+    const sync = 'coflow update sync --skill-dir "<coflow-dir>" --json';
+    assert.ok(setup.includes("metadata.version") && setup.includes(sync));
+    assert.ok(setup.indexOf("metadata.version") < setup.indexOf(sync));
+    assert.ok(setup.indexOf("/api/v1/meta") < setup.indexOf(sync));
+    assert.ok(setup.includes("COFLOW_AUTO_UPDATE=0"));
+    assert.ok(setup.includes("manifest.json"));
+    assert.ok(setup.includes("references/installation.md"));
+    assert.match(setup, locale === "en" ? /Preserve custom files/ : /保留自定义文件/);
+    assert.match(setup, locale === "en" ? /Never send tokens or local paths to GitHub/ : /不向 GitHub 发送令牌或本地路径/);
+    assert.ok(!reportPrompt(origin, "", false, target, locale).includes(sync));
+    assert.ok(!reportPrompt(origin, "cf_synthetic_only", true, target, locale).includes(sync));
+  }
+});
+
 test("repeat prompt contains identity and no empty or invented credential", () => {
   const prompt = reportPrompt("https://coflow.example.test", "", false, {
     team: "team-b",

@@ -2,6 +2,8 @@ mod actions;
 mod auth;
 mod client;
 mod settings;
+mod skill_update;
+mod update;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -94,7 +96,7 @@ impl Command {
     }
     fn flags(&self, name: &str) -> Vec<&str> {
         let mut flags: Vec<_> = self.flags.iter().map(String::as_str).collect();
-        if name != "update check" {
+        if !name.starts_with("update ") {
             for flag in CONNECTION {
                 if !flags.contains(&flag) {
                     flags.push(flag);
@@ -187,7 +189,7 @@ fn help(topic: &str, commands: &Commands, machine: bool) -> Result<()> {
             "coflow data detail --metric reports_created --from 2026-11-01 --to 2026-11-08"]}),
         );
     } else if topic.is_empty() {
-        println!("CoFlow CLI {VERSION}\n\nStart with coflow whoami to check your account and space.\nUse coflow auth login for browser sign-in. Set --server or COFLOW_URL for your instance.\nUse coflow help --json for all commands and coflow update check for updates.\n");
+        println!("CoFlow CLI {VERSION}\n\nStart with coflow whoami to check your account and space.\nUse coflow auth login for browser sign-in. Set --server or COFLOW_URL for your instance.\nUse coflow help --json for all commands.\nManaged CLI and Skill installations update daily on use. Set COFLOW_AUTO_UPDATE=0 to opt out.\nUse coflow update check to compare versions or coflow update apply to update now.\n");
         let groups: std::collections::BTreeSet<_> = entries
             .iter()
             .filter_map(|(name, _)| name.split_once(' ').map(|(group, _)| group))
@@ -378,8 +380,8 @@ fn run(words: &[String], globals: &[String], commands: &Commands, machine: bool)
             "Only browser-reviewed commands support --prepare or --submit.",
         ));
     }
-    if name == "update check" {
-        return client::update(machine);
+    if name.starts_with("update ") {
+        return update::run(&name, arg(&args, "--skill-dir"), machine);
     }
     business(
         &name,
@@ -388,7 +390,11 @@ fn run(words: &[String], globals: &[String], commands: &Commands, machine: bool)
         has("--prepare"),
         has("--submit"),
         has("--non-interactive"),
-    )
+    )?;
+    if !has("--prepare") {
+        update::automatic(machine || has("--non-interactive"));
+    }
+    Ok(())
 }
 
 fn valid_url(raw: &str) -> Option<Url> {

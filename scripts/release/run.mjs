@@ -385,6 +385,9 @@ try {
             const files = [
               ["/agent/coflow/SKILL.md", "skills/coflow/SKILL.md"],
               ["/agent/openapi.yaml", "docs/openapi.yaml"],
+              ...["skills/coflow/manifest.json", "scripts/install-cli.sh"]
+                .filter((path) => paths.includes(path))
+                .map((path) => [path.endsWith(".sh") ? "/agent/install-cli.sh" : "/agent/coflow/manifest.json", path]),
               ...paths
                 .filter(
                   (p) =>

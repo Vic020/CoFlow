@@ -5,7 +5,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pencil, ExternalLink, Plus, X } from "lucide-react";
 import { Markdown } from "./markdown";
 import { useI18n } from "./i18n-provider";
+import { useSharedFilters } from "./shared-filters";
 import { Button } from "./ui/button";
+import { SelectMenu } from "./ui/select-menu";
 import type { Meta } from "@/lib/types";
 import type { Todo } from "@/lib/todo";
 import Link from "next/link";
@@ -13,7 +15,7 @@ import { repeatDates, taskDay, frequencies } from "@/lib/task-dates";
 import { TodoSchedule } from "./todo-schedule";
 import { publicDemo } from "@/lib/runtime";
 import { ScheduleEditor, ScheduleText } from "./schedule-editor";
-import { validSchedule, pastDeadline, civilDay } from "@/lib/calendar";
+import { validSchedule, pastDeadline } from "@/lib/calendar";
 
 type Field =
   | "title"
@@ -69,7 +71,7 @@ function DetailField({
             void onSave();
           }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") {
+            if (e.key === "Escape" && !e.defaultPrevented) {
               e.preventDefault();
               e.stopPropagation();
               if (!busy) onCancel();
@@ -149,6 +151,11 @@ export function TodoDetailFields({
   onEditingChange: (editing: boolean) => void;
 }) {
   const { t: tr, date, timeZone } = useI18n();
+  const shared = useSharedFilters();
+  const planned =
+    taskDay(task.schedule, timeZone) ||
+    task.due_date ||
+    task.recurrence?.original;
   const [active, setActive] = useState<Field | null>(null);
   const [values, setValues] = useState(task);
   useEffect(() => {
@@ -240,62 +247,62 @@ export function TodoDetailFields({
           "assignee_id",
           tr("负责人"),
           member,
-          <select
+          <SelectMenu
+            variant="field"
+            label={tr("负责人")}
             id="todo-edit-assignee_id"
             autoFocus
+            disabled={busy}
             value={values.assignee_id}
-            onChange={(e) => set("assignee_id", e.target.value)}
-          >
-            <option value="">{tr("未分配")}</option>
-            {values.assignee_id &&
-              !meta.members.some((m) => m.id === values.assignee_id) && (
-                <option value={values.assignee_id}>{tr("已离开成员")}</option>
-              )}
-            {meta.members.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>,
+            onChange={(id) => set("assignee_id", id)}
+            options={[
+              { value: "", label: tr("未分配") },
+              ...(values.assignee_id &&
+              !meta.members.some((m) => m.id === values.assignee_id)
+                ? [{ value: values.assignee_id, label: tr("已离开成员") }]
+                : []),
+              ...meta.members.map((m) => ({ value: m.id, label: m.name })),
+            ]}
+          />,
         )}
         {field(
           "priority",
           tr("优先级"),
           priorities[task.priority] || priorities.none,
-          <select
+          <SelectMenu
+            variant="field"
+            label={tr("优先级")}
             id="todo-edit-priority"
             autoFocus
+            disabled={busy}
             value={values.priority}
-            onChange={(e) => set("priority", e.target.value)}
-          >
-            {Object.entries(priorities).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>,
+            onChange={(priority) => set("priority", priority)}
+            options={Object.entries(priorities).map(([value, label]) => ({
+              value, label,
+            }))}
+          />,
         )}
         {field(
           "project_id",
           tr("项目"),
           project,
-          <select
+          <SelectMenu
+            variant="field"
+            label={tr("项目")}
             id="todo-edit-project_id"
             autoFocus
+            disabled={busy}
             value={values.project_id}
-            onChange={(e) => set("project_id", e.target.value)}
-          >
-            <option value="">{tr("未归属")}</option>
-            {meta.projects
-              .filter(
-                (p) => p.status !== "archived" || p.id === values.project_id,
-              )
-              .map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-          </select>,
+            onChange={(id) => set("project_id", id)}
+            options={[
+              { value: "", label: tr("未归属") },
+              ...meta.projects
+                .filter(
+                  (p) => p.status !== "archived" || p.id === values.project_id,
+                )
+                .map((p) => ({ value: p.id, label: p.name })),
+            ]}
+          />,
         )}
         {field(
           "due_date",
@@ -333,41 +340,35 @@ export function TodoDetailFields({
             </span>
           )}{" "}
           <Link
-            href={`/calendar?mode=schedule&date=${task.schedule?.start_date || (task.schedule?.start_at ? civilDay(task.schedule.start_at, timeZone) : "") || task.due_date || ""}`}
+            href={shared.href(
+              "/calendar?mode=schedule" + (planned ? "&date=" + planned : ""),
+            )}
           >
             {tr("在日历中查看")}
           </Link>
-          {task.recurrence && (
+          {planned && (
             <>
               {" · "}
-              <Link
-                href={
-                  "/calendar?mode=gantt&date=" +
-                  (taskDay(task.schedule, timeZone) || task.recurrence.original)
-                }
-              >
+              <Link href={shared.href("/calendar?mode=gantt&date=" + planned)}>
                 {tr("甘特")}
               </Link>
-              {family.length > 1 && (
-                <select
-                  disabled={!!active || busy}
-                  className="repeat-switch"
-                  aria-label={tr("切换期次")}
-                  value={task.id}
-                  onChange={(e) => onOpen?.(e.target.value)}
-                >
-                  {family
-                    .sort((a, b) => a.recurrence!.index - b.recurrence!.index)
-                    .map((v) => (
-                      <option key={v.id} value={v.id}>
-                        #{v.recurrence!.index} ·{" "}
-                        {taskDay(v.schedule, timeZone) || tr("待排期")}{" "}
-                        {v.completed_at ? "✓" : ""}
-                      </option>
-                    ))}
-                </select>
-              )}
             </>
+          )}
+          {task.recurrence && family.length > 1 && (
+            <SelectMenu
+              variant="field"
+              disabled={!!active || busy}
+              className="repeat-switch"
+              label={tr("切换期次")}
+              value={task.id}
+              onChange={(id) => onOpen?.(id)}
+              options={[...family]
+                .sort((a, b) => a.recurrence!.index - b.recurrence!.index)
+                .map((v) => ({
+                  value: v.id,
+                  label: `#${v.recurrence!.index} · ${taskDay(v.schedule, timeZone) || tr("待排期")}${v.completed_at ? " ✓" : ""}`,
+                }))}
+            />
           )}
           {pastDeadline(task.schedule, task.due_date) && (
             <small className="calendar-risk">{tr("计划晚于截止日期")}</small>

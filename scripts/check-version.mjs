@@ -1,3 +1,4 @@
+import { skillManifest } from "./skill-manifest.mjs";
 import { readFile } from "node:fs/promises";
 const root = new URL("../", import.meta.url);
 const text = (path) => readFile(new URL(path, root), "utf8");
@@ -9,6 +10,11 @@ if (!skillVersion)
   throw new Error(
     "CoFlow Skill metadata.version must be a stable semantic version",
   );
+if (
+  (await text("skills/coflow/manifest.json")) !==
+  (await skillManifest(root, skillVersion))
+)
+  throw new Error("Skill manifest is stale; run node scripts/sync-agent-assets.mjs");
 if (
   !(await text("apps/web/lib/skill-version.ts")).includes(
     `export const coflowSkillVersion = "${skillVersion}";`,

@@ -7,7 +7,11 @@ Use the CLI to read and update CoFlow as the authenticated user. It works well f
 1. Try `command -v coflow`, then `$HOME/.coflow/bin/coflow --version`. Reuse an existing binary that supports the operation.
 2. If asked to install, download the installer from the verified instance's `/agent/install-cli.sh` or the official CoFlow repository. Review the saved script, then run it. It verifies the official Release archive, installs to `~/.coflow/bin/coflow` by default, and sets up PATH for Bash, Zsh, or Fish. Open a new shell or invoke the binary by its full path. Pass `--no-path` to skip shell configuration.
 3. When a matching archive is unavailable, build from the desired CoFlow checkout using `cargo install --path apps/cli --locked --root "$HOME/.coflow"`. Rust is needed for the build.
-4. Run `coflow --version` and `coflow help --json`. Use `coflow update check --json` to look up the latest official stable release. Update the binary and the [Skill bundle](installation.md) separately, preserving the current bindings and credentials.
+4. Run `coflow --version` and `coflow help --json`. Starting with CLI 0.8.3, the official installer records a SHA-256 marker beside the binary. Normal successful commands can start a background update once per day. Version, help and local drafts never start updates. Pre-0.8.3 installations need one reinstall from the new official installer. Cargo builds, manual copies and edited files remain user-managed.
+
+- `coflow update check --json` compares the installed CLI and registered Skill versions with the latest stable GitHub release without changing files. Review the release notes for server compatibility.
+- `coflow update sync --skill-dir "$HOME/.agents/skills/coflow" --json` registers an original user-level [Skill bundle](installation.md#updating-an-existing-installation) and runs the daily update if due. Substitute your actual supported installation directory.
+- `coflow update apply` checks and installs verified updates immediately. Use `COFLOW_AUTO_UPDATE=0` to suppress automatic checks and updates, including in CI. Explicit check and apply remain available. The CLI does not alter PATH, stored logins, scopes or project bindings during automatic updates.
 
 ## Connect and check your identity
 

@@ -9,9 +9,14 @@ import { ScheduleText } from "./schedule-editor";
 import { civilDay, validCivilDay } from "../lib/calendar";
 import {
   Activity,
+  ArrowDown,
   ArrowUp,
   ArrowUpRight,
   CalendarClock,
+  CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleMinus,
   Plug,
   CheckCheck,
   ListChecks,
@@ -226,7 +231,11 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
   const source = digestChat?.source;
   const [switchTo, setSwitchTo] = useState<string | null>(null),
     [reset, setReset] = useState(false);
-  const end = useRef<HTMLDivElement>(null);
+  const messages = useRef<HTMLDivElement>(null);
+  const lastDraft = useRef<HTMLElement | null>(null);
+  const [readingHistory, setReadingHistory] = useState(false);
+  const awaiting = ai.turns.reduce((count, turn) =>
+    count + (turn.actions?.filter((action) => action.state === "pending").length || 0), 0);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const config = ai.configs.find((c) => c.id === ai.configID);
   const sourceChanged =
@@ -237,17 +246,49 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
     !!config?.verified_at &&
     !ai.current?.archived_at &&
     !sourceChanged;
-  useEffect(() => {
-    if (
-      ai.busy &&
-      end.current?.parentElement?.querySelector(".ai-pending .ai-trace[open]")
-    )
-      return;
-    end.current?.scrollIntoView({
-      block: "nearest",
-      behavior: ai.streamed ? "auto" : "smooth",
+  function latest() {
+    const pane = messages.current;
+    if (pane) pane.scrollTop = pane.scrollHeight;
+    setReadingHistory(false);
+  }
+  function nextDraft() {
+    const pane = messages.current;
+    if (!pane) return;
+    const drafts = Array.from(pane.querySelectorAll<HTMLElement>('.ai-action-card[data-state="pending"]'));
+    const top = pane.getBoundingClientRect().top + 14;
+    const previous = lastDraft.current;
+    const previousIndex = previous ? drafts.indexOf(previous) : -1;
+    const previousBounds = previous?.getBoundingClientRect();
+    const next = previousIndex >= 0 && previousBounds && previousBounds.bottom > top && previousBounds.top < pane.getBoundingClientRect().bottom
+      ? drafts[(previousIndex + 1) % drafts.length]
+      : drafts.find((draft) => draft.getBoundingClientRect().top > top) || drafts[0];
+    if (!next) return;
+    lastDraft.current = next;
+    next.focus({ preventScroll: true });
+    pane.scrollBy({
+      top: next.getBoundingClientRect().top - top + 2,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
     });
-  }, [ai.turns.length, ai.busy, ai.streamed]);
+  }
+  // Keep streaming in view unless the reader has gone back to inspect a turn.
+  useEffect(() => {
+    lastDraft.current = null;
+    latest();
+  }, [ai.current?.id]);
+  useEffect(() => {
+    const pane = messages.current;
+    if (!pane || readingHistory) return;
+    // The composer can grow while typing, including when the soft keyboard opens.
+    const resize = new ResizeObserver(() => {
+      if (!pane.querySelector(".ai-pending .ai-trace[open]")) pane.scrollTop = pane.scrollHeight;
+    });
+    resize.observe(pane);
+    return () => resize.disconnect();
+  }, [readingHistory]);
+  useEffect(() => {
+    if (readingHistory || (ai.busy && messages.current?.querySelector(".ai-pending .ai-trace[open]"))) return;
+    latest();
+  }, [ai.turns.length, ai.busy, ai.streamed, readingHistory]);
   const reviewChoices = card && enabled && !ai.busy && (
     <div className="ai-review-choices">
       {reviewPrompts.map(({title, Icon, prompt}) => (
@@ -395,10 +436,11 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
             size="sm"
             variant="ghost"
             className={`ai-operations-toggle${compact ? "" : " ai-history-mobile"}`}
+            title={tr("运行任务")}
             onClick={() => ai.setManager("operations")}
           >
             <Activity size={15} />
-            {tr("运行任务")}
+            <span className="ai-operations-label">{tr("运行任务")}</span>
             {ai.operations.filter(operationActive).length > 0 && (
               <span className="ai-operation-count">
                 {ai.operations.filter(operationActive).length}
@@ -475,7 +517,9 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
           </button>
         </div>
       )}
-      <div className="ai-messages">
+      <div className="ai-messages" ref={messages} onScroll={({ currentTarget }) => {
+        setReadingHistory(currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop > 36);
+      }}>
         {!ai.turns.length && !ai.busy && !ai.pending && (
           <div className="ai-welcome">
             {card ? (
@@ -532,6 +576,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
                     <Icon size={19} />
                     <strong>{tr(title)}</strong>
                     <span>{tr(caption)}</span>
+                    <ArrowUpRight className="ai-prompt-arrow" size={15} aria-hidden="true" />
                   </button>
                 ))}
               </div>
@@ -562,7 +607,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
             )}
             <div className="ai-user-message">{turn.user}</div>
             <div className="ai-assistant-message">
-              <span className="ai-speaker">CoFlow</span>
+              <span className="ai-speaker"><Sparkles size={14} aria-hidden="true" />CoFlow</span>
               <AssistantAnswer>{turn.reply}</AssistantAnswer>
               {turn.links?.length > 0 && (
                 <div className="ai-sources">
@@ -576,7 +621,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
                         onClick={() => compact && ai.setPanel(false)}
                       >
                         <ArrowUpRight size={13} />
-                        {l.title}
+                        <span>{l.title}</span>
                       </Link>
                     ))}
                 </div>
@@ -594,7 +639,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
                         rel="noopener noreferrer"
                       >
                         <Globe size={13} />
-                        {l.title || l.url}
+                        <span>{l.title || l.url}</span>
                       </a>
                     ))}
                 </div>
@@ -673,7 +718,6 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
           </div>
         )}
         {ai.turns.length > 0 && !ai.pending && reviewChoices}
-        <div ref={end} />
       </div>
       <form
         className="ai-composer"
@@ -681,6 +725,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
           e.preventDefault();
           if (!input.trim() || ai.busy) return;
           const v = input;
+          latest();
           setInput("");
           void ai.send(v);
         }}
@@ -705,6 +750,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
               e.preventDefault();
               if (input.trim() && !ai.busy) {
                 const v = input;
+                latest();
                 setInput("");
                 void ai.send(v);
               }
@@ -713,6 +759,22 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
         />
         <div className="ai-composer-footer">
           <ApprovalModeMenu />
+          <div className="ai-turn-navigation">
+            {input.length >= 1800 && <small>{input.length}/2000</small>}
+            {awaiting > 0 && (
+              <button type="button" onClick={nextDraft}
+                aria-label={tr("定位待确认操作，共 {count} 项", { count: awaiting })}
+                title={tr("定位待确认操作，共 {count} 项", { count: awaiting })}>
+                <CircleDashed size={15} aria-hidden="true" />
+                <span>{tr("待确认")}</span>{awaiting}
+              </button>
+            )}
+            {readingHistory && (
+              <button type="button" onClick={latest} aria-label={tr("回到最新消息")} title={tr("回到最新消息")}>
+                <ArrowDown size={16} />
+              </button>
+            )}
+          </div>
           {ai.busy ? (
             <Button
               size="icon"
@@ -852,11 +914,13 @@ function ActionCard({
     action.payload.todo_id
       ? `/todo?todo=${encodeURIComponent(action.payload.todo_id)}`
       : "";
+  const StateIcon = { pending: CircleDashed, done: CircleCheck, cancelled: CircleMinus, failed: CircleAlert }[action.state];
   return (
-    <div className="ai-action-card">
+    <div className="ai-action-card" data-state={action.state} tabIndex={-1}>
       <div className="ai-action-heading">
         <span>{tr(labels[action.kind] || "变更草稿")}</span>
         <small>
+          <StateIcon size={14} aria-hidden="true" />
           {tr(
             {
               pending: "待确认",
@@ -925,9 +989,9 @@ function ActionCard({
             />
           )}
           {!!action.payload.uncovered_dates?.length && (
-            <p className="error-text" role="alert">
+            <p className="error-text ai-missing-dates" role="alert">
               {tr("以下日期仅出现在回答中，未包含在本次记录里")}
-              {" · "}{action.payload.uncovered_dates.join(", ")}
+              <span>{action.payload.uncovered_dates.map(day => <time key={day} dateTime={day}>{day}</time>)}</span>
             </p>
           )}
           <small className="ai-action-context">

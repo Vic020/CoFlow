@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { MoreHorizontal } from "lucide-react";
+import { useMenuPlacement } from "./use-menu-placement";
 import { cn } from "@/lib/utils";
 
 /** Small action lists close on outside pointer/focus, selection and Escape. */
@@ -19,6 +20,7 @@ export function ActionMenu({
     trigger = useRef<HTMLButtonElement>(null),
     panel = useRef<HTMLDivElement>(null),
     id = useId();
+  useMenuPlacement(open, trigger, panel);
   useEffect(() => {
     if (!open) return;
     const outside = (e: PointerEvent) => {

@@ -24,6 +24,9 @@ import {
   X,
   Pencil,
   CalendarDays,
+  ChartNoAxesGantt,
+  NotebookText,
+  Info,
 } from "lucide-react";
 import { Markdown } from "./markdown";
 import { useSharedFilters } from "./shared-filters";
@@ -37,9 +40,11 @@ import {
 } from "./ui/dialog";
 import { GanttCreateRow } from "./gantt-create-row";
 import { ReportDetailDialog } from "./report-detail-dialog";
+import { CalendarDayEntries } from "./calendar-day-entries";
 import { CalendarWeekView } from "./calendar-week-view";
 import { CalendarMiniMonth } from "./calendar-mini-month";
-import { TimezonePicker } from "./timezone-picker";
+import { CalendarFilters } from "./calendar-filters";
+import { SelectMenu } from "./ui/select-menu";
 import { ScheduleEditor, ScheduleText } from "./schedule-editor";
 import {
   calendarPresentation,
@@ -231,6 +236,26 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
     mode === "reports"
       ? Boolean(cachedReports || reportContext.range === reportRange)
       : Boolean(cachedSchedule || scheduleContext === scheduleIdentity);
+  const gantt = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const pane = gantt.current;
+    const day = pane?.querySelector<HTMLElement>(".gantt-dates [aria-pressed=true]");
+    const label = pane?.querySelector<HTMLElement>(".gantt-head > span");
+    if (!pane || !day || !label) return;
+    // Keep the selected date clear of the pinned task column, even as the AI panel opens.
+    function reveal() {
+      if (!pane || !day || !label) return;
+      const { left, right } = day.getBoundingClientRect();
+      const start = label.getBoundingClientRect().right;
+      const end = pane.getBoundingClientRect().left + pane.clientWidth;
+      if (left < start || right > end)
+        pane.scrollLeft += (left + right - start - end) / 2;
+    }
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [selected, anchor, view, contentReady, error]);
   // Keep the visible range's counts/previews while a different day's detail loads.
   // Never present the previous day's items under the newly selected date.
   const reports =
@@ -583,7 +608,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
           {contextDay && item.due_date === contextDay && (
             <span className="calendar-deadline-label">{tr("截止日期")} - </span>
           )}
-          {!resize&&item.milestones?.filter(m=>!item.title.startsWith(m.title+" · ")).map(m=><span key={m.id} className="ms-cal-tag">{m.title} · </span>)}
+          {!resize&&!contextDay&&item.milestones?.filter(m=>!item.title.startsWith(m.title+" · ")).map(m=><span key={m.id} className="ms-cal-tag">{m.title} · </span>)}
           {item.completed && <span aria-label={tr("已完成")}>✓ </span>}
           {item.blocked && (
             <span className="context-warning" title={tr("等待解除阻塞")}>
@@ -628,6 +653,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
               onClick={() =>
                 navigate({
                   mode: v,
+                  date: selected,
                   ...(v === "progress" ? {milestone:""} : {}),
                   view: v === "gantt" ? "" : view === "gantt" ? "month" : view,
                   ...((v === "progress") !== (primaryTab === "progress")
@@ -642,6 +668,9 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
                 })
               }
             >
+              {v === "progress" ? <NotebookText size={15} aria-hidden /> :
+                v === "schedule" ? <CalendarDays size={15} aria-hidden /> :
+                <ChartNoAxesGantt size={15} aria-hidden />}
               {tr(
                 v === "progress" ? "进度" : v === "schedule" ? "排期" : "甘特",
               )}
@@ -672,7 +701,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
             className="calendar-date-jump"
             type="date"
             aria-label={tr("日期定位")}
-            value={anchor}
+            value={selected}
             onChange={(e) => {
               if (e.target.value)
                 navigate({ date: e.target.value, day: e.target.value });
@@ -725,7 +754,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
                   key={v}
                   className={view === v ? "active" : ""}
                   aria-pressed={view === v}
-                  onClick={() => navigate({ view: v })}
+                  onClick={() => navigate({ view: v, date: selected })}
                 >
                   {tr(v === "month" ? "月" : "周")}
                 </button>
@@ -759,129 +788,18 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
       </div>
       {headerTarget &&
         createPortal(
-          <div className="calendar-filters">
-            <input
-              type="search"
-              aria-label={tr("搜索")}
-              placeholder={tr("搜索")}
-              defaultValue={search.get("q") || ""}
-              key={`q:${search.get("q")}`}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") navigate({ q: e.currentTarget.value });
-              }}
-              onBlur={(e) => {
-                if (e.target.value !== (search.get("q") || ""))
-                  navigate({ q: e.target.value });
-              }}
-            />
-            {mode === "reports" ? (
-              <>
-                <select
-                  aria-label={tr("状态")}
-                  value={search.get("status") || ""}
-                  onChange={(e) => navigate({ status: e.target.value })}
-                >
-                  <option value="">{tr("全部状态")}</option>
-                  {Object.entries(statuses).map(([key, s]) => (
-                    <option value={key} key={key}>
-                      {tr(s.label)}
-                    </option>
-                  ))}
-                </select>
-                {["agent", "model"].map((key) => (
-                  <input
-                    key={`${key}:${search.get(key)}`}
-                    aria-label={key === "agent" ? "Agent" : "Model"}
-                    placeholder={key === "agent" ? "Agent" : "Model"}
-                    defaultValue={search.get(key) || ""}
-                    onBlur={(e) => {
-                      if (e.target.value !== (search.get(key) || ""))
-                        navigate({ [key]: e.target.value });
-                    }}
-                  />
-                ))}
-              </>
-            ) : (
-              <>
-                <select
-                  aria-label={tr("类型")}
-                  value={search.get("kind") || ""}
-                  onChange={(e) => navigate({ kind: e.target.value })}
-                >
-                  <option value="">{tr("全部类型")}</option>
-                  {Object.entries(labels).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {tr(label)}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label={tr("任务状态")}
-                  value={search.get("task_status") || ""}
-                  onChange={(e) => navigate({ task_status: e.target.value })}
-                >
-                  <option value="">{tr("全部任务状态")}</option>
-                  <option value="open">{tr("未完成")}</option>
-                  <option value="completed">{tr("已完成")}</option>
-                </select>
-                <Button
-                  size="sm"
-                  variant={
-                    search.get("archived") === "true" ? "outline" : "ghost"
-                  }
-                  aria-pressed={search.get("archived") === "true"}
-                  onClick={() =>
-                    navigate({
-                      archived: search.get("archived") === "true" ? "" : "true",
-                    })
-                  }
-                >
-                  {tr("已归档")}
-                </Button>
-                {view === "gantt" && (
-                  <select
-                    aria-label={tr("分组")}
-                    value={groupBy}
-                    onChange={(e) => navigate({ group: e.target.value })}
-                  >
-                    <option value="project">{tr("项目")}</option>
-                    <option value="domain">{tr("领域")}</option>
-                  </select>
-                )}
-              </>
-            )}
-            <div
-              className="calendar-zone"
-              title={tr("按显示时区归日；全天排期不转换日期")}
-            >
-              <TimezonePicker
-                value={zone}
-                zones={["UTC", ...Intl.supportedValuesOf("timeZone")]}
-                onSelect={(z) => navigate({ timezone: z })}
-              />
-            </div>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                navigate({
-                  q: "",
-                  milestone: "",
-                  agent: "",
-                  model: "",
-                  status: "",
-                  kind: "",
-                  task_status: "",
-                  archived: "",
-                })
-              }
-            >
-              {tr("重置本页")}
-            </Button>
-          </div>,
+          <CalendarFilters
+            key={primaryTab}
+            reports={mode === "reports"}
+            gantt={view === "gantt"}
+            kinds={labels}
+            zone={zone}
+            navigate={navigate}
+          />,
           headerTarget,
         )}
       <p className="calendar-caption">
+        <Info size={13} aria-hidden />
         {tr(
           mode === "reports"
             ? "按真实上报时间展示；没有上报不代表没有工作。"
@@ -918,21 +836,42 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
               />
             </div>
           ) : view === "gantt" ? (
-            <div className="calendar-gantt" aria-label={tr("甘特")}>
+            <div className="calendar-gantt" ref={gantt} role="region" aria-label={tr("甘特")}>
               <div
                 className="gantt-canvas"
-                style={{ minWidth: 260 + days.length * 30 }}
+                style={{ minWidth: `calc(var(--gantt-label-width, 260px) + ${days.length * 36}px)` }}
               >
                 <div className="gantt-head">
-                  <span>{tr("项目 / 任务")}</span>
+                  <span>{groupBy === "domain" ? tr("领域") : tr("项目")} / {tr("任务")}</span>
                   <div
                     className="gantt-dates"
                     style={{
                       gridTemplateColumns: `repeat(${days.length}, 1fr)`,
                     }}
                   >
-                    {days.map((d) => (
-                      <span key={d}>{d.slice(8)}</span>
+                    {days.map((d, i) => (
+                      <button
+                        key={d}
+                        type="button"
+                        title={dayLabel(d, { dateStyle: "full" })}
+                        aria-label={dayLabel(d, { dateStyle: "full" })}
+                        aria-pressed={d === selected}
+                        aria-current={d === today ? "date" : undefined}
+                        tabIndex={d === selected ? 0 : -1}
+                        onClick={() => navigate({ day: d })}
+                        onKeyDown={(e) => {
+                          const next = e.key === "ArrowLeft" ? i - 1 : e.key === "ArrowRight" ? i + 1 :
+                            e.key === "Home" ? 0 : e.key === "End" ? days.length - 1 : -1;
+                          if (!days[next]) return;
+                          e.preventDefault();
+                          const button = e.currentTarget.parentElement?.children[next];
+                          if (button instanceof HTMLElement) button.focus({ preventScroll: true });
+                          navigate({ day: days[next] });
+                        }}
+                      >
+                        <small>{dayLabel(d, { weekday: "short" })}</small>
+                        <time dateTime={d}>{d.endsWith("-01") ? dayLabel(d, { month: "numeric", day: "numeric" }) : d.slice(8)}</time>
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -966,6 +905,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
                             key={d}
                             style={{ gridColumn: i + 1, gridRow: 1 }}
                             className="gantt-drop"
+                            data-selected={d === selected}
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={(e) => {
                               e.preventDefault();
@@ -1085,6 +1025,7 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
                       className="calendar-day"
                       onDoubleClick={() => beginCreate(d)}
                       aria-pressed={d === selected}
+                      aria-current={d === today ? "date" : undefined}
                       aria-label={`${dayLabel(d)} · ${loading ? "…" : mode === "reports" ? reports.days[d] || 0 : items.length}`}
                       onKeyDown={(e) => {
                         const delta = (
@@ -1140,21 +1081,14 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
                           {r.title}
                         </Link>
                       ))}
-                    {mode === "schedule" &&
-                      items
-                        .slice(0, view === "week" ? 8 : 3)
-                        .map((item) => chip(item, false, d))}
-                    {mode === "schedule" &&
-                      items.length > (view === "week" ? 8 : 3) && (
-                        <button
-                          className="calendar-overflow"
-                          onClick={() => navigate({ day: d })}
-                        >
-                          {tr("另有 {count} 项", {
-                            count: items.length - (view === "week" ? 8 : 3),
-                          })}
-                        </button>
-                      )}
+                    {mode === "schedule" && (
+                      <CalendarDayEntries
+                        day={d}
+                        items={items}
+                        onSelect={(day) => navigate({ day })}
+                        render={(item) => chip(item, false, d)}
+                      />
+                    )}
                   </div>
                 );
               })}
@@ -1171,7 +1105,11 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
               />
             )}
             <section className="calendar-agenda">
-              <h3>{dayLabel(selected, { dateStyle: "full" })}</h3>
+              <h3 tabIndex={-1}>
+                <CalendarDays size={16} aria-hidden />
+                {dayLabel(selected, { dateStyle: "full" })}
+                <small>{(mode === "reports" ? reports.days[selected] || 0 : dayItems.length).toLocaleString(locale)}</small>
+              </h3>
               {mode === "reports" ? (
                 <>
                   {dayReports.map((r: Report) => (
@@ -1633,10 +1571,12 @@ function CalendarEventDialog({
               <div className="calendar-input-row">
                 <label>
                   {tr("类型")}
-                  <select
+                  <SelectMenu
+                    variant="field"
+                    label={tr("类型")}
                     value={draft.kind}
-                    onChange={(e) => {
-                      const kind = e.target.value as CalendarEvent["kind"];
+                    onChange={(value) => {
+                      const kind = value as CalendarEvent["kind"];
                       setDraft((d) => ({
                         ...d,
                         kind,
@@ -1656,48 +1596,42 @@ function CalendarEventDialog({
                               : { ...d.schedule, end_at: d.schedule.start_at },
                       }));
                     }}
-                  >
-                    {Object.entries(labels)
+                    options={Object.entries(labels)
                       .filter(([key]) => key !== "todo" && key !== "milestone")
-                      .map(([key, label]) => (
-                        <option key={key} value={key}>
-                          {tr(label)}
-                        </option>
-                      ))}
-                  </select>
+                      .map(([value, label]) => ({ value, label: tr(label) }))}
+                  />
                 </label>
                 <label>
                   {tr("项目")}
-                  <select
+                  <SelectMenu
+                    variant="field"
+                    label={tr("项目")}
                     value={draft.project_id}
-                    onChange={(e) => {set("project_id", e.target.value);set("follow_todo_id","");setChoices([])}}
-                  >
-                    <option value="">{tr("未归属")}</option>
-                    {meta.projects
-                      .filter(
-                        (p) =>
-                          p.status !== "archived" || p.id === draft.project_id,
-                      )
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                  </select>
+                    onChange={(project) => {
+                      set("project_id", project);
+                      set("follow_todo_id", "");
+                      setChoices([]);
+                    }}
+                    options={[
+                      { value: "", label: tr("未归属") },
+                      ...meta.projects
+                        .filter((p) => p.status !== "archived" || p.id === draft.project_id)
+                        .map((p) => ({ value: p.id, label: p.name })),
+                    ]}
+                  />
                 </label>
                 <label>
                   {tr("负责人")}
-                  <select
+                  <SelectMenu
+                    variant="field"
+                    label={tr("负责人")}
                     value={draft.assignee_id}
-                    onChange={(e) => set("assignee_id", e.target.value)}
-                  >
-                    <option value="">{tr("未分配")}</option>
-                    {meta.members.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(assignee) => set("assignee_id", assignee)}
+                    options={[
+                      { value: "", label: tr("未分配") },
+                      ...meta.members.map((m) => ({ value: m.id, label: m.name })),
+                    ]}
+                  />
                 </label>
               </div>
               {initialWarning &&

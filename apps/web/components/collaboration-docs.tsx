@@ -11,7 +11,7 @@ import Link from "next/link";
 import { ArrowRight, Check, Copy, Download } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { DocsHeader, ModuleSupportLink } from "./docs-header";
+import { DocsContents, DocsHeader, ModuleSupportLink } from "./docs-header";
 import { useI18n } from "@/components/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { publicBasePath, repositoryURL, publicDemo } from "@/lib/runtime";
@@ -157,7 +157,7 @@ function SkillShowcase({ files }: { files: SkillFile[] }) {
       </ul>
       <p className="docs-skill-note">
         {t(
-          "Skill 单独编号，更新时请一并替换入口和参考文件。",
+          "Skill 独立发版。登记原版后，CLI 默认自动更新入口和全部参考文件，保留自定义内容。",
         )}{" "}
         <ModuleSupportLink />
       </p>
@@ -192,6 +192,11 @@ function SkillShowcase({ files }: { files: SkillFile[] }) {
         >
           {copied ? <Check size={14} /> : <Copy size={14} />}
           {copied ? t("已复制") : t("复制 Skill 链接")}
+        </Button>
+        <Button variant="ghost" size="sm" asChild>
+          <Link href="/cli#updates">
+            {t("CLI 与 Skill 更新")} <ArrowRight size={14} />
+          </Link>
         </Button>
       </div>
       {publicDemo && (
@@ -275,16 +280,7 @@ export function CollaborationDocs({
     const match = !fenced && line.match(/^## (.+)$/);
     return match ? [{ title: match[1], id: anchor(match[1]) }] : [];
   });
-  const toc = (
-    <nav aria-label={t("本页目录")}>
-      <a href="#coflow-skill">CoFlow Skill</a>
-      {headings.map((heading) => (
-        <a key={heading.id} href={`#${heading.id}`}>
-          {heading.title}
-        </a>
-      ))}
-    </nav>
-  );
+  const toc = <DocsContents sections={[...headings, { id: "coflow-skill", title: "CoFlow Skill" }]} />;
   return (
     <div className="collaboration-docs">
       <DocsHeader page="docs" />

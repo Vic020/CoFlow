@@ -4,6 +4,7 @@ import { useI18n } from "@/components/i18n-provider";
 import { useEffect, useRef, useState } from "react";
 import { GripVertical, ArrowUp, ArrowDown, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SelectMenu } from "@/components/ui/select-menu";
 import { Category, Meta, Report, reportDomains, request } from "@/lib/types";
 const stateNames = {
   active: "正式",
@@ -347,11 +348,17 @@ export function CatalogManager({
         </label>
         <label>
           {tr("状态")}
-          <select value={state} onChange={(e) => setState(e.target.value)}>
-            <option value="active">{tr("正式")}</option>
-            <option value="pending">{tr("待整理")}</option>
-            <option value="archived">{tr("已归档")}</option>
-          </select>
+          <SelectMenu
+            variant="field"
+            label={tr("状态")}
+            value={state}
+            onChange={setState}
+            options={[
+              { value: "active", label: tr("正式") },
+              { value: "pending", label: tr("待整理") },
+              { value: "archived", label: tr("已归档") },
+            ]}
+          />
         </label>
         <Button disabled={busy} type="submit">
           {editing ? tr("保存分类") : tr("创建分类")}
@@ -361,16 +368,18 @@ export function CatalogManager({
         <div className="merge-box">
           <label>
             {tr("合并到另一个正式分类")}
-            <select value={target} onChange={(e) => setTarget(e.target.value)}>
-              <option value="">{tr("选择目标")}</option>
-              {items
-                .filter((x) => x.id !== editing.id && x.state === "active")
-                .map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name}
-                  </option>
-                ))}
-            </select>
+            <SelectMenu
+              variant="field"
+              label={tr("合并到另一个正式分类")}
+              value={target}
+              onChange={setTarget}
+              options={[
+                { value: "", label: tr("选择目标") },
+                ...items
+                  .filter((x) => x.id !== editing.id && x.state === "active")
+                  .map((x) => ({ value: x.id, label: x.name })),
+              ]}
+            />
           </label>
           <p className="muted">
             {tr("历史简报将归入目标分类，旧名称继续作为别名匹配。")}
@@ -453,16 +462,18 @@ export function ClassificationEditor({
       >
         <label>
           {tr("所属项目")}
-          <select value={project} onChange={(e) => setProject(e.target.value)}>
-            <option value="">{tr("未归属项目")}</option>
-            {meta.projects
-              .filter((p) => p.status !== "archived" || p.id === r.project_id)
-              .map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-          </select>
+          <SelectMenu
+            variant="field"
+            label={tr("所属项目")}
+            value={project}
+            onChange={setProject}
+            options={[
+              { value: "", label: tr("未归属项目") },
+              ...meta.projects
+                .filter((p) => p.status !== "archived" || p.id === r.project_id)
+                .map((p) => ({ value: p.id, label: p.name })),
+            ]}
+          />
         </label>
         <label>
           {tr("工作领域")}

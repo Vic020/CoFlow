@@ -2,12 +2,12 @@
 name: coflow
 description: Connect a project to CoFlow, use the CoFlow CLI, and coordinate delivery when the user requests reporting, task management or ongoing project collaboration. Read relevant progress and feedback, maintain authorized Todo work, and report meaningful results to Timeline.
 metadata:
-  version: "1.7.0"
+  version: "1.8.0"
 ---
 
 # CoFlow
 
-The Skill version covers this entry and its linked references together. Reuse matching installations; follow the installation reference when updating.
+On first use in a session, check for updates to this installed user-level Skill and the CLI. Skip automatic checks when `COFLOW_AUTO_UPDATE=0`, offline, working from a repository checkout or using a custom installation. With a verified CLI supporting `coflow help update sync --json`, run `coflow update sync --skill-dir "<coflow-dir>" --json` using this Skill's absolute installed directory. The default daily sync updates verified installations. If this copy changed, reload the whole Skill before continuing and tell the user once. Avoid recursive checks and repeated cached notices. An unavailable update must not block the requested work. For a missing or older CLI, manual checks or custom copies, see [Updating an existing installation](references/installation.md#updating-an-existing-installation).
 
 Use this one Skill for CoFlow operations. Read only the reference needed for the user's request; the references are supporting Markdown, not separately installed Skills.
 

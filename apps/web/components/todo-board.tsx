@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -19,6 +20,11 @@ import {
   ArrowDown,
   Copy,
   Check,
+  CalendarDays,
+  CircleCheck,
+  Flag,
+  UserRound,
+  Clock,
 } from "lucide-react";
 import { useSharedFilters } from "./shared-filters";
 import { useI18n } from "./i18n-provider";
@@ -108,6 +114,24 @@ export function TodoBoard({ meta }: { meta: Meta }) {
     } | null>(null),
     [notice, setNotice] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const lanes = useRef<HTMLDivElement>(null);
+  const jumpTarget = useRef<HTMLElement | null>(null);
+  const [dropColumn, setDropColumn] = useState("");
+  const { byColumn, completed } = useMemo(() => {
+    const byColumn = new Map<string, Todo[]>();
+    let completed = 0;
+    for (const task of tasks) {
+      const column = byColumn.get(task.column_id);
+      if (column) column.push(task);
+      else byColumn.set(task.column_id, [task]);
+      if (task.completed_at) completed++;
+    }
+    return { byColumn, completed };
+  }, [tasks]);
+  function endDrag() {
+    setDropColumn("");
+    setDrag(null);
+  }
   const [creationTab, setCreationTab] = useState("manual");
   const [fieldEditing, setFieldEditing] = useState(false),
     [reviewEditing, setReviewEditing] = useState(false);
@@ -134,7 +158,12 @@ export function TodoBoard({ meta }: { meta: Meta }) {
     meta.members.find((m) => m.id === id)?.name || tr("已离开成员");
   const columnName = (c: TodoColumn) =>
     defaultColumnName(c) ? tr(c.name) : c.name;
-  const selectedColumn = board?.columns.find((c) => c.id === selected?.column_id);
+  const selectedColumn = board?.columns.find(
+    (c) => c.id === selected?.column_id,
+  );
+  const columns = board?.columns.filter((c) => !c.archived) || [];
+  const count = new Intl.NumberFormat(locale);
+  const today = dateKey(new Date().toISOString(), timeZone);
   const canWrite = (t: Todo) =>
     admin ||
     t.creator_id === meta.current_user ||
@@ -198,9 +227,11 @@ export function TodoBoard({ meta }: { meta: Meta }) {
       const rs = await request<{
         items: Report[];
       }>("/reports");
-      if (mounted.current && current === detailRequest.current) setReports(rs.items);
+      if (mounted.current && current === detailRequest.current)
+        setReports(rs.items);
     } catch (e) {
-      if (mounted.current && current === detailRequest.current) setError((e as Error).message);
+      if (mounted.current && current === detailRequest.current)
+        setError((e as Error).message);
     }
   }
   function operation(payload: unknown) {
@@ -490,6 +521,7 @@ export function TodoBoard({ meta }: { meta: Meta }) {
               <Button
                 variant="outline"
                 className="todo-agent-quick"
+                title={tr("Agent 一键管理")}
                 onClick={() => void copyTodoPrompt()}
               >
                 {copiedTarget?.target === "management" ? (
@@ -591,6 +623,45 @@ export function TodoBoard({ meta }: { meta: Meta }) {
             )}
           </ActionMenu>
         )}
+        <div className="todo-overview">
+          <span className="todo-progress" title={tr("任务完成")}>
+            <CircleCheck size={15} aria-hidden />
+            <span>
+              {board ? count.format(completed) : "–"} /{" "}
+              {board ? count.format(tasks.length) : "–"}
+            </span>
+            <progress
+              aria-label={tr("任务完成")}
+              max={tasks.length || 1}
+              value={completed}
+            />
+          </span>
+          <SelectMenu
+            variant="field"
+            label={tr("跳转到列")}
+            disabled={!columns.length}
+            value=""
+            onChange={(id) => {
+              const pane = lanes.current;
+              const lane = pane?.children[columns.findIndex((c) => c.id === id)];
+              if (!pane || !(lane instanceof HTMLElement)) return;
+              jumpTarget.current = lane;
+              pane.scrollLeft +=
+                lane.getBoundingClientRect().left - pane.getBoundingClientRect().left;
+            }}
+            onCloseAutoFocus={(event) => {
+              const lane = jumpTarget.current;
+              jumpTarget.current = null;
+              if (!lane?.isConnected) return;
+              event.preventDefault();
+              lane.focus({ preventScroll: true });
+            }}
+            options={columns.map((c) => ({
+              value: c.id,
+              label: columnName(c) + " · " + count.format(byColumn.get(c.id)?.length || 0),
+            }))}
+          />
+        </div>
       </div>
       {error && (
         <p className="error-text" role="alert">
@@ -601,111 +672,134 @@ export function TodoBoard({ meta }: { meta: Meta }) {
       {!board ? (
         <PageLoading active={loading} variant="board" />
       ) : (
-        <div className="todo-lanes">
-          {board.columns
-            .filter((c) => !c.archived)
-            .map((c) => {
-              const cards = tasks.filter((t) => t.column_id === c.id);
-              const series = new Map<string, Todo[]>();
-              for (const task of cards) {
-                if (!task.recurrence) continue;
-                const id = task.recurrence.series_id;
-                if (!series.has(id)) series.set(id, []);
-                series.get(id)!.push(task);
-              }
-              const visible = cards.filter(
-                (t) =>
-                  !t.recurrence ||
-                  expanded[t.recurrence.series_id] ||
-                  series.get(t.recurrence.series_id)?.[0] === t,
-              );
-              return (
-                <section
-                  key={c.id}
-                  className="todo-lane"
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (drag?.kind === "task") {
-                      const t = tasks.find((t) => t.id === drag.id);
-                      if (t)
-                        void change(t, "move", {
-                          column_id: c.id,
-                        });
-                    } else if (drag?.kind === "column" && admin) {
-                      const ids = board.columns
-                        .map((c) => c.id)
-                        .filter((id) => id !== drag.id);
-                      ids.splice(ids.indexOf(c.id), 0, drag.id);
-                      void changeColumn(c.id, {
-                        action: "order",
-                        ids,
+        <div className="todo-lanes" ref={lanes} onDragEnd={endDrag}>
+          {columns.map((c) => {
+            const cards = byColumn.get(c.id) || [];
+            const series = new Map<string, Todo[]>();
+            for (const task of cards) {
+              if (!task.recurrence) continue;
+              const id = task.recurrence.series_id;
+              if (!series.has(id)) series.set(id, []);
+              series.get(id)!.push(task);
+            }
+            const visible = cards.filter(
+              (t) =>
+                !t.recurrence ||
+                expanded[t.recurrence.series_id] ||
+                series.get(t.recurrence.series_id)?.[0] === t,
+            );
+            return (
+              <section
+                key={c.id}
+                className="todo-lane"
+                tabIndex={-1}
+                aria-label={columnName(c)}
+                data-done={c.done}
+                data-target={dropColumn === c.id}
+                onDragOver={(e) => {
+                  if (!drag || busy) return;
+                  e.preventDefault();
+                  if (dropColumn !== c.id) setDropColumn(c.id);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+                    setDropColumn("");
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  endDrag();
+                  if (busy) return;
+                  if (drag?.kind === "task") {
+                    const t = tasks.find((t) => t.id === drag.id);
+                    if (t)
+                      void change(t, "move", {
+                        column_id: c.id,
                       });
+                  } else if (
+                    drag?.kind === "column" &&
+                    admin &&
+                    drag.id !== c.id
+                  ) {
+                    const ids = board.columns
+                      .map((c) => c.id)
+                      .filter((id) => id !== drag.id);
+                    ids.splice(ids.indexOf(c.id), 0, drag.id);
+                    void changeColumn(c.id, {
+                      action: "order",
+                      ids,
+                    });
+                  }
+                }}
+              >
+                <header className="todo-lane-header">
+                  <h2
+                    draggable={admin && !busy}
+                    onDragStart={() =>
+                      setDrag({
+                        kind: "column",
+                        id: c.id,
+                      })
                     }
-                    setDrag(null);
-                  }}
-                >
-                  <header className="todo-lane-header">
-                    <h2
-                      draggable={admin && !busy}
-                      onDragStart={() =>
-                        setDrag({
-                          kind: "column",
-                          id: c.id,
-                        })
-                      }
-                    >
-                      <GripVertical size={14} />
-                      {columnName(c)}{" "}
-                      <small>
-                        {new Intl.NumberFormat(locale).format(cards.length)}
-                      </small>
-                    </h2>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      aria-label={tr("新建任务")}
-                      onClick={() => create(c.id)}
-                    >
-                      <Plus size={15} />
-                    </Button>
-                    {admin && (
-                      <ActionMenu label={tr("管理列")}>
-                        <button
-                          onClick={() => {
-                            setColumn({
-                              ...c,
-                            });
-                            setTarget("");
-                          }}
-                        >
-                          {tr("管理列")}
-                        </button>
-                        <button onClick={() => orderColumn(c.id, -1)}>
-                          {tr("向左移动")}
-                        </button>
-                        <button onClick={() => orderColumn(c.id, 1)}>
-                          {tr("向右移动")}
-                        </button>
-                        {c.done && (
-                          <button
-                            onClick={() =>
-                              void changeColumn(c.id, {
-                                action: "default",
-                              })
-                            }
-                          >
-                            {tr("设为默认完成列")}
-                          </button>
-                        )}
-                      </ActionMenu>
+                  >
+                    {c.done ? (
+                      <CircleCheck size={16} aria-hidden />
+                    ) : (
+                      admin && <GripVertical size={14} aria-hidden />
                     )}
-                  </header>
-                  <div className="todo-cards">
-                    {visible.map((t) => (
+                    <span title={columnName(c)}>{columnName(c)}</span>
+                    <small>{count.format(cards.length)}</small>
+                  </h2>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={tr("新建任务")}
+                    onClick={() => create(c.id)}
+                  >
+                    <Plus size={15} />
+                  </Button>
+                  {admin && (
+                    <ActionMenu label={tr("管理列")}>
+                      <button
+                        onClick={() => {
+                          setColumn({
+                            ...c,
+                          });
+                          setTarget("");
+                        }}
+                      >
+                        {tr("管理列")}
+                      </button>
+                      <button onClick={() => orderColumn(c.id, -1)}>
+                        {tr("向左移动")}
+                      </button>
+                      <button onClick={() => orderColumn(c.id, 1)}>
+                        {tr("向右移动")}
+                      </button>
+                      {c.done && (
+                        <button
+                          onClick={() =>
+                            void changeColumn(c.id, {
+                              action: "default",
+                            })
+                          }
+                        >
+                          {tr("设为默认完成列")}
+                        </button>
+                      )}
+                    </ActionMenu>
+                  )}
+                </header>
+                <div className="todo-cards">
+                  {visible.map((t) => {
+                    const planned = taskDay(t.schedule, timeZone);
+                    const owner = t.assignee_id ? name(t.assignee_id) : "";
+                    return (
                       <article
                         key={t.id}
                         className={`todo-card priority-${t.priority}`}
+                        data-dragging={
+                          drag?.kind === "task" && t.id === drag.id
+                        }
                         tabIndex={canWrite(t) ? 0 : undefined}
                         aria-label={taskLabel(t, timeZone)}
                         aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
@@ -743,18 +837,18 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                             id: t.id,
                           });
                         }}
-                        onDragOver={(e) => e.preventDefault()}
                         onDrop={(e) => {
                           if (drag?.kind !== "task") return;
                           e.preventDefault();
                           e.stopPropagation();
+                          endDrag();
+                          if (busy) return;
                           const moved = tasks.find((x) => x.id === drag.id);
                           if (moved && moved.id !== t.id)
                             void change(moved, "move", {
                               column_id: c.id,
                               before_id: t.id,
                             });
-                          setDrag(null);
                         }}
                       >
                         <button
@@ -764,18 +858,29 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                           <strong>{t.title}</strong>
                           {t.recurrence && (
                             <small className="repeat-chip">
-                              ↻ #{t.recurrence.index} ·{" "}
-                              {taskDay(t.schedule, timeZone) || tr("待排期")}
+                              ↻ #{t.recurrence.index}
+                              {!planned && " · " + tr("待排期")}
                             </small>
                           )}
                           <span className="todo-card-meta">
-                            {t.assignee_id ? (
-                              <span>{name(t.assignee_id)}</span>
-                            ) : (
-                              <span>{tr("未分配")}</span>
-                            )}
+                            <span className="todo-owner">
+                              <span aria-hidden>
+                                {owner ? (
+                                  Array.from(owner)[0]
+                                ) : (
+                                  <UserRound size={12} />
+                                )}
+                              </span>
+                              <span>{owner || tr("未分配")}</span>
+                            </span>
                             {t.priority !== "none" && (
-                              <span>{tr(priorities[t.priority])}</span>
+                              <span
+                                className="todo-priority"
+                                title={tr("优先级")}
+                              >
+                                <Flag size={12} aria-hidden />{" "}
+                                {tr(priorities[t.priority])}
+                              </span>
                             )}
                           </span>
                           {t.blocked && (
@@ -800,45 +905,64 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                               <span key={d}>{d}</span>
                             ))}
                           </span>
-                          {t.due_date && (
-                            <time
-                              className={
-                                !t.completed_at &&
-                                !t.archived &&
-                                t.due_date <
-                                  dateKey(new Date().toISOString(), timeZone)
-                                  ? "todo-overdue"
-                                  : ""
-                              }
-                            >
-                              {date(`${t.due_date}T12:00:00Z`, {
-                                timeZone: "UTC",
-                                month: "short",
-                                day: "numeric",
-                              })}
-                            </time>
-                          )}
                         </button>
+                        {(planned || t.due_date) && (
+                          <div className="todo-dates">
+                            {planned && (
+                              <Link
+                                prefetch={false}
+                                draggable={false}
+                                title={tr("在日历中查看") + " · " + planned}
+                                href={shared.href(
+                                  "/calendar?mode=schedule&date=" + planned,
+                                )}
+                              >
+                                <CalendarDays size={13} aria-hidden />
+                                <span className="sr-only">{tr("排期")} </span>
+                                <time dateTime={planned}>
+                                  {date(planned + "T12:00:00Z", {
+                                    timeZone: "UTC",
+                                    month: "short",
+                                    day: "numeric",
+                                  })}
+                                </time>
+                              </Link>
+                            )}
+                            {t.due_date && (
+                              <time
+                                dateTime={t.due_date}
+                                className={
+                                  !t.completed_at &&
+                                  !t.archived &&
+                                  t.due_date < today
+                                    ? "todo-overdue"
+                                    : ""
+                                }
+                                title={tr("截止日期") + " · " + t.due_date}
+                              >
+                                <Clock size={13} aria-hidden />
+                                {tr("截止日期")}{" "}
+                                {date(t.due_date + "T12:00:00Z", {
+                                  timeZone: "UTC",
+                                  month: "short",
+                                  day: "numeric",
+                                })}
+                              </time>
+                            )}
+                          </div>
+                        )}
                         {canWrite(t) && (
                           <div className="todo-card-moves">
-                            <select
-                              aria-label={tr("移动任务")}
+                            <SelectMenu
+                              variant="field"
+                              label={tr("移动任务")}
                               value={t.column_id}
                               disabled={busy}
-                              onChange={(e) =>
-                                void change(t, "move", {
-                                  column_id: e.target.value,
-                                })
-                              }
-                            >
-                              {board.columns
+                              onChange={(column_id) => void change(t, "move", { column_id })}
+                              options={board.columns
                                 .filter((c) => !c.archived)
-                                .map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {columnName(c)}
-                                  </option>
-                                ))}
-                            </select>
+                                .map((c) => ({ value: c.id, label: columnName(c) }))}
+                            />
                             <button
                               aria-label={tr("置顶")}
                               disabled={busy || cards[0].id === t.id}
@@ -885,19 +1009,18 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                             </button>
                           )}
                       </article>
-                    ))}
-                    {!cards.length && (
-                      <button
-                        className="todo-empty"
-                        onClick={() => create(c.id)}
-                      >
-                        {tr("添加任务")}
-                      </button>
-                    )}
-                  </div>
-                </section>
-              );
-            })}
+                    );
+                  })}
+                  {!cards.length && (
+                    <button className="todo-empty" onClick={() => create(c.id)}>
+                      <Plus size={14} aria-hidden />
+                      {tr("添加任务")}
+                    </button>
+                  )}
+                </div>
+              </section>
+            );
+          })}
         </div>
       )}
       <Dialog
@@ -968,7 +1091,9 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                   <>
                     <div className="todo-detail-status">
                       <span data-done={selectedColumn?.done}>
-                        {selectedColumn?.done && <Check size={14} aria-hidden="true" />}
+                        {selectedColumn?.done && (
+                          <Check size={14} aria-hidden="true" />
+                        )}
                         {selectedColumn ? columnName(selectedColumn) : "—"}
                       </span>
                       {selected.archived && <span>{tr("已归档")}</span>}
@@ -1051,58 +1176,46 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                     <div className="form-grid">
                       <label>
                         {tr("负责人")}
-                        <select
+                        <SelectMenu
+                          variant="field"
+                          label={tr("负责人")}
                           value={draft.assignee_id}
-                          onChange={(e) => set("assignee_id", e.target.value)}
-                        >
-                          <option value="">{tr("未分配")}</option>
-                          {draft.assignee_id &&
-                            !meta.members.some(
-                              (m) => m.id === draft.assignee_id,
-                            ) && (
-                              <option value={draft.assignee_id}>
-                                {tr("已离开成员")}
-                              </option>
-                            )}
-                          {meta.members.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(id) => set("assignee_id", id)}
+                          options={[
+                            { value: "", label: tr("未分配") },
+                            ...(draft.assignee_id && !meta.members.some((m) => m.id === draft.assignee_id)
+                              ? [{ value: draft.assignee_id, label: tr("已离开成员") }]
+                              : []),
+                            ...meta.members.map((m) => ({ value: m.id, label: m.name })),
+                          ]}
+                        />
                       </label>
                       <label>
                         {tr("优先级")}
-                        <select
+                        <SelectMenu
+                          variant="field"
+                          label={tr("优先级")}
                           value={draft.priority}
-                          onChange={(e) => set("priority", e.target.value)}
-                        >
-                          {Object.entries(priorities).map(([v, l]) => (
-                            <option key={v} value={v}>
-                              {tr(l)}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(priority) => set("priority", priority)}
+                          options={Object.entries(priorities).map(([value, label]) => ({
+                            value, label: tr(label),
+                          }))}
+                        />
                       </label>
                       <label>
                         {tr("项目")}
-                        <select
+                        <SelectMenu
+                          variant="field"
+                          label={tr("项目")}
                           value={draft.project_id}
-                          onChange={(e) => set("project_id", e.target.value)}
-                        >
-                          <option value="">{tr("未归属")}</option>
-                          {meta.projects
-                            .filter(
-                              (p) =>
-                                p.status !== "archived" ||
-                                p.id === draft.project_id,
-                            )
-                            .map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name}
-                              </option>
-                            ))}
-                        </select>
+                          onChange={(id) => set("project_id", id)}
+                          options={[
+                            { value: "", label: tr("未归属") },
+                            ...meta.projects
+                              .filter((p) => p.status !== "archived" || p.id === draft.project_id)
+                              .map((p) => ({ value: p.id, label: p.name })),
+                          ]}
+                        />
                       </label>
                       <label>
                         {tr("截止日期")}
@@ -1149,18 +1262,15 @@ export function TodoBoard({ meta }: { meta: Meta }) {
                     {!draft.id && (
                       <label>
                         {tr("所属列")}
-                        <select
+                        <SelectMenu
+                          variant="field"
+                          label={tr("所属列")}
                           value={draft.column_id}
-                          onChange={(e) => set("column_id", e.target.value)}
-                        >
-                          {board?.columns
+                          onChange={(id) => set("column_id", id)}
+                          options={(board?.columns ?? [])
                             .filter((c) => !c.archived)
-                            .map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {columnName(c)}
-                              </option>
-                            ))}
-                        </select>
+                            .map((c) => ({ value: c.id, label: columnName(c) }))}
+                        />
                       </label>
                     )}
                     <label>

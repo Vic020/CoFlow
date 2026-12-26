@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Circle, CircleCheck, Archive } from "lucide-react";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
+import { SelectMenu } from "./ui/select-menu";
 import { ContentSkeleton } from "./ui/loading-status";
 import {
   Dialog,
@@ -163,32 +164,31 @@ export function ReportTodos({
             </label>
             <label>
               {tr("负责人")}
-              <select
+              <SelectMenu
+                variant="field"
+                label={tr("负责人")}
                 value={assignee}
-                onChange={(e) => setAssignee(e.target.value)}
-              >
-                <option value="">{tr("未分配")}</option>
-                {meta.members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setAssignee}
+                options={[
+                  { value: "", label: tr("未分配") },
+                  ...meta.members.map((m) => ({ value: m.id, label: m.name })),
+                ]}
+              />
             </label>
             <label>
               {tr("所属列")}
-              <select
+              <SelectMenu
+                variant="field"
+                label={tr("所属列")}
                 value={column}
-                onChange={(e) => setColumn(e.target.value)}
-              >
-                {board?.columns
+                onChange={setColumn}
+                options={(board?.columns || [])
                   .filter((c) => !c.archived)
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {defaultColumnName(c) ? tr(c.name) : c.name}
-                    </option>
-                  ))}
-              </select>
+                  .map((c) => ({
+                    value: c.id,
+                    label: defaultColumnName(c) ? tr(c.name) : c.name,
+                  }))}
+              />
             </label>
             <Button disabled={busy}>{tr("创建任务")}</Button>
             {error && (

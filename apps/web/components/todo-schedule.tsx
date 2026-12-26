@@ -2,6 +2,7 @@
 import { Repeat2 } from "lucide-react";
 import { useI18n } from "./i18n-provider";
 import { ScheduleEditor } from "./schedule-editor";
+import { SelectMenu } from "./ui/select-menu";
 import {
   addDays,
   civilDay,
@@ -68,10 +69,12 @@ export function TodoSchedule({
         <div className="repeat-controls">
           <label>
             {value.recurrence ? t("从本期续排") : t("重复规则")}
-            <select
+            <SelectMenu
+              variant="field"
+              label={value.recurrence ? t("从本期续排") : t("重复规则")}
               value={r?.frequency || ""}
-              onChange={(e) => {
-                const frequency = e.target.value as RepeatRule["frequency"];
+              onChange={(next) => {
+                const frequency = next as RepeatRule["frequency"];
                 if (!frequency) {
                   onChange(s || null);
                   return;
@@ -91,18 +94,16 @@ export function TodoSchedule({
                   },
                 );
               }}
-            >
-              <option value="">
-                {value.recurrence ? t("仅修改本期") : t("仅一次")}
-              </option>
-              {Object.entries(frequencies)
-
-                .map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {t(v)}
-                  </option>
-                ))}
-            </select>
+              options={[
+                {
+                  value: "",
+                  label: value.recurrence ? t("仅修改本期") : t("仅一次"),
+                },
+                ...Object.entries(frequencies).map(([key, label]) => ({
+                  value: key, label: t(label),
+                })),
+              ]}
+            />
           </label>
           {r && r.frequency !== "custom" && (
             <label>

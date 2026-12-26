@@ -5,6 +5,7 @@ import { useI18n } from "./i18n-provider";
 import { ScheduleEditor } from "./schedule-editor";
 import type { Schedule } from "@/lib/calendar";
 import { Button } from "./ui/button";
+import { SelectMenu } from "./ui/select-menu";
 import {
   Dialog,
   DialogContent,
@@ -180,35 +181,35 @@ export function DelegationManager({
           <div className="context-fields">
             <label>
               {tr("成员")}
-              <select
-                aria-label={tr("成员")}
+              <SelectMenu
+                variant="field"
+                label={tr("成员")}
                 required
                 value={member}
-                onChange={(e) => setMember(e.target.value)}
-              >
-                <option value="">{tr("选择成员")}</option>
-                {meta.members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setMember}
+                options={[
+                  { value: "", label: tr("选择成员") },
+                  ...meta.members.map((m) => ({ value: m.id, label: m.name })),
+                ]}
+              />
             </label>
             <label>
               {tr("范围")}
-              <select
-                aria-label={tr("范围")}
+              <SelectMenu
+                variant="field"
+                label={tr("范围")}
                 value={scope}
-                onChange={(e) => {
-                  setScope(e.target.value);
+                onChange={(next) => {
+                  setScope(next);
                   setObject("");
                 }}
-              >
-                <option value="todo">Todo</option>
-                {meta.role === "admin" && (
-                  <option value="project">{tr("项目")}</option>
-                )}
-              </select>
+                options={[
+                  { value: "todo", label: "Todo" },
+                  ...(meta.role === "admin"
+                    ? [{ value: "project", label: tr("项目") }]
+                    : []),
+                ]}
+              />
             </label>
             <label>
               {tr(scope === "todo" ? "任务 ID" : "项目")}
@@ -219,18 +220,17 @@ export function DelegationManager({
                   onChange={(e) => setObject(e.target.value)}
                 />
               ) : (
-                <select
+                <SelectMenu
+                  variant="field"
+                  label={tr("项目")}
                   required
                   value={object}
-                  onChange={(e) => setObject(e.target.value)}
-                >
-                  <option value="">{tr("选择项目")}</option>
-                  {meta.projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setObject}
+                  options={[
+                    { value: "", label: tr("选择项目") },
+                    ...meta.projects.map((p) => ({ value: p.id, label: p.name })),
+                  ]}
+                />
               )}
             </label>
             <label>
@@ -350,25 +350,22 @@ export function TodoCollaboration({
               </label>
               <label>
                 {tr("等待成员")}
-                <select
+                <SelectMenu
+                  variant="field"
+                  label={tr("等待成员")}
                   value={v.waiting_member_id}
-                  onChange={(e) =>
+                  onChange={(id) =>
                     setValues(
                       values.map((x, j) =>
-                        j === i
-                          ? { ...x, waiting_member_id: e.target.value }
-                          : x,
+                        j === i ? { ...x, waiting_member_id: id } : x,
                       ),
                     )
                   }
-                >
-                  <option value="">{tr("无")}</option>
-                  {meta.members.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: "", label: tr("无") },
+                    ...meta.members.map((m) => ({ value: m.id, label: m.name })),
+                  ]}
+                />
               </label>
               <label>
                 {tr("解除条件")}
@@ -499,22 +496,16 @@ export function TodoCollaboration({
             </div>
           )}
           {task.allowed_actions.includes("move") && (
-            <select
-              aria-label={tr("推进状态")}
+            <SelectMenu
+              variant="field"
+              label={tr("推进状态")}
               value={task.column_id}
               disabled={busy}
-              onChange={(e) =>
-                void onAction("move", { column_id: e.target.value })
-              }
-            >
-              {columns
+              onChange={(id) => void onAction("move", { column_id: id })}
+              options={columns
                 .filter((c) => !c.archived)
-                .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {tr(c.name)}
-                  </option>
-                ))}
-            </select>
+                .map((c) => ({ value: c.id, label: tr(c.name) }))}
+            />
           )}
           {task.allowed_actions.includes("schedule") && (
             <div>

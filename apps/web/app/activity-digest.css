@@ -119,7 +119,7 @@ html:has(.activity-digest), body:has(.activity-digest) { overflow:hidden; oversc
 .digest-skeleton>div:nth-child(2) { height:285px; }
 .info-dialog.digest-settings { display:grid; width:min(460px,calc(100vw - 28px)); gap:18px; max-height:90dvh; overflow:auto; }
 .digest-settings>label { display:grid; gap:6px; font-weight:500; font-size:13px; }
-.digest-settings input:not([type=checkbox]),.digest-settings select,.digest-settings textarea { width:100%; min-width:0; padding:9px; border:1px solid #d6e3dc; border-radius:7px; }
+.digest-settings input:not([type=checkbox]),.digest-settings .choice-field,.digest-settings textarea { width:100%; min-width:0; padding:9px; border:1px solid #d6e3dc; border-radius:7px; }
 .digest-settings p,.digest-settings small { display:block; color:#63757a; font-size:12px; line-height:1.65; font-weight:400; overflow-wrap:anywhere; }
 .digest-settings label.digest-check,.digest-settings label.digest-clock { display:flex; gap:10px; align-items:flex-start; }
 .digest-check input { margin-top:3px; width:16px; height:16px; accent-color:var(--primary); flex:none; }
@@ -220,3 +220,82 @@ body:has(.activity-digest) .digest-task-float { display:none; }
 .digest-task-link { display:flex; gap:8px; align-items:center; padding:12px; border:1px solid var(--color-border); border-radius:8px; font-size:13px; }
 .digest-task-link:hover { background:#f5f8f7; }
 .digest-task-link span { color:var(--primary); margin-left:auto; font-size:12px; }
+
+/* Keep a fixed height for the module rail, even when refresh controls appear. */
+.activity-digest .digest-modules { gap:6px; scroll-padding-inline:8px; }
+.digest-modules button {
+  height:34px;
+  border:1px solid var(--ui-line);
+  background:var(--ui-surface);
+  border-radius:8px;
+  color:var(--ui-muted);
+}
+.digest-modules button small { font-weight:600; }
+.digest-modules button[aria-pressed=true] {
+  background:var(--ui-tint);
+  color:var(--ui-accent);
+  border-color:color-mix(in srgb, var(--ui-accent) 29%, white);
+}
+.digest-modules button:focus-visible { outline-offset:-3px; }
+.digest-controls .digest-progress { color:var(--ui-muted); font-variant-numeric:tabular-nums; }
+.digest-controls .digest-index { display:none; }
+@container digest (min-width: 810px) {
+  .digest-progress:has(.digest-index) progress { display:none; }
+  .digest-controls .digest-index { display:flex; align-items:center; }
+  .digest-controls .digest-index button {
+    height:28px;
+    width:28px;
+    padding-inline:2px;
+    border-radius:7px;
+  }
+  .digest-index button::before {
+    content:"";
+    width:100%;
+    height:6px;
+    border-radius:3px;
+    background:#d4dfe3;
+  }
+  .digest-index button[data-read=true]::before { background:var(--ui-accent); }
+  .digest-controls .digest-index button[aria-current]::before {
+    height:10px;
+    outline:1px solid var(--ui-accent);
+    outline-offset:1px;
+  }
+  .digest-index button:hover::before { background:#60a993; }
+}
+.digest-pages { gap:4px; font-variant-numeric:tabular-nums; }
+.digest-pages button {
+  width:28px;
+  height:28px;
+  justify-content:center;
+  border-radius:8px;
+  border:1px solid var(--ui-line);
+}
+.digest-pages button:disabled { opacity:.4; }
+.digest-pages button:hover:not(:disabled) { background:var(--ui-tint); }
+.digest-card .digest-kicker span svg { width:16px; height:16px; }
+.digest-card .digest-kicker b { font-size:12px; border-radius:6px; }
+.digest-deck[data-focus=false] .digest-card {
+  background:var(--ui-surface);
+  border-color:var(--ui-line);
+  box-shadow:var(--ui-shadow);
+}
+.digest-deck[data-focus=false] .digest-card[data-read=false] {
+  background:linear-gradient(180deg, color-mix(in srgb,var(--wash) 46%, white), white 40%);
+  border-color:color-mix(in srgb,var(--ink) 21%, white);
+}
+.digest-deck[data-focus=false] .digest-card:is(:hover,:focus-within) {
+  border-color:color-mix(in srgb,var(--ink) 55%,white);
+}
+.digest-controls > div:last-child > button:not(.inline-flex) {
+  border:1px solid var(--ui-line);
+  background:var(--ui-surface);
+  border-radius:8px;
+}
+.digest-controls > div:last-child > button:not(.inline-flex):hover { background:var(--ui-tint); }
+.digest-deck[data-focus=true] .digest-track {
+  background:radial-gradient(ellipse closest-side, #c7e4db66, transparent);
+}
+@media(prefers-reduced-motion:reduce) {
+  .digest-card, .digest-progress progress::-webkit-progress-value { transition:none; }
+}

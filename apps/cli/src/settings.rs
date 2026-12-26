@@ -10,14 +10,18 @@ pub fn hash(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
 
-pub fn dir() -> Result<PathBuf> {
+pub fn home() -> Result<PathBuf> {
     let home = if cfg!(windows) {
         env::var_os("USERPROFILE").or_else(|| env::var_os("HOME"))
     } else {
         env::var_os("HOME")
     };
-    home.map(|home| PathBuf::from(home).join(".config/coflow/cli"))
+    home.map(PathBuf::from)
         .ok_or_else(|| Failure::new("CREDENTIAL_STORAGE", "Could not find the home directory."))
+}
+
+pub fn dir() -> Result<PathBuf> {
+    Ok(home()?.join(".config/coflow/cli"))
 }
 
 pub fn binding() -> Result<PathBuf> {

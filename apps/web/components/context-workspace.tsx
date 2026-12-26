@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { ContextExploreView } from "./context-explore";
 import { ContextGraphView } from "./context-graph";
 import type { KnowledgeGraph } from "@/lib/context-graph";
-import { Plus, Search, RotateCw } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, Plus, Search, RotateCw } from "lucide-react";
 import { ContextAIAction } from "./context-ai-action";
 import { ContextDirectory, ContextDocument } from "./context-wiki";
 import { ContextReader } from "./context-reader";
@@ -280,62 +280,61 @@ export function ContextDialog({
             <div className="context-fields">
               <label>
                 {tr("类型")}
-                <select
-                  aria-label={tr("类型")}
+                <SelectMenu
+                  variant="field"
+                  label={tr("类型")}
                   value={value.kind}
-                  onChange={(e) => set("kind", e.target.value)}
-                >
-                  {Object.entries(contextKinds).map(([id, label]) => (
-                    <option key={id} value={id}>
-                      {tr(label)}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => set("kind", v)}
+                  options={Object.entries(contextKinds).map(([id, label]) => ({
+                    value: id,
+                    label: tr(label),
+                  }))}
+                />
               </label>
               <label>
                 {tr("可见范围")}
-                <select
-                  aria-label={tr("可见范围")}
+                <SelectMenu
+                  variant="field"
+                  label={tr("可见范围")}
                   value={value.visibility}
-                  onChange={(e) => set("visibility", e.target.value)}
-                >
-                  <option value="team">{tr("团队")}</option>
-                  <option value="personal">{tr("仅自己")}</option>
-                </select>
+                  onChange={(v) => set("visibility", v)}
+                  options={[
+                    { value: "team", label: tr("团队") },
+                    { value: "personal", label: tr("仅自己") },
+                  ]}
+                />
               </label>
               <label>
                 {tr("状态")}
-                <select
-                  aria-label={tr("状态")}
+                <SelectMenu
+                  variant="field"
+                  label={tr("状态")}
                   value={value.state}
-                  onChange={(e) => set("state", e.target.value)}
-                >
-                  {Object.entries(contextStates).map(([id, label]) => (
-                    <option key={id} value={id}>
-                      {tr(label)}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => set("state", v)}
+                  options={Object.entries(contextStates).map(([id, label]) => ({
+                    value: id,
+                    label: tr(label),
+                  }))}
+                />
               </label>
               <label>
                 {tr("项目")}
-                <select
-                  aria-label={tr("项目")}
+                <SelectMenu
+                  variant="field"
+                  label={tr("项目")}
                   value={value.project_id}
-                  onChange={(e) => set("project_id", e.target.value)}
-                >
-                  <option value="">{tr("未归属")}</option>
-                  {meta.projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(id) => set("project_id", id)}
+                  options={[
+                    { value: "", label: tr("未归属") },
+                    ...meta.projects.map((p) => ({ value: p.id, label: p.name })),
+                  ]}
+                />
               </label>
             </div>
             <label>
               {tr("上级文档")}
               <SelectMenu
+                variant="field"
                 label={tr("上级文档")}
                 value={value.parent_id || ""}
                 onChange={(v) => set("parent_id", v)}
@@ -401,29 +400,31 @@ export function ContextDialog({
               <legend>{tr("来源")}</legend>
               {value.sources.map((s, i) => (
                 <div className="context-source-edit" key={i}>
-                  <select
-                    aria-label={tr("来源类型")}
+                  <SelectMenu
+                    variant="field"
+                    label={tr("来源类型")}
                     value={s.kind}
-                    onChange={(e) =>
+                    onChange={(kind) =>
                       set(
                         "sources",
                         value.sources.map((x, j) =>
                           j === i
                             ? {
                                 ...x,
-                                kind: e.target.value as ContextSource["kind"],
+                                kind: kind as ContextSource["kind"],
                                 revision: "",
                               }
                             : x,
                         ),
                       )
                     }
-                  >
-                    <option value="todo">Todo</option>
-                    <option value="report">Timeline</option>
-                    <option value="calendar">Calendar</option>
-                    <option value="context">Context</option>
-                  </select>
+                    options={[
+                      { value: "todo", label: "Todo" },
+                      { value: "report", label: "Timeline" },
+                      { value: "calendar", label: "Calendar" },
+                      { value: "context", label: "Context" },
+                    ]}
+                  />
                   <input
                     aria-label={tr("来源 ID")}
                     required
@@ -669,18 +670,16 @@ export function ContextDialog({
             )}
             {targets.length > 0 && (
               <div className="context-actions">
-                <select
-                  aria-label={tr("保留的 Context")}
+                <SelectMenu
+                  variant="field"
+                  label={tr("保留的 Context")}
                   value={target}
-                  onChange={(e) => setTarget(e.target.value)}
-                >
-                  <option value="">{tr("选择保留的 Context")}</option>
-                  {targets.map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.title}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setTarget}
+                  options={[
+                    { value: "", label: tr("选择保留的 Context") },
+                    ...targets.map((x) => ({ value: x.id, label: x.title })),
+                  ]}
+                />
                 <Button
                   size="sm"
                   disabled={!target || busy || opening}
@@ -737,6 +736,7 @@ export function ContextWorkspace({ meta }: { meta: Meta }) {
   const { t: tr } = useI18n(),
     shared = useSharedFilters();
   const searchParams = useSearchParams();
+  const [hideDirectory, setHideDirectory] = useState(false);
   const [view, setView] = useState<"directory" | "graph" | "explore">(() =>
     searchParams.get("knowledge_view") === "explore"
       ? "explore"
@@ -974,6 +974,15 @@ export function ContextWorkspace({ meta }: { meta: Meta }) {
           headerActions,
         )}
       <div className="context-filters">
+        {view === "directory" && (
+          <button type="button" className="directory-toggle"
+            aria-controls="context-directory" aria-expanded={!hideDirectory}
+            aria-label={tr(hideDirectory ? "显示目录" : "隐藏目录")}
+            title={tr(hideDirectory ? "显示目录" : "隐藏目录")}
+            onClick={() => setHideDirectory(!hideDirectory)}>
+            {hideDirectory ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+        )}
         <div
           className="todo-scopes context-view-switch"
           role="group"
@@ -1099,8 +1108,9 @@ export function ContextWorkspace({ meta }: { meta: Meta }) {
           <PageLoading variant="list" />
         )
       ) : (
-        <div className="context-wiki-layout">
+        <div className="context-wiki-layout" data-focus={hideDirectory}>
           <ContextDirectory
+            hidden={hideDirectory}
             nodes={tree}
             loading={!loaded}
             meta={meta}

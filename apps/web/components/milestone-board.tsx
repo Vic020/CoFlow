@@ -56,12 +56,24 @@ export function BoardStats({ list }: { list: Milestone[] }) {
       {cells.map(({ icon: Icon, label, value, total }) => (
         <div key={label}>
           <dt>
-            <Icon size={16} />
+            <Icon size={15} />
             {label}
           </dt>
           <dd>
             {total === 0 ? "—" : fmt.format(value)}
             {total != null && total > 0 && <span> / {fmt.format(total)}</span>}
+            {!!total && (
+              <svg viewBox="0 0 40 40" aria-hidden="true">
+                <circle cx="20" cy="20" r="17" />
+                <circle
+                  cx="20"
+                  cy="20"
+                  r="17"
+                  pathLength="100"
+                  strokeDasharray={(100 * value) / total + " 100"}
+                />
+              </svg>
+            )}
           </dd>
         </div>
       ))}
@@ -80,9 +92,10 @@ function Meter({ label, ratio }: { label: string; ratio: number }) {
 }
 
 export function Progress({ m }: { m: Milestone }) {
-  const { t, locale } = useI18n();
+  const { t, locale, date } = useI18n();
   const { done, total } = totals(m);
   const metric = m.metric ? metricProgress(m) : null;
+  const measuredAt = metric && m.points.findLast((p) => p.value != null)?.date;
   const scheduled = m.todos.filter((v) => !v.archived && v.schedule).length;
   const num = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
   const pct = new Intl.NumberFormat(locale, {
@@ -108,6 +121,16 @@ export function Progress({ m }: { m: Milestone }) {
     <div className="ms-progress" data-baseline={metric && !metric.measured}>
       <div className="ms-metric">
         <span>{title}</span>
+        {measuredAt && !success && (
+          <time dateTime={measuredAt} title={measuredAt}>
+            <CalendarCheck size={13} />
+            {date(measuredAt + "T12:00:00Z", {
+              month: "short",
+              day: "numeric",
+              timeZone: "UTC",
+            })}
+          </time>
+        )}
         {success && (
           <strong>
             <CircleCheck size={14} />
@@ -144,9 +167,11 @@ export function Progress({ m }: { m: Milestone }) {
               <span>
                 {!metric.absolute
                   ? t("相对基线进度")
-                  : metric.measured
-                    ? t("目标占比")
-                    : t("基线占目标")}
+                  : !metric.measured
+                    ? t("基线占目标")
+                    : metric.reached
+                      ? t("目标占比")
+                      : t("目标差距") + " " + num.format(metric.gap) + unit}
               </span>
             </div>
           )}
@@ -185,6 +210,18 @@ export function MilestoneCard({
   const Icon = icons[m.kind];
   const ref = useRef<HTMLElement>(null);
   const initialTarget = useRef(revealOnMount);
+  const wasExpanded = useRef(expanded);
+  useLayoutEffect(() => {
+    // Enlarging a card can move it to the next grid row. Keep the
+    // disclosure in view for keyboard and pointer users alike.
+    if (expanded === wasExpanded.current) return;
+    wasExpanded.current = expanded;
+    if (expanded) ref.current?.scrollIntoView({ block: "start" });
+    else
+      ref.current
+        ?.querySelector(".ms-toggle")
+        ?.scrollIntoView({ block: "nearest" });
+  }, [expanded]);
   const today = civilDay(new Date(), timeZone);
   const late = m.status === "active" && today > m.end;
   const fmt = (d: string) =>

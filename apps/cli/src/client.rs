@@ -1,5 +1,5 @@
-use crate::{print, Command, Failure, Result, VERSION};
-use serde_json::{json, Value};
+use crate::{Command, Failure, Result, VERSION};
+use serde_json::Value;
 use std::{io::Read, time::Duration};
 
 pub struct Client<'a> {
@@ -161,7 +161,7 @@ fn decode(response: ureq::Response) -> Option<Value> {
     serde_json::from_reader(response.into_reader().take(32 * 1024 * 1024)).ok()
 }
 
-fn agent(seconds: u64) -> ureq::Agent {
+pub(crate) fn agent(seconds: u64) -> ureq::Agent {
     ureq::AgentBuilder::new()
         .redirects(0)
         .timeout(Duration::from_secs(seconds))
@@ -171,7 +171,7 @@ fn agent(seconds: u64) -> ureq::Agent {
 const RELEASES: &str = "https://github.com/Vic020/CoFlow/releases";
 const LATEST: &str = "https://api.github.com/repos/Vic020/CoFlow/releases/latest";
 
-fn stable(version: &str) -> Option<[u64; 3]> {
+pub(crate) fn stable(version: &str) -> Option<[u64; 3]> {
     let mut parts = version.split('.');
     let mut result = [0; 3];
     for part in &mut result {
@@ -192,6 +192,14 @@ fn release_status(release: &Value) -> Option<(&str, &'static str)> {
     if release["draft"] != false || release["prerelease"] != false {
         return None;
     }
+    version_status(latest)
+}
+
+fn redirect_status(location: &str) -> Option<(&str, &'static str)> {
+    version_status(location.strip_prefix(RELEASES)?.strip_prefix("/tag/v")?)
+}
+
+fn version_status(latest: &str) -> Option<(&str, &'static str)> {
     let status = match stable(latest)?.cmp(&stable(VERSION)?) {
         std::cmp::Ordering::Greater => "available",
         std::cmp::Ordering::Equal => "current",
@@ -200,18 +208,43 @@ fn release_status(release: &Value) -> Option<(&str, &'static str)> {
     Some((latest, status))
 }
 
-pub fn update(machine: bool) -> Result<()> {
+pub fn latest() -> Result<(String, &'static str)> {
     let error = |message| {
         Failure::new("UPDATE_CHECK_FAILED", message)
             .hint("Try coflow update check again later.")
             .hint(format!("Open {RELEASES} to check manually."))
     };
-    let release = agent(10)
+    let http = agent(10);
+    let response = http
         .get(LATEST)
         .set("Accept", "application/vnd.github+json")
         .set("User-Agent", "CoFlow-CLI")
-        .call()
-        .map_err(|_| error("Could not check CoFlow's GitHub releases."))?;
+        .call();
+    let release = match response {
+        Ok(release) => release,
+        // GitHub API quotas are shared by anonymous clients behind a NAT.
+        // Only inspect the official redirect. Never follow a supplied URL.
+        Err(ureq::Error::Status(403 | 429, _)) => {
+            let redirect = http
+                .get(&format!("{RELEASES}/latest"))
+                .set("User-Agent", "CoFlow-CLI")
+                .call()
+                .map_err(|_| {
+                    error("GitHub rate limited the check and the release page was unavailable.")
+                })?;
+            if matches!(redirect.status(), 301 | 302 | 303 | 307 | 308) {
+                if let Some((version, status)) =
+                    redirect.header("Location").and_then(redirect_status)
+                {
+                    return Ok((version.to_owned(), status));
+                }
+            }
+            return Err(error(
+                "GitHub did not return an official stable release tag.",
+            ));
+        }
+        Err(_) => return Err(error("Could not check CoFlow's GitHub releases.")),
+    };
     if release.status() != 200 {
         return Err(error("GitHub did not return a release."));
     }
@@ -219,30 +252,28 @@ pub fn update(machine: bool) -> Result<()> {
         decode(release).ok_or_else(|| error("GitHub did not return a stable CoFlow release."))?;
     let (latest, status) = release_status(&release)
         .ok_or_else(|| error("GitHub did not return a stable CoFlow release."))?;
-    let url = format!("{RELEASES}/tag/v{latest}");
-    let hint = "Read the release notes, then update using the method you used to install CoFlow.";
-    if machine {
-        print(
-            &json!({"current":VERSION,"latest":latest,"status":status,"update_available":status=="available",
-            "release_url":url,"server_compatibility":"unknown",
-            "next_steps":if status=="available" { vec![hint] } else { vec![] }}),
-        );
-    } else {
-        match status {
-            "current" => println!("You have the latest stable release, {VERSION}."),
-            "ahead" => println!("Your CLI is {VERSION}. The latest stable release is {latest}."),
-            _ => {
-                println!("Your CLI is {VERSION}. CoFlow {latest} is available.");
-                eprintln!("{hint}\n{url}");
-            }
-        }
-    }
-    Ok(())
+    Ok((latest.to_owned(), status))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    #[test]
+    fn redirect_requires_an_exact_official_tag() {
+        assert_eq!(
+            redirect_status(&format!("{RELEASES}/tag/v99.0.0")),
+            Some(("99.0.0", "available"))
+        );
+        for url in [
+            "https://example.org/tag/v1.2.3",
+            "https://github.com/other/CoFlow/releases/tag/v1.2.3",
+            &format!("{RELEASES}/tag/v1.2.3-rc1"),
+            &format!("{RELEASES}/tag/v1.2.3?token=abc"),
+        ] {
+            assert!(redirect_status(url).is_none());
+        }
+    }
     #[test]
     fn update_only_accepts_stable_releases() {
         assert_eq!(

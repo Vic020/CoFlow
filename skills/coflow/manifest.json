@@ -1,0 +1,13 @@
+{
+  "version": "1.8.0",
+  "files": {
+    "SKILL.md": "33009f712769a824864087280f5eb94a57f84e1be0812e9a987b37985d7fe75f",
+    "references/calendar.md": "4157f21295028ec4594cb69e4d854bd004c400b1980c0f64c76d126bf9122b9b",
+    "references/cli-commands.md": "029ac6615ec3f3fe51c8e262c9bbece81b84f912487cecef7d0a05fb5eeffaa2",
+    "references/cli.md": "9497522ce0d5651ba627f4d7a176013986694681404172e0a20e1babd0bccdf1",
+    "references/context.md": "3d7ad44688b212796075ae0ff5b13b6d88a83637e2e2b7c6c89fabfc2d1e2622",
+    "references/installation.md": "9718973604bb3c1688d6be1bd397aea2295efc0f4fa51325831c91b164419f40",
+    "references/reporting.md": "a7edb1f1ca5441ea103081fe75533aca42a7628be9bea8d316718cfc87b261f2",
+    "references/todos.md": "1a2f967ee60b5affbbdcad3f14d482108f2efab2591d1d6e1e7eab6b9ceb4a80"
+  }
+}

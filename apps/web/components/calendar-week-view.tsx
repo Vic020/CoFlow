@@ -15,6 +15,7 @@ import {
   type WeekSegment,
 } from "@/lib/calendar-week";
 import type { Report, Meta } from "@/lib/types";
+import { CalendarDayEntries } from "./calendar-day-entries";
 import { useI18n } from "./i18n-provider";
 
 type Timed = WeekSegment & {
@@ -189,8 +190,11 @@ export function CalendarWeekView({
   const nowMinute =
     Number(clock.find((p) => p.type === "hour")?.value) * 60 +
     Number(clock.find((p) => p.type === "minute")?.value);
+  const positioned = useRef("");
   useEffect(() => {
-    if (loading || !scroll.current) return;
+    const range = [dayKey, zone, mode].join("/");
+    if (loading || !scroll.current || positioned.current === range) return;
+    positioned.current = range;
     const starts = columns.flatMap((column) =>
       column.timed.map((event) => event.start),
     );
@@ -201,20 +205,25 @@ export function CalendarWeekView({
         : 8 * 60;
     scroll.current.scrollTop = (first / 60) * hourHeight;
     // Reposition when a range loads, never on the minute clock or day selection.
-  }, [dayKey, zone, loading]);
+  }, [dayKey, zone, mode, loading]);
   useEffect(() => {
     const container = scroll.current;
     const day = container?.querySelector<HTMLElement>(
       `[data-week-day="${selected}"]`,
     );
-    if (container && day) {
+    if (!container || !day) return;
+    const reveal = () => {
       const left = day.offsetLeft,
         right = left + day.offsetWidth;
       if (left < container.scrollLeft + 52)
         container.scrollLeft = Math.max(0, left - 52);
       else if (right > container.scrollLeft + container.clientWidth)
         container.scrollLeft = right - container.clientWidth;
-    }
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(container);
+    return () => observer.disconnect();
   }, [selected, dayKey]);
   function eventTitle(event: Timed) {
     const member = meta.members.find(
@@ -245,6 +254,7 @@ export function CalendarWeekView({
                 data-week-day={column.day}
                 className={`week-date${column.day === today ? " is-today" : ""}${column.day === selected ? " is-selected" : ""}`}
                 aria-pressed={column.day === selected}
+                aria-current={column.day === today ? "date" : undefined}
                 aria-label={`${date(`${column.day}T12:00:00Z`, { dateStyle: "full", timeZone: "UTC" })} · ${column.count}`}
                 onClick={() => onSelect(column.day)}
                 onDoubleClick={() => onCreate(column.day)}
@@ -300,37 +310,33 @@ export function CalendarWeekView({
                     if (e.target === e.currentTarget) onCreate(column.day);
                   }}
                 >
-                  {column.allDay.slice(0, 4).map((item) => (
-                    <button
-                      className={`week-all-day-event calendar-kind-${item.kind}`}
-                      key={item.key}
-                      onClick={() => onOpen(item)}
-                      title={item.title}
-                    >
-                      {item.due_date === column.day && (
-                        <span>{tr("截止日期")} · </span>
-                      )}
-                      {item.blocked && (
-                        <span
-                          className="context-warning"
-                          title={tr("等待解除阻塞")}
-                        >
-                          !{" "}
-                        </span>
-                      )}
-                      {item.title}
-                    </button>
-                  ))}
-                  {column.allDay.length > 4 && (
-                    <button
-                      className="week-more"
-                      onClick={() => onSelect(column.day)}
-                    >
-                      {tr("另有 {count} 项", {
-                        count: column.allDay.length - 4,
-                      })}
-                    </button>
-                  )}
+                  <CalendarDayEntries
+                    week
+                    day={column.day}
+                    items={column.allDay}
+                    onSelect={onSelect}
+                    render={(item) => (
+                      <button
+                        className={`week-all-day-event calendar-kind-${item.kind}`}
+                        key={item.key}
+                        onClick={() => onOpen(item)}
+                        title={item.title}
+                      >
+                        {item.due_date === column.day && (
+                          <span>{tr("截止日期")} · </span>
+                        )}
+                        {item.blocked && (
+                          <span
+                            className="context-warning"
+                            title={tr("等待解除阻塞")}
+                          >
+                            !{" "}
+                          </span>
+                        )}
+                        {item.title}
+                      </button>
+                    )}
+                  />
                 </div>
               ))}
             </div>

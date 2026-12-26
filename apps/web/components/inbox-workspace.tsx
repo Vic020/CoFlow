@@ -6,7 +6,7 @@ import { activityGroups, activityHref, activityTitle, type ActivityEntry, type I
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { activityFollowsChanged, listActivityFollows, setActivityFollow, type ActivityFollow } from "@/lib/activity-follows";
-import { Bell, Check, Inbox, RefreshCw, Sparkles, Star } from "lucide-react";
+import { BookOpen, CalendarDays, Check, CheckCheck, CircleAlert, CircleCheck, FileText, Inbox, MessagesSquare, RefreshCw, Sparkles, SquareCheck, Star, Users } from "lucide-react";
 import { request, type Meta } from "@/lib/types";
 import { Button } from "./ui/button";
 import { ContentSkeleton, LoadingStatus } from "./ui/loading-status";
@@ -22,6 +22,19 @@ const views = [
   ["response", "可能需要回应"],
   ["activity", "我的动作"],
 ] as const;
+
+function activitySymbol(item: ActivityEntry) {
+  const action = item.action || item.kind;
+  if (action.endsWith("-blocked")) return CircleAlert;
+  if (action === "todo-complete" || action === "collaboration-done") return CircleCheck;
+  if (item.comment_id || action.includes("comment") || action.endsWith("reply")) return MessagesSquare;
+  if (item.request_id || action.includes("collaboration")) return Users;
+  if (item.calendar_event_id || action === "todo-schedule") return CalendarDays;
+  if (item.todo_id) return SquareCheck;
+  if (item.context_id) return BookOpen;
+  return item.report_id ? FileText : Inbox;
+}
+
 export function InboxWorkspace({ meta }: { meta: Meta }) {
   const demo = meta.mode === "local-demo";
   const { t, date, locale } = useI18n();
@@ -29,6 +42,15 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
   const pathname = usePathname();
   const router = useRouter();
   const view = views.find(([id]) => id === search.get("view"))?.[0] ?? "recent";
+  const currentView = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const tab = currentView.current;
+    const strip = tab?.parentElement;
+    if (tab && strip && strip.scrollWidth > strip.clientWidth) {
+      strip.scrollLeft += tab.getBoundingClientRect().left - strip.getBoundingClientRect().left
+        - (strip.clientWidth - tab.offsetWidth) / 2;
+    }
+  }, [view]);
   function setView(id: string) {
     const query = new URLSearchParams(search.toString());
     if (id === "recent") query.delete("view"); else query.set("view", id);
@@ -142,8 +164,11 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
       if (generation.current === version) setLoadingMore(false);
     }
   }
-  function row(item: ActivityEntry) {
+  const groups = items && (feedView ? activityGroups(items) : items.map((item) => [item]));
+  const days = groups?.map(([item]) => date(item.created_at, { dateStyle: "long" }));
+  function row(item: ActivityEntry, nested = false) {
     const {label, subject} = activityTitle(item);
+    const Icon = activitySymbol(item);
     const unread = "read_at" in item && !item.read_at;
     const actor = meta.members.find((member) => member.id === item.actor_id)?.name;
     const projectName = (id?: string) => meta.projects.find((project) => project.id === id)?.name ?? (id || t("未分类"));
@@ -153,13 +178,19 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
     return (
       <div className={unread ? "activity-row unread" : "activity-row"} key={item.id}>
         <Link href={activityHref(item)}>
-          {item.starred ? <Star size={16} /> : unread ? <Bell size={16} /> : <Inbox size={16} />}
+          <span className="activity-symbol" aria-hidden="true"><Icon size={17} /></span>
           <span>
-            <strong>{t(label)}{locale === "zh-CN" ? "：" : ": "}{subject}</strong>
-            <small>{[actor, project, date(item.created_at, { dateStyle: "medium", timeStyle: "short" })].filter(Boolean).join(" · ")}</small>
+            <strong><span className="activity-verb">{t(label)}{locale === "zh-CN" ? "：" : ": "}</span>{subject}</strong>
+            <small>
+              {item.starred && <Star size={13} fill="currentColor" aria-label={t("星标动态")} />}
+              {[actor, project].filter(Boolean).join(" · ")}
+            </small>
           </span>
+          <time dateTime={item.created_at} title={date(item.created_at, { dateStyle: "long", timeStyle: "short" })}>
+            {date(item.created_at, nested ? { dateStyle: "short", timeStyle: "short" } : { timeStyle: "short" })}
+          </time>
         </Link>
-        {unread && <Button type="button" size="icon" variant="ghost" aria-label={t("标为已读")} disabled={busy} onClick={() => void mark(item.id)}><Check size={15} /></Button>}
+        {unread && <Button type="button" size="icon" variant="ghost" aria-label={t("标为已读")} title={t("标为已读")} disabled={busy} onClick={() => void mark(item.id)}><Check size={15} /></Button>}
       </div>
     );
   }
@@ -218,7 +249,7 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
       <div className="viewbar activity-viewbar">
         <div className="view-tabs" role="group" aria-label={t("筛选动态")}>
           {views.map(([id, label]) => (
-            <button key={id} type="button" className={view === id ? "active" : ""}
+            <button key={id} type="button" ref={view === id ? currentView : undefined} className={view === id ? "active" : ""}
               aria-pressed={view === id} onClick={() => setView(id)}>
               {id === "summary" && <Sparkles size={14} aria-hidden="true" />}{t(label)}{page && id === "unread" ? ` (${page.unread_count})` : page && id === "response" ? ` (${page.response_count})` : ""}
             </button>
@@ -226,7 +257,7 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
         </div>
         {view !== "summary" && !feedView && (
           <button className="trash-toggle" type="button" disabled={demo || busy || !page?.unread_count} onClick={() => void mark("")}>
-            {t("全部标为已读")}
+            <CheckCheck size={15} aria-hidden="true" />{t("全部标为已读")}
           </button>
         )}
       </div>
@@ -237,23 +268,28 @@ export function InboxWorkspace({ meta }: { meta: Meta }) {
         </p>
       )}
       {demo ? (
-        <p className="muted">{t("在团队空间查看自己的通知和动作。")}</p>
+        <div className="activity-empty"><Inbox size={25} />{t("在团队空间查看自己的通知和动作。")}</div>
       ) : !items && !error ? (
         <ContentSkeleton variant="list" />
-      ) : items?.length ? (
+      ) : groups?.length ? (
         <ul className="personal-inbox-list">
-          {(feedView ? activityGroups(items) : items.map((item) => [item])).map(([first, ...rest]) => (
+          {groups.map(([first, ...rest], index) => (
             <li key={first.id}>
+              {days && days[index] !== days[index - 1] && <h2 className="activity-day">{days[index]}</h2>}
               {row(first)}
               {rest.length > 0 && <details className="activity-edits">
                 <summary>{t("另有 {count} 次编辑", { count: rest.length })}</summary>
-                {rest.map(row)}
+                {rest.map((item) => row(item, true))}
               </details>}
             </li>
           ))}
         </ul>
       ) : (
-        items && <p className="muted">{t(view === "starred" ? "暂无星标相关动态。" : feedView ? "最近没有符合条件的动态。" : "这个列表暂时没有消息。")}</p>
+        items && <div className="activity-empty">
+          {view === "starred" ? <Star size={25} /> : <Inbox size={25} />}
+          {t(view === "starred" ? "暂无星标相关动态。" : feedView ? "最近没有符合条件的动态。" : "这个列表暂时没有消息。")}
+          {view === "starred" && <Button type="button" size="sm" variant="outline" onClick={() => setManage(true)}>{t("管理星标")}</Button>}
+        </div>
       )}
       {!feedView && page?.next_cursor && <Button size="sm" variant="outline" disabled={loading || loadingMore} onClick={() => void loadMore()}>{t("加载更多")}</Button>}
       </>}

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
 import { publicDemo } from "@/lib/runtime";
 import { Button } from "@/components/ui/button";
+import { SelectMenu } from "@/components/ui/select-menu";
 import {
   ApiError,
   Meta,
@@ -14,7 +15,7 @@ import {
   request,
   statuses,
 } from "@/lib/types";
-import type { Todo, TodoBoardData } from "@/lib/todo";
+import { defaultColumnName, type Todo, type TodoBoardData } from "@/lib/todo";
 export function ReportCompose({
   meta,
   onDone,
@@ -216,29 +217,24 @@ export function ReportCompose({
                   {taskLabel(t,timeZone)}
                 </label>
                 {todoIds.includes(t.id) && (
-                  <select
-                    aria-label={tr("上报后移动到")}
+                  <SelectMenu
+                    variant="field"
+                    label={tr("上报后移动到")}
                     value={moves[t.id] || ""}
-                    onChange={(e) => {
-                      setMoves({
-                        ...moves,
-                        [t.id]: e.target.value,
-                      });
+                    onChange={(id) => {
+                      setMoves({ ...moves, [t.id]: id });
                       setOperationId(crypto.randomUUID());
                     }}
-                  >
-                    <option value="">{tr("保持任务状态")}</option>
-                    {todoBoard?.columns
-                      .filter((c) => !c.archived)
-                      .map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.revision === 1 &&
-                          ["backlog", "doing", "review", "done"].includes(c.id)
-                            ? tr(c.name)
-                            : c.name}
-                        </option>
-                      ))}
-                  </select>
+                    options={[
+                      { value: "", label: tr("保持任务状态") },
+                      ...(todoBoard?.columns || [])
+                        .filter((c) => !c.archived)
+                        .map((c) => ({
+                          value: c.id,
+                          label: defaultColumnName(c) ? tr(c.name) : c.name,
+                        })),
+                    ]}
+                  />
                 )}
               </div>
             ))}
@@ -273,17 +269,16 @@ export function ReportCompose({
           <label>
             {tr("所属项目")}
             {meta.mode === "local-demo" ? (
-              <select
+              <SelectMenu
+                variant="field"
+                label={tr("所属项目")}
                 value={project}
-                onChange={(e) => setProject(e.target.value)}
-              >
-                <option value="">{tr("未归属")}</option>
-                {meta.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setProject}
+                options={[
+                  { value: "", label: tr("未归属") },
+                  ...meta.projects.map((p) => ({ value: p.id, label: p.name })),
+                ]}
+              />
             ) : (
               <>
                 <input
@@ -306,15 +301,16 @@ export function ReportCompose({
           <label>
             {tr("工作领域")}
             {meta.mode === "local-demo" ? (
-              <select
+              <SelectMenu
+                variant="field"
+                label={tr("工作领域")}
                 value={domain}
-                onChange={(e) => setDomain(e.target.value)}
-              >
-                <option value="">{tr("未分类")}</option>
-                {meta.domains.map((d) => (
-                  <option key={d}>{d}</option>
-                ))}
-              </select>
+                onChange={setDomain}
+                options={[
+                  { value: "", label: tr("未分类") },
+                  ...meta.domains.map((d) => ({ value: d, label: d })),
+                ]}
+              />
             ) : (
               <>
                 <input
@@ -334,22 +330,26 @@ export function ReportCompose({
           </label>
           <label>
             {tr("进展状态")}
-            <select value={status} onChange={(e) => setStatus(e.target.value)}>
-              {Object.entries(statuses).map(([s, o]) => (
-                <option key={s} value={s}>
-                  {tr(o.label)}
-                </option>
-              ))}
-            </select>
+            <SelectMenu
+              variant="field"
+              label={tr("进展状态")}
+              value={status}
+              onChange={setStatus}
+              options={Object.entries(statuses).map(([s, o]) => ({
+                value: s,
+                label: tr(o.label),
+              }))}
+            />
           </label>
           <label>
             {tr("来源 Agent")}
-            <select
+            <SelectMenu
+              variant="field"
+              label={tr("来源 Agent")}
               disabled={!!report}
               value={agent}
-              onChange={(e) => setAgent(e.target.value)}
-            >
-              {Array.from(
+              onChange={setAgent}
+              options={Array.from(
                 new Set([
                   agent,
                   "手动上报",
@@ -357,12 +357,12 @@ export function ReportCompose({
                   "Claude Code",
                   "其他 Agent",
                 ]),
-              ).map((a) => (
-                <option key={a} value={a}>
-                  {["手动上报", "其他 Agent"].includes(a) ? tr(a) : a}
-                </option>
-              ))}
-            </select>
+                (a) => ({
+                  value: a,
+                  label: ["手动上报", "其他 Agent"].includes(a) ? tr(a) : a,
+                }),
+              )}
+            />
           </label>
         </div>
         <fieldset className="report-links-editor">

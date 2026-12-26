@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { usePathname } from "next/navigation";
+import { SelectMenu } from "./ui/select-menu";
 import {
   defaultLocale,
   defaultTimeZone,
@@ -112,19 +113,15 @@ export function LanguageSwitcher({
   return (
     <label className={inline ? "inline-language" : "account-language"}>
       <span className="sr-only">{t("语言")}</span>
-      <select
-        aria-label={t("语言")}
+      <SelectMenu
+        variant="field"
+        label={t("语言")}
         value={locale}
-        onChange={(e) => {
-          if (isLocale(e.target.value)) setLocale(e.target.value);
+        onChange={(value) => {
+          if (isLocale(value)) setLocale(value);
         }}
-      >
-        {locales.map((value) => (
-          <option key={value} value={value}>
-            {localeNames[value]}
-          </option>
-        ))}
-      </select>
+        options={locales.map((value) => ({ value, label: localeNames[value] }))}
+      />
     </label>
   );
 }

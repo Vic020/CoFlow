@@ -1,0 +1,202 @@
+/* Shared contract for the workspace, public guides and portalled controls. */
+:root {
+  --ui-canvas: #f6f8fa;
+  --ui-surface: #fff;
+  --ui-line: #e2e8ec;
+  --ui-ink: #162733;
+  --ui-muted: #5e6e7b;
+  --ui-accent: #08785e;
+  --ui-tint: #e7f5ef;
+  --ui-shadow: 0 1px 2px #18344406, 0 3px 10px #18344404;
+  --ui-float: 0 4px 12px #1b30450a, 0 14px 34px #1b304514;
+  --ui-panel: 14px;
+  --ui-control: 8px;
+  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+::selection { color: #103e32; background-color: #c4ecde; }
+.muted { color: var(--ui-muted); }
+.app-shell { background: var(--ui-canvas); }
+.app-shell .workspace-global-filters { background: var(--ui-canvas); }
+
+/* Fixed navigation. Only the link list scrolls so team and account menus can
+   extend outside the rail, even when it is collapsed. */
+.skip-to-content {
+  position: fixed; z-index: 90; inset: 8px auto auto 8px; padding: 10px 14px;
+  color: white; background: var(--ui-accent); border-radius: var(--ui-control);
+}
+.skip-to-content:not(:focus) { transform: translateY(-160%); }
+#workspace-main:focus { outline: none; }
+.sidebar, .nav-dialog {
+  background: var(--ui-surface);
+  border-color: var(--ui-line);
+  padding-top: 22px;
+}
+.sidebar > :not(nav), .nav-dialog > :not(nav) { flex: none; }
+.brand-row .brand { gap: 9px; letter-spacing: -.05em; }
+.brand-row .coflow-logo { width: 34px; }
+.brand-row .sidebar-toggle { top: 25px; color: var(--ui-muted); }
+.workspace-switcher { margin: 21px 0 10px; }
+.workspace-switcher > .workspace {
+  margin: 0; height: 42px; padding: 0 10px;
+  border: 1px solid var(--ui-line); background: var(--ui-canvas);
+  border-radius: 10px; font-size: 13px;
+}
+.quick-switch {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 9px;
+  font-size: 12px; font-weight: 500; color: var(--ui-muted);
+  height: 34px; margin: 0 0 14px; border-radius: var(--ui-control);
+}
+.quick-switch kbd {
+  font: 500 10px var(--ui-font); margin-left: auto; flex: none;
+  border: 1px solid var(--ui-line); border-radius: 5px; padding: 2px 5px;
+}
+.sidebar-collapsed .sidebar .quick-switch { justify-content: center; }
+.sidebar-collapsed .sidebar .quick-switch kbd { display: none; }
+:is(.sidebar,.nav-dialog) nav {
+  overflow-y: auto; scrollbar-width: thin; padding-block: 6px;
+  border-top: 1px solid var(--ui-line); scroll-padding: 6px;
+}
+:is(.sidebar,.nav-dialog) :is(nav, .nav-bottom) > a {
+  height: 40px; margin: 2px 0; border-radius: var(--ui-control);
+  padding: 0 11px; font-weight: 500; font-size: 14px; color: #3f5260;
+  transition: background .14s, color .14s;
+}
+:is(.sidebar,.nav-dialog) .nav-bottom > a { font-size: 13px; height: 36px; }
+:is(.sidebar,.nav-dialog) :is(nav,.nav-bottom) > a > svg { flex: none; stroke-width: 1.8; }
+:is(.sidebar,.nav-dialog) :is(nav,.nav-bottom) > a:hover, .quick-switch:hover {
+  background: var(--ui-canvas); color: var(--ui-accent);
+}
+:is(.sidebar,.nav-dialog) :is(nav,.nav-bottom) > a.nav-active {
+  background: var(--ui-tint); color: #05644f; font-weight: 650;
+}
+:is(.sidebar,.nav-dialog) a.nav-active > svg { stroke-width: 2.25; }
+:is(.sidebar,.nav-dialog) nav a:focus-visible { outline-offset: -2px; }
+.nav-bottom .profile { margin-top: 12px; padding-block: 15px; }
+.profile small { color: var(--ui-muted); font-size: 11px; }
+@media (max-height: 780px) {
+  :is(.sidebar,.nav-dialog) :is(nav,.nav-bottom) > a { height: 34px; }
+  .workspace-switcher { margin-block: 10px 4px; }
+  .workspace-switcher > .workspace { height: 36px; }
+  .quick-switch { margin-bottom: 5px; }
+  .nav-bottom .profile { margin-top: 6px; padding-block: 8px; }
+}
+@media (max-height: 520px) {
+  .nav-dialog { overflow-y: auto; }
+  .nav-dialog nav { flex: none; overflow: visible; }
+  .app-shell .sidebar { padding-top: 8px; }
+  .sidebar .brand-row .sidebar-toggle { top: 10px; }
+  .sidebar .nav-bottom > a { height: 28px; }
+  .sidebar .nav-bottom .profile { padding-block: 4px; }
+}
+
+/* A single search input keeps focus during arrow-key navigation. */
+.switch-dialog {
+  width: min(480px, 92vw); left: 50%; top: min(14vh, 110px); transform: translateX(-50%);
+  border-radius: 16px; overflow: hidden;
+}
+.switch-field, .switch-list [role="option"] { display: flex; gap: 12px; align-items: center; }
+.switch-field { padding: 0 55px 0 20px; height: 64px; border-bottom: 1px solid var(--ui-line); }
+.switch-field input { flex: 1; font-size: 16px; border: none; outline: none; }
+.switch-field:focus-within { border-color: #89c9b8; }
+.switch-list { padding: 8px; max-height: min(530px, 66dvh); overflow: auto; scroll-padding: 8px; }
+.switch-list [role="option"] { padding: 0 12px; height: 41px; cursor: pointer; border-radius: var(--ui-control); }
+.switch-list [role="option"][aria-selected="true"] { background: var(--ui-tint); color: #08674f; }
+.switch-list span { flex: 1; font-weight: 550; }
+.switch-list small, .switch-dialog p { color: var(--ui-muted); }
+.switch-dialog p { text-align: center; padding: 18px 20px 32px; }
+
+/* Keep control dimensions fixed across hover, focus, loading and selection. */
+[data-ui="button"] { font-weight: 550; transition: background-color .14s, color .14s, box-shadow .14s; }
+[data-ui="button"][data-variant="default"] { box-shadow: inset 0 1px #ffffff1a, 0 1px 2px #063e3320; }
+[data-ui="button"][data-variant="outline"] { box-shadow: 0 1px 2px #152d3706; }
+[data-ui="button"][data-variant="outline"]:hover { border-color: #c7d5d7; }
+[data-ui="button"]:focus-visible, [data-ui="close"]:focus-visible {
+  outline: 2px solid var(--ui-accent); outline-offset: 2px;
+}
+[data-ui="dialog"] { box-shadow: 0 4px 14px #0e253110, 0 20px 65px #0e253129; }
+[data-ui="overlay"] { background-color: #11263452; }
+[data-ui="close"] { color: var(--ui-muted); }
+[data-ui="close"]:hover { color: var(--ui-ink); background: var(--ui-canvas); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-ui="overlay"][data-state="open"], [data-ui="dialog"][data-state="open"] {
+    animation: surface-enter .14s ease-out;
+  }
+  @keyframes surface-enter { from { opacity: 0; } to { opacity: 1; } }
+}
+.page-heading .heading-copy h1 { font-weight: 690; color: var(--ui-ink); letter-spacing: -.035em; }
+.main-shell .workspace-content { container: workspace / inline-size; row-gap: 18px; padding-top: 18px; }
+.main-shell .page-heading { margin-bottom: 0; }
+.workspace-global-filters .choice-trigger { background: var(--ui-surface); border-color: #d7e1e5; color: #415661; }
+.workspace-global-filters .choice-trigger[data-active="true"] { background: var(--ui-tint); color: #05644f; border-color: #9ccdbd; }
+.workspace-global-filters .choice-trigger:hover { border-color: #93bbae; }
+.workspace-global-filters > span { color: var(--ui-muted); }
+.search { border-color: #d8e1e5; background: var(--ui-surface); border-radius: var(--ui-control); }
+.search:focus-within { border-color: #459882; box-shadow: 0 0 0 3px #08785e15; }
+.view-tabs button:not(.active) { color: var(--ui-muted); }
+.view-tabs button:hover { color: var(--ui-accent); }
+@media (max-width: 760px) {
+  .main-shell .workspace-content { row-gap: 14px; padding-top: 12px; }
+  .nav-dialog .workspace-switcher { margin-bottom: 10px; }
+  .page-heading .heading-start { gap: 6px; }
+  .page-heading .heading-copy h1 { font-size: 20px; }
+}
+
+/* Keep portal action slots stable before the team metadata is available. */
+.page-heading #ms-header-actions { min-height: 32px; }
+.page-heading #activity-header-actions { min-height: 40px; }
+.page-heading:has(#ms-header-actions) { row-gap: 8px; }
+.page-heading :is(#ms-header-actions, #activity-header-actions, .module-header-tools):empty::before {
+  content: ""; width: min(100%, 192px); height: 30px; align-self: center;
+  background: linear-gradient(to right, #e7ecef 46%, transparent 46% 50%, #e7ecef 50%);
+  border-radius: var(--ui-control);
+}
+@media (max-width: 760px) {
+  .page-heading #ms-header-actions { min-height: 35px; }
+  .page-heading #activity-header-actions:empty { width: 116px; }
+}
+
+/* Filters emphasize a selection. Form values keep a neutral surface. */
+.choice-trigger { min-width: 0; gap: 8px; color: #415661; border-color: #d7e1e5; }
+.choice-trigger > span:first-child { min-width: 0; text-align: left; }
+.choice-trigger > span:last-child { color: var(--ui-muted); }
+.choice-field { width: 100%; max-width: none; color: var(--ui-ink); font-size: 13px; font-weight: 450; }
+.choice-field:is(.member-role-select, .repeat-switch) { width: auto; max-width: 100%; }
+.choice-field.repeat-switch { display: flex; }
+.choice-trigger:not(:disabled):hover { border-color: #9ebcb4; background-color: #f7faf9; }
+.choice-trigger[data-state="open"], .timezone-picker-input input[aria-expanded="true"] {
+  border-color: #3c9b81;
+  box-shadow: 0 0 0 3px #08785e15;
+}
+.choice-trigger[data-state="open"] > span:last-child,
+.timezone-picker-input input[aria-expanded="true"] + button svg { transform: rotate(180deg); color: var(--ui-accent); }
+.choice-trigger:disabled { opacity: .55; cursor: not-allowed; }
+:is(.choice-popup, .action-menu-panel, .team-switch-menu, .account-popover,
+    .account-language-popover, .timezone-picker-list, .calendar-more) {
+  border: 1px solid var(--ui-line);
+  border-radius: 11px;
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-float);
+}
+.choice-popup { max-width: min(max(360px, var(--radix-select-trigger-width)), 100vw - 24px); }
+.choice-popup [data-radix-select-viewport] { overscroll-behavior: contain; }
+.choice-popup .choice-option, .timezone-picker-list > button {
+  min-height: 34px; font-size: 13px; line-height: 1.45; padding: 7px 10px;
+  border-radius: 7px; color: var(--ui-ink);
+}
+.choice-popup .choice-option[data-highlighted],
+.timezone-picker-list > button[data-active="true"] { background: #f0f4f6; }
+.choice-popup .choice-option[data-state="checked"],
+.timezone-picker-list > button[aria-selected="true"] {
+  background: var(--ui-tint); color: #05644f; font-weight: 600;
+}
+.choice-popup .choice-option:focus-visible,
+.timezone-picker-list:has([data-active="true"]:not(:hover)) > button[data-active="true"] {
+  box-shadow: inset 0 0 0 1px #92cbb9;
+}
+.choice-popup .choice-option[data-disabled] { color: var(--ui-muted); opacity: .6; cursor: not-allowed; }
+.choice-popup .choice-option svg, .timezone-picker-list > button svg { color: var(--ui-accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .choice-popup, .timezone-picker-list, .calendar-more { animation: surface-enter .12s ease-out; }
+  .choice-trigger > span:last-child, .timezone-picker-input button svg { transition: transform .15s ease; }
+}

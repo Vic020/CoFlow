@@ -2,7 +2,7 @@
 
 <!-- Generated from apps/cli/commands.json. Run node scripts/sync-cli-reference.mjs. -->
 
-This table lists all 144 registered commands. See the [CLI guide](cli.md) for workflows and `coflow help COMMAND --json` for flags and examples in your installed version.
+This table lists all 146 registered commands. See the [CLI guide](cli.md) for workflows and `coflow help COMMAND --json` for flags and examples in your installed version.
 
 Commands marked Browser accept `--submit` for a tracked request or `--prepare` for a local draft. Review either in **Agent credentials → Review CLI request**. Device login and grant instead use a browser pairing code. Scope cells show the scopes declared for the command. Identity, workspace and object permissions still apply.
 
@@ -147,7 +147,9 @@ Commands marked Browser accept `--submit` for a tracked request or `--prepare` f
 | `coflow todo submit-review --id ID --revision REVISION --operation-id OPERATION_ID --body BODY` | Submit evidence to the designated reviewer. | write | `todos:read`, `todos:write` |
 | `coflow todo unschedule --id ID --revision REVISION --operation-id OPERATION_ID` | Clear the task schedule. | write | `todos:read`, `todos:write` |
 | `coflow todo withdraw-review --id ID --revision REVISION --operation-id OPERATION_ID` | Withdraw a pending submission. | write | `todos:read`, `todos:write` |
-| `coflow update check [--json]` | Find out if a newer stable CoFlow release is available. | read | — |
+| `coflow update apply [--skill-dir DIRECTORY] [--json]` | Check now and install verified CLI and Skill updates. | local | — |
+| `coflow update check [--skill-dir DIRECTORY] [--json]` | Compare local CLI and Skill versions with the latest stable GitHub release. | read | — |
+| `coflow update sync [--skill-dir DIRECTORY] [--json]` | Register a user-level CoFlow Skill and run the daily update if due. | local | — |
 | `coflow whoami` | Check which user and space your credential belongs to. | read | — |
 | `coflow workspace bind --server URL --space TEAM_ID` | Remember this server and space for commands run from this directory. | local | — |
 | `coflow workspace show` | Find the project, domain and member values you can use. | read | — |

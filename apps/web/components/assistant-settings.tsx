@@ -5,6 +5,7 @@ import { useAssistant } from "./assistant-provider";
 import { useI18n } from "./i18n-provider";
 import { useAuth } from "./auth-gate";
 import { Button } from "./ui/button";
+import { SelectMenu } from "./ui/select-menu";
 import {
   Dialog,
   DialogContent,
@@ -376,23 +377,24 @@ function ConfigForm({
         <div className="ai-form-grid">
           <label>
             {tr("服务商")}
-            <select
+            <SelectMenu
+              variant="field"
+              label={tr("服务商")}
               value={provider}
-              onChange={(e) => {
-                const p = aiProviders.find((p) => p.id === e.target.value)!;
+              disabled={busy}
+              onChange={(id) => {
+                const p = aiProviders.find((p) => p.id === id);
+                if (!p) return;
                 setProvider(p.id);
                 setProtocol(p.protocol);
                 setBase(p.base);
                 setKey("");
                 invalidateModels();
               }}
-            >
-              {aiProviders.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {tr(p.name)}
-                </option>
-              ))}
-            </select>
+              options={aiProviders.map((p) => ({
+                value: p.id, label: tr(p.name),
+              }))}
+            />
           </label>
           <label>
             {tr("配置名称（可选）")}
@@ -407,13 +409,17 @@ function ConfigForm({
         {provider === "compatible" && (
           <label>
             {tr("协议")}
-            <select
+            <SelectMenu
+              variant="field"
+              label={tr("协议")}
               value={protocol}
-              onChange={(e) => setProtocol(e.target.value)}
-            >
-              <option value="chat-completions">Chat Completions</option>
-              <option value="responses">Responses</option>
-            </select>
+              disabled={busy}
+              onChange={setProtocol}
+              options={[
+                { value: "chat-completions", label: "Chat Completions" },
+                { value: "responses", label: "Responses" },
+              ]}
+            />
           </label>
         )}
         <label>

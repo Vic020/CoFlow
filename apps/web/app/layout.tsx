@@ -1,5 +1,10 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./foundation.css";
+import "./surfaces.css";
+import "./planning.css";
+import "./statistics.css";
+import "./intelligence.css";
 import { I18nProvider } from "@/components/i18n-provider";
 export const metadata: Metadata = {
   referrer: "no-referrer",
