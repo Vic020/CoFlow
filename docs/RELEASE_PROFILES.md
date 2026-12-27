@@ -105,6 +105,8 @@ npm run release -- --source "$SOURCE_SHA" --server --execute --wait-seconds 600
 
 后台任务先用 `npm run -s release:status` 读取最近一次流水线。手工分段任务先保存口令、授权范围、目标版本、完整 SHA、检查点、CLI 工作流及独立上报回执。续跑时先用 `npm run release -- --status --source "$SOURCE_SHA"` 查询，再核实远端实况。原任务不明确时只确认要续哪一次。
 
+需要简短展示时可加 `--brief`。先处理 `issues` 中的失败项，再核对还在等待的运行。部署回执缺失时先只读核对，禁止直接重发。上报跨日时按空间核对已保存的意图和简报回执。若仅剩 `repair_pending`，按[本地恢复流程](RELEASE_AUTOMATION.md#中断与恢复)补齐完成记录。
+
 | 情况 | 下一步 |
 | --- | --- |
 | 返回 2 或调度结果未知 | 等待并以原参数续跑，查询已有 run。CLI 独立查 Actions 和附件，避免重复触发 |

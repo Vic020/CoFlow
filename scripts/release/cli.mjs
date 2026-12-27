@@ -112,6 +112,7 @@ export async function cliRelease({
   gh,
   remoteSHA,
   releaseExists,
+  retryRunner,
 }) {
   const ci = state.completed.ci;
   if (ci?.status !== "completed" || ci.conclusion !== "success")
@@ -127,12 +128,14 @@ export async function cliRelease({
   let run;
   if (assets.length !== names.length) {
     run = await workflow({
+      root,
       name,
       sha,
       repository,
       state,
       save,
       gh,
+      retryRunner,
       inputs: { tag, publish: "true" },
       // Use the same read that precedes saving the dispatch intent. A release
       // may already have some files while a previous upload is still running.

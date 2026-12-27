@@ -134,6 +134,9 @@ impl<'a> Client<'a> {
         let step = match status {
             401 => "Check COFLOW_URL and the credential for this space.".into(),
             403 => format!("Check the permissions listed by coflow help {}.", self.name),
+            404 | 405 if self.command.conditional_path.as_deref() == Some(path) => {
+                "Check the server supports conditional report writes. Preserve the condition when retrying.".into()
+            }
             404 => format!(
                 "Check the server, space and record ID. Run coflow help {}.",
                 self.name

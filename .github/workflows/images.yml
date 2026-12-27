@@ -1,7 +1,12 @@
 name: Build release images · GHCR
+run-name: Images ${{ inputs.tag }} · ${{ inputs.release_request || github.actor }}
 on:
   workflow_dispatch:
     inputs:
+      release_request:
+        description: Optional release worker request ID
+        type: string
+        required: false
       tag:
         description: Existing stable tag with successful main CI (e.g. v0.1.4)
         required: true

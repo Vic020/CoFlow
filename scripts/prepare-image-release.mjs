@@ -18,12 +18,24 @@ export function validateBuildPaths(paths) {
         (file.startsWith('docs/design/') && !previews.has(parts.at(-1)))) throw new Error(`Refusing private/local build input: ${file}`);
   }
 }
+// A verification-only push can pass CI without building the application.
+export function requireReleaseSource(sha, git) {
+  const files = git(['diff-tree', '--no-commit-id', '--no-renames', '-r', '--name-only', '-z', sha, '--']);
+  if (files === 'docs/VERIFICATION.md\0') throw new Error('Verification-only commits cannot be release sources.');
+  // At a shallow boundary Git treats a commit as a root, hiding the actual
+  // change. The commit object still records its parents even when Git cannot walk them.
+  if (!files && !git(['show', '-s', '--format=%P', sha]).trim()) {
+    const headers = git(['cat-file', 'commit', sha]).split('\n\n', 1)[0];
+    if (/^parent /m.test(headers)) throw new Error('Missing release parent history. Fetch the parent before releasing.');
+  }
+}
 export function resolveRelease(tag, repository, runId, attempt, git = args => execFileSync('git', args, {encoding:'utf8'})) {
   const version = validateTag(tag);
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '') || !/^\d+$/.test(runId ?? '') || !/^\d+$/.test(attempt ?? '')) throw new Error('Invalid repository or build run identity.');
   const sha = git(['rev-parse', '--verify', `refs/tags/${tag}^{commit}`]).trim();
   if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error('Tag did not resolve to a commit.');
   git(['merge-base', '--is-ancestor', sha, 'refs/remotes/origin/main']);
+  requireReleaseSource(sha, git);
   if (git(['show', `${sha}:VERSION`]).trim() !== version) throw new Error('Tag and VERSION do not match.');
   validateBuildPaths(git(['ls-tree', '-rz', '--name-only', sha]).split('\0').filter(Boolean));
   return {sha, version, registry: `ghcr.io/${repository.toLowerCase()}`, image_tag: `${version}-${sha.slice(0,12)}-${runId}.${attempt}`};

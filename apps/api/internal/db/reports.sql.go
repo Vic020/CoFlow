@@ -73,6 +73,43 @@ func (q *Queries) GetReport(ctx context.Context, arg GetReportParams) (Report, e
 	return i, err
 }
 
+const getReportBySourceForUpdate = `-- name: GetReportBySourceForUpdate :one
+SELECT id, team_id, author_id, source_id, title, body, project_id, domain, agent, model, status, links, mentions, created_at, updated_at, domains, classification_input, classification_locked, deleted_at FROM reports WHERE team_id=$1 AND author_id=$2 AND source_id=$3 FOR UPDATE
+`
+
+type GetReportBySourceForUpdateParams struct {
+	TeamID   string `json:"team_id"`
+	AuthorID string `json:"author_id"`
+	SourceID string `json:"source_id"`
+}
+
+func (q *Queries) GetReportBySourceForUpdate(ctx context.Context, arg GetReportBySourceForUpdateParams) (Report, error) {
+	row := q.db.QueryRow(ctx, getReportBySourceForUpdate, arg.TeamID, arg.AuthorID, arg.SourceID)
+	var i Report
+	err := row.Scan(
+		&i.ID,
+		&i.TeamID,
+		&i.AuthorID,
+		&i.SourceID,
+		&i.Title,
+		&i.Body,
+		&i.ProjectID,
+		&i.Domain,
+		&i.Agent,
+		&i.Model,
+		&i.Status,
+		&i.Links,
+		&i.Mentions,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Domains,
+		&i.ClassificationInput,
+		&i.ClassificationLocked,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const getReportIncludingDeleted = `-- name: GetReportIncludingDeleted :one
 SELECT id, team_id, author_id, source_id, title, body, project_id, domain, agent, model, status, links, mentions, created_at, updated_at, domains, classification_input, classification_locked, deleted_at FROM reports WHERE id=$1 AND team_id=$2 FOR UPDATE
 `
@@ -187,9 +224,15 @@ func (q *Queries) ListReports(ctx context.Context, teamID string) ([]Report, err
 
 const upsertReport = `-- name: UpsertReport :one
 INSERT INTO reports (id, team_id, author_id, source_id, title, body, project_id, domain, agent, model, status, links, mentions, created_at, updated_at, domains, classification_input, classification_locked)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
-ON CONFLICT (team_id, author_id, source_id) DO UPDATE SET title=EXCLUDED.title, body=EXCLUDED.body, project_id=EXCLUDED.project_id, domain=EXCLUDED.domain, agent=EXCLUDED.agent, model=EXCLUDED.model, status=EXCLUDED.status, links=EXCLUDED.links, mentions=EXCLUDED.mentions, updated_at=EXCLUDED.updated_at, domains=EXCLUDED.domains, classification_input=EXCLUDED.classification_input, classification_locked=EXCLUDED.classification_locked
-WHERE reports.deleted_at IS NULL
+SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18
+WHERE $19::timestamptz IS NULL OR EXISTS (
+ SELECT 1 FROM reports existing WHERE existing.team_id=$2 AND existing.author_id=$3
+ AND existing.source_id=$4 AND existing.deleted_at IS NULL
+ AND existing.updated_at=$19::timestamptz
+)
+ON CONFLICT (team_id, author_id, source_id) DO UPDATE SET title=EXCLUDED.title, body=EXCLUDED.body, project_id=EXCLUDED.project_id, domain=EXCLUDED.domain, agent=EXCLUDED.agent, model=EXCLUDED.model, status=EXCLUDED.status, links=EXCLUDED.links, mentions=EXCLUDED.mentions, updated_at=GREATEST(EXCLUDED.updated_at, reports.updated_at + interval '1 microsecond'), domains=EXCLUDED.domains, classification_input=EXCLUDED.classification_input, classification_locked=EXCLUDED.classification_locked
+WHERE reports.deleted_at IS NULL AND NOT $20::boolean
+AND ($19::timestamptz IS NULL OR reports.updated_at=$19::timestamptz)
 RETURNING id, team_id, author_id, source_id, title, body, project_id, domain, agent, model, status, links, mentions, created_at, updated_at, domains, classification_input, classification_locked, deleted_at
 `
 
@@ -212,6 +255,8 @@ type UpsertReportParams struct {
 	Domains              []string           `json:"domains"`
 	ClassificationInput  []byte             `json:"classification_input"`
 	ClassificationLocked bool               `json:"classification_locked"`
+	ExpectedUpdatedAt    pgtype.Timestamptz `json:"expected_updated_at"`
+	CreateOnly           bool               `json:"create_only"`
 }
 
 func (q *Queries) UpsertReport(ctx context.Context, arg UpsertReportParams) (Report, error) {
@@ -234,6 +279,8 @@ func (q *Queries) UpsertReport(ctx context.Context, arg UpsertReportParams) (Rep
 		arg.Domains,
 		arg.ClassificationInput,
 		arg.ClassificationLocked,
+		arg.ExpectedUpdatedAt,
+		arg.CreateOnly,
 	)
 	var i Report
 	err := row.Scan(

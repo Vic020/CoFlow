@@ -84,6 +84,11 @@ test("private state is atomic, permission restricted, locked and refuses symlink
   const link = path.join(root, ".local/release/link");
   symlinkSync(file, link);
   assert.throws(() => privatePath(root, link), /symlink/);
+  writeFileSync(file + ".aborted.tmp", "", { mode: 0o600 });
+  writePrivate(root, file, { sha });
+  const files = readdirSync(path.dirname(file));
+  assert.throws(() => writePrivate(root, file, { count: 1n }), /BigInt/);
+  assert.deepEqual(readdirSync(path.dirname(file)), files);
   symlinkSync(file, file + ".tmp");
   assert.throws(() => writePrivate(root, file, { sha: "other" }), /symlink/);
   assert.deepEqual(JSON.parse(readFileSync(file)), { sha });
@@ -113,13 +118,13 @@ test("configuration never accepts a public hook or a shell command string", (t) 
     }),
   );
 });
-test("an uncertain dispatch is discovered on resume and never sent twice", async () => {
+test("an uncertain dispatch cannot adopt a coincident SHA or send twice", async () => {
   const state = { workflows: {} },
     saves = [];
   let calls = 0,
     dispatched = false;
   const gh = async (args) => {
-    if (args[0] === "workflow") {
+    if (args[1]?.endsWith("/dispatches")) {
       calls++;
       dispatched = true;
       throw Error("uncertain network failure");
@@ -139,10 +144,9 @@ test("an uncertain dispatch is discovered on resume and never sent twice", async
   };
   await assert.rejects(workflow(input), Waiting);
   assert.equal(saves[0].workflows.images.after_id, 0);
-  const result = await workflow(input);
-  assert.equal(result.id, 12);
+  await assert.rejects(workflow(input), /unconfirmed/);
   assert.equal(calls, 1);
-  assert.equal(state.workflows.images.id, 12);
+  assert.equal(state.workflows.images.id, undefined);
 });
 test("missing or ambiguous run cannot silently redispatch/adopt another run", async () => {
   const state = {
@@ -158,7 +162,7 @@ test("missing or ambiguous run cannot silently redispatch/adopt another run", as
     state,
     save: () => {},
     gh: async (args) => {
-      if (args[0] === "workflow") dispatches++;
+      if (args[1]?.endsWith("/dispatches")) dispatches++;
       return { workflow_runs: [] };
     },
   };
@@ -275,11 +279,12 @@ if(name==='git'){
  else if(args[0]==='ls-remote'){if(args.includes('refs/heads/main')||c.tag)console.log(sha+'\\t'+args.at(-1));}
  else process.stdout.write(execFileSync(process.env.QA_GIT,args,{encoding:'utf8'}));
 }else if(name==='cargo'||name==='npm'){}
-else if(args[0]==='workflow'){const n=args[2].replace('.yml','');c.runs[n]=run(n);save();}
 else if(args[0]==='release'){if(args[1]!=='create')throw Error('unexpected release operation');c.release=true;save();}
 else if(args[0]==='api'){
  const u=args[1];let result;
- if(u.includes('/ci.yml/runs'))result={workflow_runs:[{...run('ci'),...c.ci}]};
+ if(u.endsWith('/dispatches')){const n=u.split('/').at(-2).split('.')[0];c.runs[n]=run(n);save();result={workflow_run_id:c.runs[n].id};}
+ else if(u.endsWith('/actions/runs/1'))result={...run('ci'),...c.ci};
+ else if(u.includes('/ci.yml/runs'))result={workflow_runs:[{...run('ci'),...c.ci}]};
  else if(u.includes('/workflows/')){const n=u.includes('images.yml')?'images':'pages';result={workflow_runs:c.runs[n]?[c.runs[n]]:[]};}
  else if(/\\/actions\\/runs\\//.test(u))result=Object.values(c.runs).find(r=>u.endsWith('/'+r.id));
  else if(u.includes('/releases/tags/')){if(!c.release)throw Error('release missing');result={tag_name:'v0.4.1',draft:false,prerelease:false};}
@@ -371,7 +376,7 @@ test("full pipeline and resume use only simulated GitHub/registry/hooks; plan pe
     [["cargo", "test", "--locked", "--manifest-path", "apps/cli/Cargo.toml"]],
   );
   assert.equal(
-    calls.filter((c) => c[0] === "gh" && c[1] === "workflow").length,
+    calls.filter((c) => c[0] === "gh" && c[2]?.endsWith("/dispatches")).length,
     2,
   );
   assert.equal(

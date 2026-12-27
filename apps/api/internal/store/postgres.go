@@ -81,7 +81,21 @@ func SaveWith(ctx context.Context, q *db.Queries, r Report) (Report, error) {
 	if len(r.ClassificationInput) == 0 {
 		r.ClassificationInput = []byte(`{}`)
 	}
-	v, err := q.UpsertReport(ctx, db.UpsertReportParams{ID: r.ID, TeamID: r.TeamID, AuthorID: r.AuthorID, SourceID: r.SourceID, Title: r.Title, Body: r.Body, Domains: r.Domains, ClassificationInput: r.ClassificationInput, ClassificationLocked: r.ClassificationLocked, ProjectID: r.ProjectID, Domain: r.Domain, Agent: r.Agent, Model: r.Model, Status: r.Status, Links: links, Mentions: mentions, CreatedAt: pgtype.Timestamptz{Time: r.CreatedAt, Valid: true}, UpdatedAt: pgtype.Timestamptz{Time: r.UpdatedAt, Valid: true}})
+	var expected pgtype.Timestamptz
+	if t := r.Condition.ExpectedUpdatedAt; t != nil {
+		expected = pgtype.Timestamptz{Time: *t, Valid: true}
+	}
+	v, err := q.UpsertReport(ctx, db.UpsertReportParams{
+		ID: r.ID, TeamID: r.TeamID, AuthorID: r.AuthorID, SourceID: r.SourceID,
+		Title: r.Title, Body: r.Body, Domains: r.Domains,
+		ClassificationInput: r.ClassificationInput, ClassificationLocked: r.ClassificationLocked,
+		ProjectID: r.ProjectID, Domain: r.Domain, Agent: r.Agent, Model: r.Model, Status: r.Status, Links: links, Mentions: mentions,
+		CreatedAt: pgtype.Timestamptz{Time: r.CreatedAt, Valid: true}, UpdatedAt: pgtype.Timestamptz{Time: r.UpdatedAt, Valid: true},
+		ExpectedUpdatedAt: expected, CreateOnly: r.Condition.CreateOnly,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Report{}, ErrReportConflict
+	}
 	if err != nil {
 		return Report{}, err
 	}

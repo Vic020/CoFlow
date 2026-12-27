@@ -1,7 +1,12 @@
 name: Build CLI release archives
+run-name: CLI ${{ inputs.tag }} · ${{ inputs.publish && 'publish' || 'build' }} · ${{ inputs.release_request || github.actor }}
 on:
   workflow_dispatch:
     inputs:
+      release_request:
+        description: Optional release worker request ID
+        type: string
+        required: false
       tag:
         description: Existing stable tag with successful main CI
         required: true

@@ -1,10 +1,12 @@
 # CoFlow 版本工作计划
 
-当前版本为 **0.8.4**。[本版](releases/v0.8.4.md) 支持在里程碑中收集近期简报、合并重复的 Context 文档和追踪 AI 失败任务。UI/UX 2.0 和 CLI、Skill 自动更新见 [0.8.3 发布说明](releases/v0.8.3.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
+当前版本为 **0.8.5**。[本版](releases/v0.8.5.md) 为简报上报增加并发保护，改进上线进度、恢复和验收。0.9 的远程 MCP OAuth 与团队 AI 用量预算仍在计划中。
+
+[0.8.4](releases/v0.8.4.md) 支持在里程碑中收集近期简报、合并重复的 Context 文档和追踪 AI 失败任务。UI/UX 2.0 和 CLI、Skill 自动更新见 [0.8.3 发布说明](releases/v0.8.3.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
 
 [0.8.2](releases/v0.8.2.md) 修复里程碑多日指标写入，支持按轮次核对 AI 对话的执行记录。
 
-[0.8.1](releases/v0.8.1.md) 增加里程碑、周期任务和对应的 Agent API 与 CLI。0.9 的远程 MCP OAuth 和团队 AI 用量预算仍在计划中。
+[0.8.1](releases/v0.8.1.md) 增加里程碑、周期任务和对应的 Agent API 与 CLI。
 
 [GitHub Projects 产品路线图](https://github.com/users/Vic020/projects/1)
 

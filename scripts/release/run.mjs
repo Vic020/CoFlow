@@ -4,7 +4,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { validateBuildPaths } from "../prepare-image-release.mjs";
+import {
+  requireReleaseSource,
+  validateBuildPaths,
+} from "../prepare-image-release.mjs";
+import { retryUnassignedJob } from "./runner-retry.mjs";
+import { brief, deliveryFailure } from "./progress.mjs";
 import {
   stages,
   selectStages,
@@ -13,6 +18,7 @@ import {
   acquireLock,
   command,
   validateConfig,
+  assertRunIdentity,
   assertRun,
   workflow,
   Waiting,
@@ -32,8 +38,10 @@ import {
   profileConfig,
   launch,
   beginPipeline,
+  checkReceipts,
   safeFailure,
   reconcileLocks,
+  repairCompletion,
 } from "./pipeline.mjs";
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -49,11 +57,13 @@ const help = `CoFlow release runner (plan-only by default)
   --reviewed       confirm preflight, scope, public evidence template and delivery review
   --wait           keep the profile worker in the foreground
   --reconciled     recover an interrupted worker after verifying no remote write is in flight
+  --retry-server   allow another deployment only after checking the original remote operation
   --supersede SHA  replace a failed pre-publication plan with a reviewed fix for that version
   --resume         continue the original profile only, requires --execute
   --cli            publish and verify CLI assets for a stable release
   --ci             wait for exact-source main push CI
   --status         read local checkpoint only
+  --brief          show a short human-readable --status
   --config PATH    private config under .local/release (default: config.json)
   --source SHA     resume a pinned commit; defaults to HEAD
   --wait-seconds N wait budget (default 45); exit 2 means waiting, resume same command
@@ -82,6 +92,8 @@ try {
         "--reviewed",
         "--resume",
         "--reconciled",
+        "--retry-server",
+        "--brief",
         "--status",
         "--help",
         ...stages.map((s) => "--" + s),
@@ -107,6 +119,8 @@ try {
       !requested &&
       (flags.has("--wait") || flags.has("--reviewed"))) ||
     (flags.has("--reconciled") && !resume) ||
+    (flags.has("--retry-server") && !resume) ||
+    (flags.has("--brief") && !status) ||
     (values["--supersede"] &&
       (!requested || !/^[a-f0-9]{40}$/.test(values["--supersede"]))) ||
     (status && flags.has("--execute"))
@@ -132,7 +146,10 @@ try {
   );
   const previous = readPipeline(root, directory, sha);
   if (status && previous) {
-    console.log(JSON.stringify(summary(previous)));
+    const info = summary(previous);
+    console.log(
+      flags.has("--brief") ? brief(previous, info) : JSON.stringify(info),
+    );
     process.exit(0);
   }
   if (
@@ -145,6 +162,8 @@ try {
     process.exit(0);
   }
   if (resume && !previous) throw Error("No pinned pipeline for this source.");
+  if (resume && previous.version !== version)
+    throw Error("Missing original release version.");
   const profile = resume ? previous.profile : requested;
   const full = profile === "full";
   const selected = profile ? profileStages : selectStages(flags);
@@ -224,11 +243,24 @@ try {
         "A release already exists. Inspect --status and resume its original scope.",
       );
     if (resume && ["completed", "running"].includes(previous.status)) {
-      console.log(JSON.stringify(summary(previous)));
+      const current = previous.repair_pending
+        ? repairCompletion(root, directory, previous)
+        : previous;
+      console.log(JSON.stringify(summary(current)));
       process.exit(0);
     }
+    if (
+      resume &&
+      flags.has("--retry-server") &&
+      (!state.server_intent || state.completed.server)
+    )
+      throw Error(
+        "Cannot resume a deployment without an unconfirmed server operation.",
+      );
     if (!flags.has("--wait")) {
-      await launch(args);
+      await launch(
+        resume && !values["--source"] ? [...args, "--source", sha] : args,
+      );
       process.exit(0);
     }
   } else if (previous)
@@ -255,6 +287,7 @@ try {
       ["release", "cli", "images", "pages", "server", "report"].includes(s),
     )
   ) {
+    requireReleaseSource(sha, (args) => git(...args));
     const existing = git(
       "ls-remote",
       "origin",
@@ -301,7 +334,7 @@ try {
       "Possible credential in public source; inspect before publication.",
     );
 
-  let settings;
+  let settings, rolloverSpaces;
   function currentSettings() {
     const text = readFileSync(privatePath(root, configPath), "utf8");
     return profileConfig(
@@ -312,8 +345,17 @@ try {
     );
   }
   if (profile) {
-    if (resume && !priorState)
+    if (
+      resume &&
+      !priorState &&
+      !(
+        previous.initializing &&
+        previous.stage === "preflight" &&
+        !previous.done.length
+      )
+    )
       throw Error("Missing original stage checkpoint.");
+    if (resume) checkReceipts(previous, state);
     settings = currentSettings();
     if (
       readFileSync(configPath, "utf8") !== configText ||
@@ -333,12 +375,14 @@ try {
           }),
         );
         if (
-          !review.verified ||
+          review.verified !== true ||
           review.sha !== sha ||
           review.version !== version ||
           review.spaces !== 2
         )
           throw Error();
+        if ([1, 2].includes(review.rollover_spaces))
+          rolloverSpaces = review.rollover_spaces;
       } catch {
         throw Error(
           "Delivery review missing. Prepare and check both targets before launch.",
@@ -372,7 +416,7 @@ try {
   )
     throw Error("Checkpoint changed while obtaining lock. Inspect --status.");
   save();
-  job?.ready();
+  job?.ready(rolloverSpaces);
   const gh = async (a, json = true) => {
     const v = command("gh", a, {
       cwd: root,
@@ -424,17 +468,45 @@ try {
     completed: state.completed,
     full,
   };
+  function checkSettings() {
+    if (
+      git("remote", "get-url", "origin") !== origin ||
+      currentSettings().hash !== settings.hash
+    )
+      throw Error(
+        "Checkpoint configuration changed. Inspect original targets.",
+      );
+  }
+  function retryRunner(stage) {
+    if (!profile || state.completed[stage]) return;
+    return (run) =>
+      retryUnassignedJob({
+        stage,
+        run,
+        state,
+        gh,
+        save,
+        async beforeRetry(target) {
+          checkSettings();
+          if (remoteSHA() !== target)
+            throw Error("Remote main moved outside this release.");
+          if (stage === "cli") {
+            const { assets } = await releaseExists();
+            if (
+              !Array.isArray(assets) ||
+              assets.some((asset) =>
+                asset.name.startsWith("coflow-" + tag + "-"),
+              )
+            )
+              throw Error("Check existing CLI assets before retrying.");
+          }
+        },
+      });
+  }
   async function step(stage) {
     let result;
-    if (profile && !["ci", "docs_ci", "checks"].includes(stage)) {
-      if (
-        git("remote", "get-url", "origin") !== origin ||
-        currentSettings().hash !== settings.hash
-      )
-        throw Error(
-          "Checkpoint configuration changed. Inspect original targets.",
-        );
-    }
+    if (profile && !["ci", "docs_ci", "checks"].includes(stage))
+      checkSettings();
     if (stage === "checks") {
       if (!profile && git("rev-parse", "HEAD") !== sha)
         throw Error("Local checks require HEAD.");
@@ -471,26 +543,54 @@ try {
       if (!result.verified) throw Error("Remote main differs.");
     } else if (stage === "ci" || stage === "docs_ci") {
       const target = stage === "ci" ? sha : state.completed.docs.sha;
-      const data = await gh([
-        "api",
-        "repos/" +
-          config.repository +
-          "/actions/workflows/ci.yml/runs?head_sha=" +
-          target +
-          "&event=push&branch=main&per_page=100",
-      ]);
-      const run = data.workflow_runs.find(
-        (r) =>
-          r.head_sha === target &&
-          r.head_branch === "main" &&
-          r.event === "push",
-      );
-      if (!run)
-        throw new Waiting(stage + ": waiting for the exact main push run.");
-      state[stage] = { id: run.id };
+      const pinned =
+        state[stage]?.id ??
+        state.completed[stage]?.id ??
+        previous?.runs?.[stage];
+      const api = "repos/" + config.repository + "/actions/";
+      let run;
+      if (pinned !== undefined) {
+        if (!Number.isSafeInteger(pinned) || pinned < 1)
+          throw Error("Invalid CI run ID.");
+        run = await gh(["api", api + "runs/" + pinned]);
+        if (run.id !== pinned) throw Error("Workflow run ID changed.");
+      } else {
+        const data = await gh([
+          "api",
+          api +
+            "workflows/ci.yml/runs?head_sha=" +
+            target +
+            "&event=push&branch=main&per_page=100",
+        ]);
+        const runs = data.workflow_runs.filter(
+          (r) =>
+            r.head_sha === target &&
+            r.head_branch === "main" &&
+            r.event === "push",
+        );
+        if (runs.length > 1)
+          throw Error("Multiple matching CI runs. Check Actions.");
+        if (!runs.length)
+          throw new Waiting(stage + ": waiting for the exact main push run.");
+        run = runs[0];
+      }
+      assertRunIdentity(run, target, { event: "push", workflow: "ci.yml" });
+      if (
+        !Number.isSafeInteger(run.id) ||
+        run.id < 1 ||
+        (run.repository &&
+          run.repository.full_name?.toLowerCase() !==
+            config.repository.toLowerCase())
+      )
+        throw Error("Invalid CI run identity.");
+      if (!state[stage]) {
+        state[stage] = { id: run.id };
+        save();
+      }
+      if (run.status === "completed" && run.conclusion === "failure")
+        await retryRunner(stage)?.(run);
       assertRun(run, target, { event: "push", workflow: "ci.yml" });
-      if (run.status !== "completed")
-        throw new Waiting(stage + ": run " + run.id + " " + run.status);
+      if (run.status !== "completed") throw Waiting.forRun(stage, run);
       result = run;
     } else if (stage === "release") {
       // Resolve the remote ref first. Existing matching releases are adopted, never recreated.
@@ -534,7 +634,10 @@ try {
       }
       result = await releaseExists();
     } else if (stage === "cli") {
-      result = await cliRelease(context);
+      result = await cliRelease({
+        ...context,
+        retryRunner: retryRunner(stage),
+      });
     } else if (stage === "verify") {
       result = await verifySites({ ...context, images: state.images });
     } else if (stage === "docs") {
@@ -546,6 +649,7 @@ try {
           "Dispatch requires remote main to equal the pinned source.",
         );
       result = await workflow({
+        root,
         name: stage,
         sha,
         repository: config.repository,
@@ -587,6 +691,18 @@ try {
         completed: state.completed,
         run_directory: directory,
       };
+      if (stage === "server" && profile) {
+        if (state.server_intent && !flags.has("--retry-server")) {
+          if (!config.server_probe)
+            throw Object.assign(Error("Server outcome unconfirmed."), {
+              reason: "SERVER_UNCONFIRMED",
+            });
+          proofContext.probe_only = true;
+        } else {
+          state.server_intent = { requested_at: new Date().toISOString() };
+          save();
+        }
+      }
       const receipt = parseJSON(
         command(hook[0], [path.resolve(root, hook[1])], {
           cwd: root,
@@ -595,12 +711,15 @@ try {
         }),
       );
       if (profile && stage === "report" && receipt?.needs_ai)
-        throw Error("Delivery review failed. Check delivery-error.json.");
+        throw deliveryFailure(receipt);
+      if (proofContext.probe_only && receipt.probe_verified !== true)
+        throw Error("Server outcome unconfirmed.");
       result = requireHookProof(receipt, proofContext);
       if (
         profile &&
         stage === "server" &&
-        (!result.backup_decode_verified || !result.health_verified)
+        (result.backup_decode_verified !== true ||
+          result.health_verified !== true)
       )
         throw Error("Deployment did not verify backup or health.");
       if (
@@ -643,7 +762,7 @@ try {
       for (const stage of pending) {
         const skip =
           state.completed[stage] && !["ci", "push", "docs_ci"].includes(stage);
-        job?.update(stage, state);
+        if (!skip) job?.update(stage, state);
         try {
           if (!skip) await step(stage);
           pending.delete(stage);
@@ -653,13 +772,22 @@ try {
             );
           job?.update(stage, state, true);
         } catch (error) {
-          job?.update(stage, state);
+          if (
+            stage === "server" &&
+            state.server_intent &&
+            !state.completed.server
+          )
+            error.reason = "SERVER_UNCONFIRMED";
+          job?.update(stage, state, false, error);
           if (error instanceof Waiting && Date.now() + 15000 <= until) {
             waiting = error;
             if (!profile) console.log(error.message);
             continue;
           }
-          if (!firstFailure) {
+          if (
+            !firstFailure ||
+            (firstFailure instanceof Waiting && !(error instanceof Waiting))
+          ) {
             firstFailure = error;
             failedStage = stage;
           }
@@ -670,6 +798,11 @@ try {
     }
   }
   if (firstFailure) throw firstFailure;
+  if (profile)
+    checkReceipts(
+      { sha, version, profile, done: profileStages, status: "completed" },
+      state,
+    );
   if (!job)
     console.log(
       "Selected stages complete. Checkpoints stay private; no automatic version bump, commit or follow-up deployment.",

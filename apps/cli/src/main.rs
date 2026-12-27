@@ -81,6 +81,7 @@ struct Command {
     flags: Vec<String>,
     required: Option<Vec<String>>,
     path: Option<String>,
+    conditional_path: Option<String>,
     method: Option<String>,
     recovery: Option<String>,
     #[serde(default)]
@@ -179,6 +180,7 @@ fn help(topic: &str, commands: &Commands, machine: bool) -> Result<()> {
                 value["confirmation"] = json!(if command.direct { "optional_browser" } else { "browser" });
                 value["review_flags"]=json!(["--prepare","--submit"]);
             }
+            if let Some(path) = &command.conditional_path { value["conditional_path"] = json!(path); }
             if let Some(recovery) = &command.recovery { value["recovery"] = json!(recovery); }
             value
         }).collect();
@@ -734,6 +736,15 @@ fn business(
         path.push_str(&query);
     }
     let body = actions::body(name, command, args, review)?;
+    if let ("report upsert", Some(report)) = (name, &body) {
+        if actions::conditional_report(report)? {
+            // The legacy endpoint can ignore new fields. Never retry there.
+            path = command
+                .conditional_path
+                .clone()
+                .expect("conditional report path");
+        }
+    }
     let method = command.method.as_deref().unwrap_or("GET");
     if review {
         if limited(&meta) {

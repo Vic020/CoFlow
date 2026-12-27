@@ -1344,14 +1344,18 @@ func reclassifyTodos(ctx context.Context, tx pgx.Tx, p identity.Principal, kind 
 }
 
 func reportOperationKey(r store.Report) string { return "report-submit:" + r.OperationID }
-func reportOperationInput(r store.Report) store.Report {
+func reportOperationInput(r store.Report) any {
 	r.ID = ""
 	r.TeamID = ""
 	r.AuthorID = ""
 	r.CreatedAt = time.Time{}
 	r.UpdatedAt = time.Time{}
 	r.Comments = nil
-	return r
+	// Empty conditions omit both fields so older replay hashes stay valid.
+	return struct {
+		store.Report
+		store.ReportCondition
+	}{r, r.Condition}
 }
 func beginReportOperation(ctx context.Context, tx pgx.Tx, p identity.Principal, r store.Report, out *store.Report) (bool, error) {
 	if len(r.TodoMoves) == 0 {

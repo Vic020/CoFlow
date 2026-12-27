@@ -195,6 +195,7 @@
   },
   "report upsert": {
     "path": "/reports",
+    "conditional_path": "/reports/conditional",
     "method": "POST",
     "usage": "coflow report upsert --file report.json",
     "description": "Send or correct a progress report.",
@@ -211,8 +212,8 @@
     "requires": [
       "source_id"
     ],
-    "recovery": "Run coflow report list to check whether your report was saved before trying again.",
-    "details": "Use one source_id for one report. Read back the report with coflow report show --id ID. Use todo_ids in the file to link it to existing tasks. Example file: {\"source_id\":\"homepage-check\",\"title\":\"Checked the homepage\",\"body\":\"All links were checked.\",\"todo_ids\":[\"TODO_ID\"]}"
+    "recovery": "Run coflow report list and coflow report show --id ID to verify the saved report. After a conflict, review the changes and reconcile them before submitting another conditional write.",
+    "details": "Use a stable, nonempty source_id. For a new report, set create_only to true. For a correction, replace create_only with expected_updated_at copied exactly from the report's updated_at (RFC 3339). Omitting both performs an unconditional upsert. Keep the condition on retries. Use todo_ids to link tasks. Example file: {\"source_id\":\"homepage-check\",\"create_only\":true,\"title\":\"Checked the homepage\",\"body\":\"All links were checked.\",\"todo_ids\":[\"TODO_ID\"]}"
   },
   "report comment": {
     "path": "/reports/{id}/comments",

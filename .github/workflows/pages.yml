@@ -1,6 +1,12 @@
 name: Public demo · GitHub Pages
+run-name: Pages · ${{ inputs.release_request || github.actor }}
 on:
   workflow_dispatch:
+    inputs:
+      release_request:
+        description: Optional release worker request ID
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:

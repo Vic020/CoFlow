@@ -8,6 +8,23 @@ fn revision(args: &Args, flag: &str) -> Result<u64> {
         .ok_or_else(|| Failure::new("INVALID_FLAG", format!("{flag} needs a positive revision.")))
 }
 
+// Presence matters even for null and false. Treat invalid conditions as an
+// error so they cannot accidentally turn into an unconditional upsert.
+pub fn conditional_report(report: &Value) -> Result<bool> {
+    match (report.get("create_only"), report.get("expected_updated_at")) {
+        (None, None) => Ok(false),
+        (Some(Value::Bool(true)), None) => Ok(true),
+        (None, Some(Value::String(ts))) if chrono::DateTime::parse_from_rfc3339(ts).is_ok() => {
+            Ok(true)
+        }
+        _ => Err(Failure::new(
+            "INVALID_PAYLOAD",
+            "Use either create_only: true or the report's RFC 3339 updated_at as expected_updated_at.",
+        )
+        .hint("Run coflow help report upsert for an example.")),
+    }
+}
+
 // Explicit revisions and operation IDs are supplied by the caller. Never
 // silently refresh a stale edit, retry a comment or manufacture acceptance.
 pub fn body(name: &str, cmd: &Command, args: &Args, review: bool) -> Result<Option<Value>> {

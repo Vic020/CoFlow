@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.8.4
+  version: 0.8.5
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -2169,12 +2169,20 @@ paths:
       operationId: upsertReport
       description: Requires reports:write. Upserts for the current member/team; creation time and comments are preserved.
         Author/team fields in input cannot override identity. A deleted source_id returns 409 and cannot be recreated by upsert; restore requires an authorized web session.
+        Without a condition the previous upsert semantics apply. For guarded writes prefer /reports/conditional because older servers may ignore new fields on this path.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ReportInput'
+              oneOf:
+              - allOf:
+                - $ref: '#/components/schemas/ReportInput'
+                - not:
+                    anyOf:
+                    - required: [expected_updated_at]
+                    - required: [create_only]
+              - $ref: '#/components/schemas/ConditionalReportInput'
       responses:
         '200':
           description: Saved report.
@@ -2189,6 +2197,40 @@ paths:
         '500':
           $ref: '#/components/responses/Error'
         '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /reports/conditional:
+    post:
+      operationId: writeConditionalReport
+      description: >-
+        Requires reports:write and the same Todo permissions as upsertReport for linked work.
+        The authenticated team, author and source_id identify the report.
+        Send exactly one condition. A conflict rolls back the report and all associated changes.
+        Identical joint submissions with todo_moves replay their original operation_id receipt,
+        including the original condition. Never fall back to an unconditional write.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConditionalReportInput'
+      responses:
+        '200':
+          description: Saved report or the receipt of an identical joint submission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Report'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          description: Source exists on create, missing or stale on update, deleted, or conflicting task or operation. Read back and reconcile before writing.
+        '500':
           $ref: '#/components/responses/Error'
   /reports/{id}:
     get:
@@ -4069,6 +4111,24 @@ components:
             type: string
         status:
           type: string
+    ConditionalReportInput:
+      allOf:
+      - $ref: '#/components/schemas/ReportInput'
+      - type: object
+        required: [source_id]
+        properties:
+          source_id: {type: string, pattern: '\S'}
+          expected_updated_at:
+            type: string
+            format: date-time
+            description: Copy updated_at from the reviewed report verbatim. Only update the matching revision of an existing report.
+          create_only:
+            type: boolean
+            const: true
+            description: Create only when this source has never been used by the current author in this team.
+        oneOf:
+        - required: [expected_updated_at]
+        - required: [create_only]
     ReportInput:
       type: object
       required:

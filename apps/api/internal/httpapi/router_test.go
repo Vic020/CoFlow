@@ -84,3 +84,46 @@ func TestInputValidationAndOwnership(t *testing.T) {
 		t.Fatal("orphan comment allowed")
 	}
 }
+
+func TestDemoReportConditions(t *testing.T) {
+	m, _ := store.NewMemory("")
+	h := New(m)
+	const guarded = "/api/v1/reports/conditional"
+	write := func(path, body string, want int) store.Report {
+		t.Helper()
+		code, data := call(t, h, "POST", path, body, "")
+		if code != want {
+			t.Fatalf("expected %d, got %d %s", want, code, data)
+		}
+		var saved store.Report
+		if want == 200 {
+			if bytes.Contains(data, []byte("expected_updated_at")) || bytes.Contains(data, []byte("create_only")) {
+				t.Fatal("condition escaped into response")
+			}
+			if err := json.Unmarshal(data, &saved); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return saved
+	}
+	for _, endpoint := range []string{guarded, "/api/v1/reports"} {
+		for _, invalid := range []string{`"create_only":null`, `"create_only":false`, `"expected_updated_at":null`, `"expected_updated_at":"0001-01-01T00:00:00Z"`, `"expected_updated_at":null,"create_only":true`} {
+			write(endpoint, `{"title":"Invalid","source_id":"shared",`+invalid+`}`, 400)
+		}
+	}
+	create := `{"source_id":"shared","title":"First","create_only":true}`
+	first := write(guarded, create, 200)
+	write(guarded, create, 409)
+	stamp, _ := json.Marshal(first.UpdatedAt)
+	update := `{"source_id":"shared","title":"Revised","expected_updated_at":` + string(stamp) + `}`
+	saved := write(guarded, update, 200)
+	if saved.ID != first.ID || !saved.UpdatedAt.After(first.UpdatedAt) {
+		t.Fatal("revision did not advance")
+	}
+	write(guarded, update, 409)
+	write("/api/v1/reports", update, 409)
+	row, err := m.Get(t.Context(), "demo", saved.ID)
+	if err != nil || !row.UpdatedAt.Equal(saved.UpdatedAt) || row.Title != "Revised" {
+		t.Fatal("conflict changed committed data")
+	}
+}

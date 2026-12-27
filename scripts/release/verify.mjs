@@ -13,10 +13,11 @@ const routes = {
   inbox: ".personal-inbox",
   context: ".knowledge-workspace,.context-workspace",
   statistics: ".statistics-metrics",
-  assistant: ".page-heading",
-  credentials: ".page-heading",
-  settings: ".page-heading",
-  milestone: ".app-shell",
+  assistant: ".ai-full-layout .ai-composer textarea",
+  credentials: ".credentials-content a.report-text-link",
+  settings: ".team-settings-content .settings-panel .management-row",
+  // The offline demo shows a team-only notice instead of a real milestone board.
+  milestone: ".page-heading:has(#ms-header-actions) + p",
 };
 const protectedPaths = [
   "meta",
@@ -167,60 +168,120 @@ async function exerciseDemo(page, route) {
   }
 }
 
+// Only classify a blocked script as an edge-injected beacon when the navigation
+// and its document agree. Never load it or retain the URL or analytics settings.
+async function cloudflareBeacon(page, response, src) {
+  const headers = response.headers();
+  if (headers.server !== "cloudflare" || !headers["cf-ray"]) return false;
+  return page.evaluate((url) => {
+    const scripts = document.querySelectorAll("script[src][data-cf-beacon][integrity]");
+    return (
+      scripts.length === 1 &&
+      scripts[0].getAttribute("src") === url &&
+      /^sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}$/.test(scripts[0].integrity)
+    );
+  }, src);
+}
+
 async function browserChecks(config, targets, version, skill) {
   const chromium = chromiumFor(config);
   let browser,
     step = "Chromium startup",
-    checks = 0;
+    phase = "launch",
+    violation,
+    checks = 0,
+    beacons = 0;
+  // Keep the first failure even if an aborted request causes a later timeout.
+  const fail = (reason) => {
+    violation ??= `${step} (${reason})`;
+  };
   try {
     browser = await chromium.launch({ headless: true });
     for (const site of targets) {
       step = site.label;
+      phase = "browser setup";
       const page = await browser.newPage({ reducedMotion: "reduce", serviceWorkers: "block" });
       page.setDefaultTimeout(15000);
-      let invalid = false;
-      page.on("pageerror", () => {
-        invalid = true;
-      });
-      // Block unexpected requests before they leave the browser, including the demo API.
+      page.on("pageerror", () => fail("page error"));
+      const origin = new URL(site.base).origin;
+      let beacon;
+      // All off-site requests are aborted, even the single candidate per document.
       await page.route("**/*", (route) => {
         const request = route.request();
         const url = new URL(request.url());
-        if (
-          url.origin !== new URL(site.base).origin ||
-          !["GET", "HEAD"].includes(request.method()) ||
-          (site.demo && /\/api\//.test(url.pathname))
-        ) {
-          invalid = true;
-          return route.abort();
+        if (!["GET", "HEAD"].includes(request.method())) {
+          fail("non-read request");
+        } else if (url.origin !== origin) {
+          if (
+            !site.demo &&
+            phase === "navigation" &&
+            !beacon &&
+            request.method() === "GET" &&
+            /^https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js\/v[0-9a-f]{45}$/.test(request.url()) &&
+            request.resourceType() === "script" &&
+            request.frame() === page.mainFrame()
+          ) {
+            beacon = request.url();
+          } else {
+            fail("cross-origin request");
+          }
+        } else if (site.demo && /\/api\//.test(url.pathname)) {
+          fail("demo API request");
+        } else {
+          return route.continue();
         }
-        return route.continue();
+        return route.abort();
       });
       for (const [route, selector] of Object.entries(routes)) {
         step = site.label + " /" + route;
+        phase = "viewport";
         await page.setViewportSize({ width: 1360, height: 900 });
         const url =
           site.base +
           site.route(route) +
           (route === "calendar" ? "?mode=schedule&view=month" : "");
+        phase = "navigation";
         const response = await page.goto(url, {
           waitUntil: "domcontentloaded",
           timeout: 45000,
         });
-        if (response?.status() !== 200) throw Error();
+        if (violation || response?.status() !== 200) throw Error();
+        if (beacon) {
+          phase = "cross-origin request";
+          if (!(await cloudflareBeacon(page, response, beacon))) throw Error();
+          beacons++;
+          beacon = undefined;
+        }
         const docs = route === "cli" || route === "docs";
-        await page
-          .locator(site.demo || docs ? selector : ".account-card")
-          .first()
-          .waitFor();
+        const target = new URL(url);
+        const content = page.locator(site.demo || docs ? selector : ".account-card");
+        const expected = site.demo && route === "milestone"
+          ? content.filter({ hasText: /\S/ }).first()
+          : content.first();
+        async function checkContent() {
+          phase = "page content";
+          await expected.waitFor({ state: "visible" });
+          // Demo filters can update the query after hydration. The module and
+          // the repository's Pages base path must stay on the intended route.
+          phase = "route";
+          const actual = new URL(page.url());
+          if (
+            actual.origin !== target.origin ||
+            actual.pathname.replace(/\/$/, "") !== target.pathname.replace(/\/$/, "")
+          ) throw Error();
+        }
+        await checkContent();
         if (docs) {
+          phase = "Skill version";
           const text = await page
             .locator(route === "cli" ? ".cli-guide .docs-intro" : ".docs-skill-heading")
             .innerText();
           const versions = text.match(/\bv\d+\.\d+\.\d+\b/g) ?? [];
           if (!versions.includes("v" + skill)) throw Error();
           if (route === "cli") {
+            phase = "CLI version";
             if (!versions.includes("v" + version)) throw Error();
+            phase = "CLI update controls";
             for (const command of ["coflow update apply", "coflow update check --json"]) {
               await page
                 .locator(".cli-install-command")
@@ -231,22 +292,29 @@ async function browserChecks(config, targets, version, skill) {
           }
         }
         for (const width of widths) {
+          phase = `layout ${width}px`;
           await page.setViewportSize({ width, height: 890 });
           await page.waitForFunction(
             () =>
               document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1,
           );
+          await checkContent();
           checks++;
         }
-        if (site.demo) await exerciseDemo(page, route);
-        if (invalid) throw Error();
+        if (site.demo) {
+          phase = "demo interaction";
+          await exerciseDemo(page, route);
+        }
+        if (violation) throw Error();
       }
+      phase = "browser cleanup";
       await page.close();
-      if (invalid) throw Error();
+      if (violation) throw Error();
     }
-    return checks;
+    return { browser_checks: checks, blocked_cloudflare_beacons: beacons };
   } catch {
-    throw Error("Anonymous browser verification failed at " + step + ".");
+    fail(phase);
+    throw Error("Anonymous browser verification failed at " + violation + ".");
   } finally {
     await browser?.close().catch(() => {});
   }
@@ -286,13 +354,13 @@ export async function verifySites(context) {
     parseJSON(assets.get("/agent/coflow/manifest.json").toString()).version,
   );
   const http_checks = await httpChecks(targets, assets, version);
-  const browser_checks = full ? await browserChecks(config, targets, version, skill) : 0;
+  const browser = full ? await browserChecks(config, targets, version, skill) : { browser_checks: 0 };
   return {
     verified: true,
     sha,
     version,
     http_checks,
-    browser_checks,
+    ...browser,
     asset_count: assets.size,
     checked_at: new Date().toISOString(),
   };

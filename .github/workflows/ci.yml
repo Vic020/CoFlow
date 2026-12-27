@@ -9,10 +9,38 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      verification_only: ${{ steps.changes.outputs.verification_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: changes
+        if: github.event_name == 'push'
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_FORCED: ${{ github.event.forced }}
+        run: node scripts/ci-scope.mjs >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.changes.outputs.verification_only == 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm run version:check
+        if: steps.changes.outputs.verification_only == 'true'
+      - run: npm run docs:check
+        if: steps.changes.outputs.verification_only == 'true'
   web:
+    needs: scope
+    if: needs.scope.outputs.verification_only != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -20,6 +48,7 @@ jobs:
       - run: npm ci
       - run: npm run version:check
       - run: npm run docs:check
+      - run: node --test scripts/ci-scope.test.mjs
       - run: npm run test:release
       - run: npm run test:images
       - run: node --test scripts/install-cli.test.mjs
@@ -43,6 +72,8 @@ jobs:
       - name: Check the Docker entry point
         run: node --check apps/web/.next/standalone/apps/web/server.js
   cli:
+    needs: scope
+    if: needs.scope.outputs.verification_only != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -56,6 +87,8 @@ jobs:
       - run: cargo test --locked --manifest-path apps/cli/Cargo.toml
       - run: cargo clippy --locked --manifest-path apps/cli/Cargo.toml --all-targets -- -D warnings
   api:
+    needs: scope
+    if: needs.scope.outputs.verification_only != 'true'
     strategy:
       fail-fast: false
       matrix:

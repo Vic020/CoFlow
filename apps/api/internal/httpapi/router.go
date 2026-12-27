@@ -168,9 +168,16 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 		}
 		fail(c, store.ErrNotFound)
 	})
-	protected.POST("/api/v1/reports", requireScope("reports:write"), func(c *gin.Context) {
-		var v store.Report
-		if !decode(c, &v) {
+	// A separate route keeps older servers from silently ignoring a write condition.
+	const conditionalReportsPath = "/api/v1/reports/conditional"
+	submitReport := func(c *gin.Context) {
+		var input reportSubmission
+		if !decode(c, &input) {
+			return
+		}
+		v, ok := input.checked(c.FullPath() == conditionalReportsPath)
+		if !ok {
+			c.JSON(400, gin.H{"error": "条件上报需要 source_id，并且只提供 expected_updated_at 或 create_only: true 中的一项"})
 			return
 		}
 		normalize(&v)
@@ -196,7 +203,9 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 			return
 		}
 		c.JSON(200, row)
-	})
+	}
+	protected.POST("/api/v1/reports", requireScope("reports:write"), submitReport)
+	protected.POST(conditionalReportsPath, requireScope("reports:write"), submitReport)
 	protected.PUT("/api/v1/reports/:id", requireScope("reports:write"), func(c *gin.Context) {
 		if !cfg.Demo && principal(c).Kind != "session" {
 			fail(c, identity.Denied("编辑简报需要网页登录"))
@@ -225,6 +234,7 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 				err = &identity.Error{Status: 409, Message: "简报已有新进展，请重新打开后编辑"}
 			}
 			if err == nil {
+				row.Condition.ExpectedUpdatedAt = &input.ExpectedUpdatedAt
 				row.Title = input.Title
 				row.Body = input.Body
 				row.Status = input.Status
@@ -269,8 +279,10 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 			c.JSON(400, gin.H{"error": err})
 			return
 		}
+		previousUpdate := v.UpdatedAt
 		v.UpdatedAt = time.Now().UTC()
 		if cfg.Demo {
+			v.Condition.ExpectedUpdatedAt = &previousUpdate
 			v, err = repo.Save(c.Request.Context(), v)
 		} else {
 			v, err = ws.Status(c.Request.Context(), principal(c), v.ID, v.Status)
@@ -324,6 +336,34 @@ func decode(c *gin.Context, v any) bool {
 	}
 	return true
 }
+
+// Raw fields distinguish absence from an explicit null or false. Invalid
+// conditions must never become unconditional writes, including on the old path.
+type reportSubmission struct {
+	store.Report
+	Expected   json.RawMessage `json:"expected_updated_at"`
+	CreateOnly json.RawMessage `json:"create_only"`
+}
+
+func (s reportSubmission) checked(required bool) (store.Report, bool) {
+	if s.Expected == nil && s.CreateOnly == nil {
+		return s.Report, !required
+	}
+	if strings.TrimSpace(s.SourceID) == "" || (s.Expected != nil && s.CreateOnly != nil) {
+		return store.Report{}, false
+	}
+	if s.Expected != nil {
+		var t time.Time
+		if json.Unmarshal(s.Expected, &t) != nil || t.IsZero() {
+			return store.Report{}, false
+		}
+		s.Condition.ExpectedUpdatedAt = &t
+	} else if json.Unmarshal(s.CreateOnly, &s.Condition.CreateOnly) != nil || !s.Condition.CreateOnly {
+		return store.Report{}, false
+	}
+	return s.Report, true
+}
+
 func normalize(v *store.Report) {
 	v.Title = strings.TrimSpace(v.Title)
 	v.Body = strings.TrimSpace(v.Body)
@@ -415,6 +455,10 @@ func fail(c *gin.Context, err error) {
 	var authErr *identity.Error
 	if errors.As(err, &authErr) {
 		c.JSON(authErr.Status, gin.H{"error": authErr.Message})
+		return
+	}
+	if errors.Is(err, store.ErrReportConflict) {
+		c.JSON(409, gin.H{"error": "简报已变更或与预期不符，请重新读取后核对"})
 		return
 	}
 	if errors.Is(err, store.ErrNotFound) {

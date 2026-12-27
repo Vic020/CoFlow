@@ -1,11 +1,20 @@
 -- name: ListReports :many
 SELECT * FROM reports WHERE team_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC, id DESC;
 
+-- name: GetReportBySourceForUpdate :one
+SELECT * FROM reports WHERE team_id=$1 AND author_id=$2 AND source_id=$3 FOR UPDATE;
+
 -- name: UpsertReport :one
 INSERT INTO reports (id, team_id, author_id, source_id, title, body, project_id, domain, agent, model, status, links, mentions, created_at, updated_at, domains, classification_input, classification_locked)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
-ON CONFLICT (team_id, author_id, source_id) DO UPDATE SET title=EXCLUDED.title, body=EXCLUDED.body, project_id=EXCLUDED.project_id, domain=EXCLUDED.domain, agent=EXCLUDED.agent, model=EXCLUDED.model, status=EXCLUDED.status, links=EXCLUDED.links, mentions=EXCLUDED.mentions, updated_at=EXCLUDED.updated_at, domains=EXCLUDED.domains, classification_input=EXCLUDED.classification_input, classification_locked=EXCLUDED.classification_locked
-WHERE reports.deleted_at IS NULL
+SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18
+WHERE sqlc.narg(expected_updated_at)::timestamptz IS NULL OR EXISTS (
+ SELECT 1 FROM reports existing WHERE existing.team_id=$2 AND existing.author_id=$3
+ AND existing.source_id=$4 AND existing.deleted_at IS NULL
+ AND existing.updated_at=sqlc.narg(expected_updated_at)::timestamptz
+)
+ON CONFLICT (team_id, author_id, source_id) DO UPDATE SET title=EXCLUDED.title, body=EXCLUDED.body, project_id=EXCLUDED.project_id, domain=EXCLUDED.domain, agent=EXCLUDED.agent, model=EXCLUDED.model, status=EXCLUDED.status, links=EXCLUDED.links, mentions=EXCLUDED.mentions, updated_at=GREATEST(EXCLUDED.updated_at, reports.updated_at + interval '1 microsecond'), domains=EXCLUDED.domains, classification_input=EXCLUDED.classification_input, classification_locked=EXCLUDED.classification_locked
+WHERE reports.deleted_at IS NULL AND NOT sqlc.arg(create_only)::boolean
+AND (sqlc.narg(expected_updated_at)::timestamptz IS NULL OR reports.updated_at=sqlc.narg(expected_updated_at)::timestamptz)
 RETURNING *;
 
 -- name: GetReport :one

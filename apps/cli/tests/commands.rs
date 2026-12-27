@@ -146,9 +146,92 @@ fn command_registry_help_and_typo_contract() {
         .find(|entry| entry["name"] == "catalog merge")
         .unwrap();
     assert_eq!(item["confirmation"], "browser");
+    let upsert = entries
+        .iter()
+        .find(|entry| entry["name"] == "report upsert")
+        .unwrap();
+    assert_eq!(upsert["conditional_path"], "/reports/conditional");
+    assert_eq!(upsert["scopes"], json!(["reports:write"]));
+    assert!(upsert.get("confirmation").is_none());
+    for condition in ["create_only", "expected_updated_at"] {
+        assert!(upsert["details"].as_str().unwrap().contains(condition));
+    }
     let output = command(&home).args(["lsit", "--json"]).output().unwrap();
     assert!(String::from_utf8_lossy(&output.stderr).contains("coflow list"));
     error(output, 2, "UNKNOWN_COMMAND");
+}
+
+#[test]
+fn conditional_reports_preserve_preconditions_and_never_fall_back() {
+    let home = TempDir::new().unwrap();
+    let args = ["report", "upsert", "--file", "-"];
+    let (server, thread) = serve(6, |req| {
+        auth(&req);
+        assert_eq!(req.method, "POST");
+        assert_eq!(req.path, "/api/v1/reports/conditional");
+        let report: Value = serde_json::from_str(&req.body).unwrap();
+        let status = match report["source_id"].as_str().unwrap() {
+            "new" => 201,
+            "edit" => 200,
+            "stale" => 409,
+            "invalid" => 400,
+            "legacy" => 404,
+            "unsupported" => 405,
+            _ => panic!("Unexpected report"),
+        };
+        (status, report)
+    });
+    let create = json!({"source_id":"new","create_only":true,"title":"QA","body":"Checked.","todo_ids":["one"]});
+    let edit = json!({"source_id":"edit","expected_updated_at":"2026-11-04T10:15:01.123456+08:00","title":"Updated","body":"Verified."});
+    for report in [create, edit] {
+        assert_eq!(
+            value(invoke(&home, &server, &args, true, &report.to_string())),
+            report
+        );
+    }
+    for (source, status, code, exit) in [
+        ("stale", 409, "CONFLICT", 5),
+        ("invalid", 400, "INVALID_REQUEST", 1),
+        ("legacy", 404, "NOT_FOUND", 1),
+        ("unsupported", 405, "HTTP_ERROR", 1),
+    ] {
+        let report = json!({"source_id":source, "expected_updated_at":"2026-11-04T02:15:01Z"});
+        let out = invoke(&home, &server, &args, true, &report.to_string());
+        let failure: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(failure["http_status"], status);
+        if status != 400 {
+            assert!(failure["next_steps"][0]
+                .as_str()
+                .unwrap()
+                .contains("conditional"));
+        }
+        error(out, exit, code);
+    }
+    thread.join().unwrap();
+}
+
+#[test]
+fn invalid_report_conditions_fail_before_sending_any_write() {
+    let home = TempDir::new().unwrap();
+    for report in [
+        json!({"create_only":true}),
+        json!({"source_id":" ", "expected_updated_at":"2026-11-04T02:15:01Z"}),
+        json!({"source_id":"a","create_only":false}),
+        json!({"source_id":"a","create_only":"true"}),
+        json!({"source_id":"a","create_only":null}),
+        json!({"source_id":"a","expected_updated_at":null}),
+        json!({"source_id":"a","expected_updated_at":"2026-02-30T02:15:01Z"}),
+        json!({"source_id":"a","create_only":true,"expected_updated_at":"2026-11-04T02:15:01Z"}),
+    ] {
+        let out = invoke(
+            &home,
+            "http://127.0.0.1:0",
+            &["report", "upsert", "--file", "-"],
+            true,
+            &report.to_string(),
+        );
+        error(out, 2, "INVALID_PAYLOAD");
+    }
 }
 
 #[test]

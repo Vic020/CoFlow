@@ -144,7 +144,7 @@ Web／Go CI、镜像和 Pages 使用 `ubuntu-24.04`，避免 `ubuntu-latest` 自
 | 协议／Skill | 规范、生成副本、相关 Agent／演示测试 |
 | 新发布源码 | 相称本地检查，加该精确源码的完整远端 main push CI |
 
-**当前事实：** `.github/workflows/ci.yml` 仍会在 main push／PR 上执行 Web、Go 和 Rust CLI 检查。纯文档按路径裁剪 CI **尚未实现**；本手册不修改工作流。若要优化，另行审查 required checks、分支保护和发布门槛，不能只加跳过条件导致检查永远 pending 或错误放行。
+`CI` 保留 main push 和 PR 触发。只有 main 的非强制推送恰好新增一个单父提交，且只修改既有普通文件 `docs/VERIFICATION.md` 时，`scope` 才会在一台 Ubuntu 上执行 `version:check` 和 `docs:check`，跳过 Web、Go 和 Rust CLI 构建测试。PR、其他文档、混合变更、合并提交和无法确认范围的推送仍走完整检查。验收提交不能用作发布源码。
 
 执行规则：
 
@@ -157,7 +157,7 @@ gh run watch "$RUN_ID" --repo "$REPO" --compact --interval 30 --exit-status > "$
 ```
 
 - 版本／模型较旧不一定支持所有 CLI 参数，先看帮助；认证方式不支持 `run watch` 时改为同一观察脚本的受限 API 查询，不更换身份或导出 Token。[CLI 官方说明](https://cli.github.com/manual/gh_run_watch)。
-- 失败先定位 job／step，读最后相关错误段；只为真实修复或明确瞬态故障重跑，不因为“查不到结果”连续 rerun。
+- 失败先定位 job／step，读最后相关错误段。标准与完整上线的[构建机重试](RELEASE_AUTOMATION.md#构建机重试)由原流水线处理。先看 `runner_retries` 和原工作流，避免重复发起。
 - 用户明确要求盯到完成时在当前任务跟完；仅补充文档、且该次远端全套 CI 不是当前交付门槛时，可以交接运行中的 run ID，准确写“运行中”。不要另建定时任务监视某一次 CI。
 - 发布源码的精确 CI 必须成功；不能把旧 SHA 的成功或本地测试当作当前 SHA 的成功。发布后的纯文档提交是另一份源码，不移动已发布标签。
 

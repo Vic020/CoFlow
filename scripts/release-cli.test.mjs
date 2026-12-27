@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -62,9 +63,20 @@ function fixture(sha = "a".repeat(40)) {
     releaseExists: async () => ({ tag_name: tag, assets: remote.assets }),
     async gh(args) {
       remote.calls.push(args);
-      if (args[0] === "workflow") {
+      if (args[1]?.endsWith("/dispatches")) {
         assert(saved.workflows["cli-release"].requested_at);
+        const marker = args
+          .find((arg) => arg.startsWith("inputs[release_request]="))
+          ?.split("=")[1];
+        if (marker) {
+          remote.run.display_title = "CLI " + tag + " · publish · " + marker;
+          assert.equal(
+            saved.workflows["cli-release"].request_title,
+            remote.run.display_title,
+          );
+        }
         remote.runs.push(remote.run);
+        if (remote.ack) return { workflow_run_id: remote.run.id };
         throw Error("Synthetic response loss after launch");
       }
       if (args[0] === "release" && args[1] === "download") {
@@ -93,6 +105,12 @@ function packages(t, extra = "") {
   const directory = join(root, ".local/release/run");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   mkdirSync(join(root, "scripts"));
+  const pinnedWorkflow = ".github/workflows/cli-release.yml";
+  mkdirSync(join(root, ".github/workflows"), { recursive: true });
+  writeFileSync(
+    join(root, pinnedWorkflow),
+    readFileSync(new URL("../" + pinnedWorkflow, import.meta.url)),
+  );
   const script = join(root, "scripts/install-cli.sh");
   writeFileSync(
     script,
@@ -113,7 +131,7 @@ ${extra}
   const git = (...args) =>
     execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
   git("init", "-b", "main");
-  git("add", "scripts/install-cli.sh");
+  git("add", "scripts/install-cli.sh", pinnedWorkflow);
   git(
     "-c",
     "user.name=Synthetic QA",
@@ -129,6 +147,10 @@ ${extra}
   );
   const f = fixture(git("rev-parse", "HEAD"));
   writeFileSync(script, "exit 77\n");
+  writeFileSync(
+    join(root, pinnedWorkflow),
+    "name: unreviewed worktree change\n",
+  );
   Object.assign(f.options, { root, directory });
   const files = new Map();
   for (const platform of ["linux-amd64", "macos-arm64"]) {
@@ -157,23 +179,33 @@ ${extra}
 test("CLI dispatch records intent first, resumes on a pending workflow and verifies both platforms", async (t) => {
   const { options, remote, upload } = packages(t);
   await assert.rejects(cliRelease(options), /outcome uncertain/);
+  remote.runs.unshift({
+    ...remote.run,
+    id: 8,
+    display_title: "CLI v0.8.1 · publish · somebody",
+  });
   await assert.rejects(cliRelease(options), Waiting);
   assert.equal(options.state.workflows["cli-release"].id, 7);
+  const marker = remote.run.display_title.split(" · ").at(-1);
+  assert.match(marker, /^[a-f\d-]{36}$/);
   assert.deepEqual(
-    remote.calls.filter((a) => a[0] === "workflow"),
+    remote.calls.filter((a) => a[1]?.endsWith("/dispatches")),
     [
       [
-        "workflow",
-        "run",
-        "cli-release.yml",
-        "--repo",
-        "example/synthetic",
-        "--ref",
-        "main",
+        "api",
+        "repos/example/synthetic/actions/workflows/cli-release.yml/dispatches",
+        "--method",
+        "POST",
+        "-H",
+        "X-GitHub-Api-Version: 2026-03-10",
         "-f",
-        "tag=v1.2.3",
+        "ref=main",
         "-f",
-        "publish=true",
+        "inputs[tag]=v1.2.3",
+        "-f",
+        "inputs[publish]=true",
+        "-f",
+        "inputs[release_request]=" + marker,
       ],
     ],
   );
@@ -190,6 +222,60 @@ test("CLI dispatch records intent first, resumes on a pending workflow and verif
   )
     assert.equal(proof.installed_version, version);
   assert.deepEqual(readdirSync(options.directory), []);
+});
+
+test("CLI dispatch binds the returned ID before polling and supports older workflow definitions", async () => {
+  const { options, remote } = fixture();
+  remote.ack = true;
+  await assert.rejects(cliRelease(options), Waiting);
+  const record = options.state.workflows["cli-release"];
+  assert.equal(record.dispatch_run_id, 7);
+  assert.equal(record.id, 7);
+  assert.equal(record.request_title, undefined);
+  assert.equal(remote.calls.filter((a) => a[1].includes("/runs?")).length, 1);
+  assert.equal(
+    remote.calls.at(-1)[1],
+    "repos/example/synthetic/actions/runs/7",
+  );
+  remote.run.id = 99;
+  await assert.rejects(cliRelease(options), /identity changed/);
+  assert.equal(
+    remote.calls.filter((a) => a[1].endsWith("/dispatches")).length,
+    1,
+  );
+});
+
+test("a lost dispatch acknowledgement never authorizes a coincident same-SHA CLI run", async (t) => {
+  for (const pinned of [false, true]) {
+    const { options, remote } = pinned ? packages(t) : fixture();
+    let retries = 0;
+    options.retryRunner = () => {
+      retries++;
+    };
+    await assert.rejects(cliRelease(options), /outcome uncertain/);
+    const record = options.state.workflows["cli-release"];
+    Object.assign(remote.run, {
+      display_title: "CLI v0.8.1 · publish · other-worker",
+      status: "completed",
+      conclusion: "failure",
+    });
+    await assert.rejects(
+      cliRelease(options),
+      pinned ? Waiting : /dispatch unconfirmed/,
+    );
+    assert.equal(record.id, undefined);
+    assert.equal(retries, 0);
+    if (pinned) {
+      remote.run.display_title = record.request_title;
+      remote.runs.push({ ...remote.run, id: 8 });
+      await assert.rejects(cliRelease(options), /multiple matching/);
+      assert.equal(record.id, undefined);
+    }
+    assert.equal(
+      remote.calls.filter((a) => a[1].endsWith("/dispatches")).length,
+      1,
+    );
+  }
 });
 
 test("CLI adopts an active upload even with partial assets and never retries an incomplete upload", async () => {

@@ -2,8 +2,10 @@ import { fork, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, unlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { headline, issueFor, progressInfo } from "./progress.mjs";
 import {
   acquireLock,
+  assertRunIdentity,
   parseJSON,
   privatePath,
   writePrivate,
@@ -49,21 +51,187 @@ function alive(pid) {
   }
 }
 
+// The state file is committed first. An interruption may leave it one stage
+// ahead of the display checkpoint. Check both before skipping any work.
+export function checkReceipts(job, state) {
+  const { sha, version, done } = job;
+  const completed = state?.completed;
+  if (
+    !completed ||
+    state.sha !== sha ||
+    state.version !== version ||
+    done.some((stage) => !completed[stage])
+  )
+    throw Error("Missing original stage receipt.");
+  for (const [stage, receipt] of Object.entries(completed)) {
+    const invalid = () => {
+      throw Error("Missing original or invalid stage receipt.");
+    };
+    if (
+      !profileStages.includes(stage) ||
+      !Number.isFinite(Date.parse(receipt?.verified_at))
+    )
+      invalid();
+    if (["ci", "images", "pages", "docs_ci"].includes(stage)) {
+      const ci = stage === "ci" || stage === "docs_ci";
+      const source = stage === "docs_ci" ? completed.docs?.sha : sha;
+      const id = ci ? state[stage]?.id : state.workflows?.[stage]?.id;
+      if (
+        !source ||
+        receipt.status !== "completed" ||
+        receipt.conclusion !== "success" ||
+        !Number.isSafeInteger(receipt.id) ||
+        receipt.id < 1 ||
+        (id !== undefined && id !== receipt.id)
+      )
+        invalid();
+      assertRunIdentity(receipt, source, {
+        event: ci ? "push" : "workflow_dispatch",
+        workflow: (ci ? "ci" : stage) + ".yml",
+      });
+    } else if (stage === "release") {
+      if (
+        receipt.tag_name !== "v" + version ||
+        receipt.draft ||
+        receipt.prerelease
+      )
+        invalid();
+    } else if (receipt.verified !== true) invalid();
+    if (
+      stage === "cli" &&
+      (receipt.head_sha !== sha ||
+        !Array.isArray(receipt.assets) ||
+        receipt.assets.length !== 4)
+    )
+      invalid();
+    if (
+      ["server", "report", "verify"].includes(stage) &&
+      (receipt.sha !== sha || receipt.version !== version)
+    )
+      invalid();
+    if (
+      stage === "server" &&
+      (receipt.health_verified !== true ||
+        receipt.backup_decode_verified !== true)
+    )
+      invalid();
+    if (
+      stage === "verify" &&
+      (!(receipt.http_checks > 0) ||
+        (job.profile === "full" && !(receipt.browser_checks > 0)))
+    )
+      invalid();
+    if (
+      stage === "docs" &&
+      (receipt.source !== sha ||
+        !/^[a-f0-9]{40}$/.test(receipt.sha) ||
+        state.docs_intent !== receipt.sha)
+    )
+      invalid();
+    if (
+      stage === "report" &&
+      (receipt.spaces !== 2 || receipt.reports !== 2 || receipt.needs_ai)
+    )
+      invalid();
+  }
+  const prerequisites = {
+    push: ["checks"],
+    ci: ["push"],
+    release: ["ci"],
+    cli: ["release"],
+    images: ["release"],
+    pages: ["release"],
+    server: ["images", "cli"],
+    verify: ["server", "pages"],
+    docs: ["verify"],
+    docs_ci: ["docs"],
+    report: ["docs_ci"],
+  };
+  for (const [stage, required] of Object.entries(prerequisites))
+    if (completed[stage] && required.some((key) => !completed[key]))
+      throw Error("Missing original prerequisite receipt.");
+  if (
+    job.status === "completed" &&
+    !profileStages.every((stage) => done.includes(stage))
+  )
+    throw Error("Missing original completion evidence.");
+}
+
 export function readPipeline(root, directory, sha) {
-  const job = read(root, path.join(directory, "pipeline.json"));
+  let job = read(root, path.join(directory, "pipeline.json"));
+  const pointer = read(root, latest);
+  // The launch pointer is written under the global lock before any external action.
+  // It carries only enough data to reconstruct an empty, reviewed preflight.
+  if (!job) {
+    if (pointer?.sha === sha && pointer.bootstrap) {
+      job = {
+        ...pointer.bootstrap,
+        sha,
+        version: pointer.version,
+        pid: pointer.pid,
+        stages: profileStages,
+        done: [],
+        status: "running",
+        stage: "preflight",
+        initializing: true,
+      };
+    } else if (pointer?.sha === sha)
+      throw Error("Missing original pipeline. Inspect local receipts.");
+  }
   if (!job) return null;
   if (
     job.sha !== sha ||
     !["standard", "full"].includes(job.profile) ||
     !Array.isArray(job.done) ||
+    new Set(job.done).size !== job.done.length ||
+    job.done.some((s) => !profileStages.includes(s)) ||
     job.stages?.join() !== profileStages.join()
   )
     throw Error("Invalid release plan. Inspect the private checkpoint.");
+  // A resumed worker may have died after claiming latest but before replacing
+  // its predecessor's pipeline. Only the exact previous snapshot can be adopted.
+  if (
+    pointer?.sha === sha &&
+    pointer.status === "running" &&
+    pointer.resuming &&
+    pointer.resuming === job.updated_at &&
+    job.pid !== pointer.pid &&
+    pointer.version === job.version &&
+    ["failed", "waiting", "running"].includes(job.status)
+  ) {
+    job.pid = pointer.pid;
+    job.status = "running";
+    job.stage = "preflight";
+  }
   if (job.status === "running" && !alive(job.pid)) {
     job.status = "interrupted";
     job.needs_ai = true;
     job.error =
       "Worker stopped. Check the lock, remote runs and receipts before resuming.";
+  }
+  if (job.status === "completed") {
+    const state = read(root, path.join(directory, "state.json"));
+    checkReceipts(job, state);
+    job.delivery ??= { reports: state.completed.report.reports };
+    const ownLock = (file) => {
+      const lock = privatePath(root, file, { missing: true });
+      try {
+        return readFileSync(lock, "utf8") === String(job.pid);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        return false;
+      }
+    };
+    if (
+      pointer?.sha === sha &&
+      !alive(job.pid) &&
+      (pointer.status !== "completed" ||
+        ownLock(".local/release/pipeline.lock") ||
+        ownLock(path.join(directory, "runner.lock")))
+    ) {
+      job.repair_pending = true;
+      job.needs_ai = true;
+    }
   }
   return job;
 }
@@ -79,6 +247,7 @@ export function summary(job) {
     error,
     updated_at,
     runs,
+    runner_retries,
     docs_sha,
     local_sync,
   } = job;
@@ -89,10 +258,17 @@ export function summary(job) {
     status,
     stage,
     progress: job.done.length + "/" + job.stages.length,
-    needs_ai,
+    needs_ai:
+      needs_ai ||
+      Object.values(job.issues ?? {}).some(
+        (issue) => issue.status === "failed",
+      ),
     error,
     updated_at,
     runs,
+    ...progressInfo(job),
+    repair_pending: job.repair_pending,
+    runner_retries,
     docs_sha,
     local_sync,
     log:
@@ -167,6 +343,7 @@ export function profileConfig(root, config, fingerprint, directory) {
     hash: hash.digest("hex"),
     config: {
       ...config,
+      server_probe: settings.server_probe === true,
       playwright_path: settings.playwright_path,
       hooks: {
         server: settings.server_hook ?? config.hooks.server,
@@ -180,8 +357,7 @@ export function profileConfig(root, config, fingerprint, directory) {
 
 // No workflow output, hostnames, team information or user-controlled shell commands.
 function notify(job) {
-  const result = job.status === "completed" ? "完成" : "需要检查";
-  const message = "CoFlow v" + job.version + " · " + result + " · " + job.stage;
+  const message = headline(summary(job));
   const options = { stdio: "ignore", timeout: 5000 };
   if (process.platform === "darwin") {
     return (
@@ -209,7 +385,14 @@ function notify(job) {
 }
 
 export function reconcileLocks(root, directory, previous) {
-  if (previous?.status !== "interrupted" || alive(previous.pid))
+  if (
+    !["interrupted", "failed", "waiting", "completed"].includes(
+      previous?.status,
+    ) ||
+    !Number.isSafeInteger(previous.pid) ||
+    previous.pid < 1 ||
+    alive(previous.pid)
+  )
     throw Error("Only an interrupted worker can be reconciled.");
   const release = path.join(root, ".local/release");
   const releaseLock = acquireLock(root, path.join(release, "reconcile.lock"));
@@ -218,18 +401,49 @@ export function reconcileLocks(root, directory, previous) {
       path.join(directory, "runner.lock"),
       path.join(release, "pipeline.lock"),
     ];
+    const stale = [];
     for (const file of files) {
       privatePath(root, file, { missing: true });
-      if (
-        existsSync(file) &&
-        readFileSync(file, "utf8") !== String(previous.pid)
-      )
+      if (!existsSync(file)) continue;
+      if (readFileSync(file, "utf8") !== String(previous.pid))
         throw Error("Lock belongs to another worker.");
+      stale.push(file);
     }
-    for (const file of files) if (existsSync(file)) unlinkSync(file);
+    // The reconciliation lock excludes other reclaimers. A normal launcher
+    // cannot replace a dead owner's exclusive lock until we unlink it.
+    for (const file of stale) unlinkSync(file);
   } finally {
     releaseLock();
   }
+}
+
+// A crash can occur after durable completion but before the latest pointer is
+// updated. A resume can only repair local bookkeeping for that same source.
+export function repairCompletion(root, directory, previous) {
+  if (previous.status !== "completed" || !previous.repair_pending)
+    throw Error("Cannot resume a different checkpoint.");
+  reconcileLocks(root, directory, previous);
+  const unlock = acquireLock(
+    root,
+    path.join(root, ".local/release/pipeline.lock"),
+  );
+  try {
+    const current = readPipeline(root, directory, previous.sha);
+    if (
+      latestSource(root) !== previous.sha ||
+      current.status !== "completed" ||
+      current.updated_at !== previous.updated_at
+    )
+      throw Error("Checkpoint changed during recovery.");
+    writePrivate(root, path.join(root, latest), {
+      sha: current.sha,
+      version: current.version,
+      status: "completed",
+    });
+  } finally {
+    unlock();
+  }
+  return readPipeline(root, directory, previous.sha);
 }
 
 export function beginPipeline({
@@ -268,6 +482,10 @@ export function beginPipeline({
     done: [],
     runs: {},
     ...previous,
+    initializing: previous?.initializing ?? !previous,
+    elapsed_ms: previous?.elapsed_ms ?? {},
+    active: {},
+    issues: {},
     status: "running",
     pid: process.pid,
     stage: "preflight",
@@ -310,20 +528,65 @@ export function beginPipeline({
           throw Error("Another release is unfinished. Inspect --status first.");
       }
     }
-    writePrivate(root, path.join(root, latest), { sha, status: "running" });
+    writePrivate(root, path.join(root, latest), {
+      sha,
+      version,
+      pid: process.pid,
+      status: "running",
+      ...(resume && { resuming: previous.updated_at }),
+      ...(job.initializing
+        ? { bootstrap: { profile, config_hash: hash } }
+        : {}),
+    });
     save();
   } catch (error) {
     lock();
     throw error;
   }
+  function stopTimer(stage) {
+    const since = job.active[stage];
+    if (since === undefined) return;
+    job.elapsed_ms[stage] =
+      (job.elapsed_ms[stage] ?? 0) + Math.max(0, Date.now() - since);
+    delete job.active[stage];
+  }
   return {
-    ready() {
+    ready(rolloverSpaces) {
+      if (rolloverSpaces)
+        job.delivery = { ...job.delivery, rollover_spaces: rolloverSpaces };
+      if (job.initializing || resume) {
+        job.initializing = false;
+        save();
+        writePrivate(root, path.join(root, latest), {
+          sha,
+          version,
+          pid: process.pid,
+          status: "running",
+        });
+      }
       if (process.connected) {
         process.send({ state: summary(job) });
         process.disconnect();
       }
     },
-    update(stage, state, done = false) {
+    update(stage, state, done = false, error) {
+      const before = JSON.stringify([job.active, job.issues, job.delivery]);
+      if (done || (error && !(error instanceof Waiting))) stopTimer(stage);
+      else job.active[stage] ??= Date.now();
+      if (error) job.issues[stage] = issueFor(error);
+      else if (done) delete job.issues[stage];
+      if (stage === "report" && (done || error)) {
+        const source = done ? state.completed.report : error;
+        job.delivery ??= {};
+        for (const k of [
+          "reports",
+          "rollover_spaces",
+          "plans_checked",
+          "tasks_completed",
+        ])
+          if (Number.isSafeInteger(source?.[k]) && source[k] >= 0)
+            job.delivery[k] = source[k];
+      }
       const runs = {};
       for (const [key, r] of Object.entries({
         ...state.workflows,
@@ -331,14 +594,25 @@ export function beginPipeline({
         docs_ci: state.completed.docs_ci ?? state.docs_ci,
       }))
         if (Number.isSafeInteger(r?.id)) runs[key] = r.id;
+      const retries = state.runner_retries?.length ? {} : undefined;
+      for (const retry of state.runner_retries ?? [])
+        retries[retry.stage] = (retries[retry.stage] ?? 0) + 1;
       const add = done && !job.done.includes(stage);
       const unchanged =
-        job.stage === stage &&
+        before === JSON.stringify([job.active, job.issues, job.delivery]) &&
         !add &&
+        JSON.stringify(retries) === JSON.stringify(job.runner_retries) &&
         JSON.stringify(runs) === JSON.stringify(job.runs);
       if (unchanged && Date.now() - Date.parse(job.updated_at) < 60000) return;
-      job.stage = stage;
+      job.stage =
+        Object.keys(job.issues).find(
+          (s) => job.issues[s].status === "failed",
+        ) ??
+        Object.keys(job.active).find((key) => !job.issues[key]) ??
+        Object.keys(job.active)[0] ??
+        stage;
       job.runs = runs;
+      job.runner_retries = retries;
       if (add) job.done.push(stage);
       job.docs_sha = state.completed.docs?.sha;
       job.local_sync = state.completed.docs?.local_sync;
@@ -347,6 +621,9 @@ export function beginPipeline({
     finish(error, stage) {
       try {
         if (stage) job.stage = stage;
+        for (const key of Object.keys(job.active)) stopTimer(key);
+        if (error && !job.issues[job.stage])
+          job.issues[job.stage] = issueFor(error);
         job.status = error
           ? error instanceof Waiting
             ? "waiting"
@@ -357,6 +634,7 @@ export function beginPipeline({
         save();
         writePrivate(root, path.join(root, latest), {
           sha,
+          version,
           status: job.status,
         });
         const accepted = desktop && notify(job);
@@ -373,12 +651,25 @@ export function beginPipeline({
 }
 
 export function safeFailure(error) {
+  if (error.reason === "SERVER_UNCONFIRMED")
+    return "Server outcome unconfirmed. Inspect the deployment receipt before retrying.";
+  if (
+    error.message ===
+    "Workflow dispatch unconfirmed. Inspect the original Actions run before resuming."
+  )
+    return error.message;
   if (error instanceof Waiting)
     return "Remote work pending. Resume the pinned run after checking Actions.";
   if (error?.code === "EEXIST")
     return "Release lock or pending write exists. Verify the process and remote state.";
   if (error?.message?.includes("Workflow failed"))
     return "Workflow failed. Inspect the recorded Actions run.";
+  if (
+    /^Runner retry (limit reached|is unconfirmed)\. Inspect the recorded Actions run\.$/.test(
+      error?.message,
+    )
+  )
+    return error.message;
   if (error?.message?.includes("failed; check authentication"))
     return error.message;
   if (

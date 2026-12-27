@@ -15,6 +15,7 @@ import (
 
 var ErrNotFound = errors.New("record not found")
 var ErrForbidden = errors.New("not the author")
+var ErrReportConflict = errors.New("report precondition failed")
 
 type Link struct {
 	Title string `json:"title"`
@@ -34,7 +35,26 @@ type TodoMove struct {
 	ColumnID         string `json:"column_id"`
 	ExpectedRevision int    `json:"expected_revision"`
 }
+
+// ReportCondition is request-only. It participates in operation replay but
+// must not be stored in the report, returned to readers or logged in history.
+type ReportCondition struct {
+	ExpectedUpdatedAt *time.Time `json:"expected_updated_at,omitempty"`
+	CreateOnly        bool       `json:"create_only,omitempty"`
+}
+
+func (c ReportCondition) Check(current Report) error {
+	if c.CreateOnly && current.ID != "" {
+		return ErrReportConflict
+	}
+	if c.ExpectedUpdatedAt != nil && (current.ID == "" || !current.UpdatedAt.Equal(*c.ExpectedUpdatedAt)) {
+		return ErrReportConflict
+	}
+	return nil
+}
+
 type Report struct {
+	Condition            ReportCondition `json:"-"`
 	TodoIDs              []string        `json:"todo_ids,omitempty"`
 	TodoMoves            []TodoMove      `json:"todo_moves,omitempty"`
 	OperationID          string          `json:"operation_id,omitempty"`
@@ -163,9 +183,17 @@ func (m *Memory) Get(_ context.Context, team, id string) (Report, error) {
 func (m *Memory) Save(_ context.Context, r Report) (Report, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	condition := r.Condition
+	r.Condition = ReportCondition{}
 	old := append([]Report(nil), m.reports...)
 	for i, v := range m.reports {
 		if v.TeamID == r.TeamID && v.AuthorID == r.AuthorID && v.SourceID == r.SourceID {
+			if err := condition.Check(v); err != nil {
+				return Report{}, err
+			}
+			if !r.UpdatedAt.After(v.UpdatedAt) {
+				r.UpdatedAt = v.UpdatedAt.Add(time.Microsecond)
+			}
 			r.ID = v.ID
 			r.CreatedAt = v.CreatedAt
 			r.Comments = v.Comments
@@ -176,6 +204,9 @@ func (m *Memory) Save(_ context.Context, r Report) (Report, error) {
 			}
 			return clone(r), nil
 		}
+	}
+	if err := condition.Check(Report{}); err != nil {
+		return Report{}, err
 	}
 	r.Comments = []Comment{}
 	m.reports = append(m.reports, r)

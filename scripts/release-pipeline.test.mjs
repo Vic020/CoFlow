@@ -26,6 +26,7 @@ async function github() {
   const [action, sub, ...args] = process.argv.slice(2);
   const run = (name, id, head = sha) => ({
     id,
+    repository: { full_name: "example/project" },
     head_sha: head,
     head_branch: "main",
     run_attempt: 1,
@@ -39,11 +40,94 @@ async function github() {
     const url = new URL(sub, "https://example.test");
     if (url.pathname.endsWith("/ci.yml/runs")) {
       const target = url.searchParams.get("head_sha");
+      if (target !== sha && cloud.docs)
+        throw Error("Pinned docs CI must use the exact run");
       const ci = run("ci", target === sha ? 1 : 5, target);
       if (target !== sha && process.env.QA_WAIT_DOCS)
         Object.assign(ci, { status: "in_progress", conclusion: null });
+      if (target !== sha && process.env.QA_DOCS_CAPACITY) {
+        if (process.env.QA_DOCS_CAPACITY === "recovered") ci.run_attempt = 2;
+        else ci.conclusion = "failure";
+      }
+      if (target !== sha) {
+        cloud.docs = ci;
+        writeFileSync(file, JSON.stringify(cloud));
+      }
       return { workflow_runs: [ci] };
     }
+    if (sub.endsWith("/actions/runs/1")) return run("ci", 1);
+    if (sub.endsWith("/actions/runs/5") && cloud.docs) {
+      const current = { ...cloud.docs };
+      if (
+        !process.env.QA_WAIT_DOCS &&
+        (!process.env.QA_DOCS_CAPACITY ||
+          process.env.QA_DOCS_CAPACITY === "recovered")
+      ) {
+        current.status = "completed";
+        current.conclusion = "success";
+        if (process.env.QA_DOCS_CAPACITY) current.run_attempt = 2;
+      }
+      return current;
+    }
+    if (process.env.QA_DOCS_CAPACITY && cloud.docs) {
+      const repo = "repos/example/project";
+      const job = {
+        run_id: 5,
+        run_attempt: 1,
+        head_sha: cloud.docs.head_sha,
+        status: "completed",
+      };
+      if (sub === repo + "/actions/runs/5/attempts/1/jobs?per_page=100")
+        return {
+          total_count: 2,
+          jobs: [
+            { ...job, id: 50, name: "web", conclusion: "success" },
+            {
+              ...job,
+              id: 51,
+              name: "cli (macos-15)",
+              labels: ["macos-15"],
+              conclusion: "cancelled",
+              runner_id: 0,
+              steps: [],
+              check_run_url:
+                "https://api.github.com/" + repo + "/check-runs/51",
+            },
+          ],
+        };
+      if (sub === repo + "/check-runs/51/annotations?per_page=100")
+        return [
+          { annotation_level: "notice", message: "sensitive-annotation" },
+          {
+            annotation_level: "failure",
+            message:
+              "The job was not acquired by Runner of type hosted even after multiple attempts",
+          },
+        ];
+      if (
+        sub === repo + "/actions/jobs/51/rerun" &&
+        args.join(" ") === "--method POST"
+      ) {
+        cloud.retries = (cloud.retries ?? 0) + 1;
+        writeFileSync(file, JSON.stringify(cloud));
+        // The service accepted the retry, but its acknowledgement was lost.
+        throw Error("sensitive-retry-response");
+      }
+    }
+    if (sub.endsWith("/dispatches")) {
+      const name = sub.split("/").at(-2).split(".")[0];
+      if (cloud.runs[name]) throw Error("Duplicate dispatch");
+      cloud.runs[name] = run(
+        name,
+        { "cli-release": 2, images: 3, pages: 4 }[name],
+      );
+      if (name === "cli-release" && args.includes("inputs[publish]=true"))
+        cloud.release.assets = cloud.assets;
+      writeFileSync(file, JSON.stringify(cloud));
+      return { workflow_run_id: cloud.runs[name].id };
+    }
+    if (sub.endsWith("/actions/runs/4") && process.env.QA_WAIT_PAGES)
+      return { ...cloud.runs.pages, status: "in_progress", conclusion: null };
     const workflow = url.pathname.match(/workflows\/([\w-]+)\.yml\/runs$/);
     if (workflow) {
       const existing = cloud.runs[workflow[1]];
@@ -63,15 +147,6 @@ async function github() {
       body: readFileSync(0, "utf8"),
       assets: [],
     };
-  } else if (action === "workflow" && sub === "run") {
-    const name = args[0].replace(".yml", "");
-    if (cloud.runs[name]) throw Error("Duplicate dispatch");
-    cloud.runs[name] = run(
-      name,
-      { "cli-release": 2, images: 3, pages: 4 }[name],
-    );
-    if (name === "cli-release" && args.includes("publish=true"))
-      cloud.release.assets = cloud.assets;
   } else if (action === "release" && sub === "download") {
     const dest = args[args.indexOf("--dir") + 1];
     for (const { name } of cloud.release.assets)
@@ -140,7 +215,7 @@ async function hook() {
     spaces: 2,
   };
   if (process.argv[2] === "--check") return proof;
-  const { stage, completed } = JSON.parse(readFileSync(0, "utf8"));
+  const { stage, completed, probe_only } = JSON.parse(readFileSync(0, "utf8"));
   if (
     stage === "report" &&
     (!completed.verify?.verified ||
@@ -148,9 +223,23 @@ async function hook() {
       completed.docs_ci?.head_sha !== completed.docs?.sha)
   )
     throw Error("Missing deployment and documentation proof");
-  appendFileSync(process.env.QA_PRIVATE + "/hooks.log", stage + "\n");
+  appendFileSync(
+    process.env.QA_PRIVATE + "/hooks.log",
+    (probe_only ? "probe" : stage) + "\n",
+  );
+  if (stage === "server" && process.env.QA_FAIL_SERVER && !probe_only)
+    throw Error("synthetic lost acknowledgement");
+  if (stage === "report" && process.env.QA_REPORT_CONFLICT)
+    return {
+      verified: false,
+      needs_ai: true,
+      reason: "DAY_REPORT_CONFLICT",
+      reports: 1,
+      detail: "sensitive-draft",
+    };
   return {
     ...proof,
+    probe_verified: !!probe_only,
     backup_decode_verified: true,
     health_verified: true,
     reports: 2,
@@ -248,7 +337,7 @@ esac
     const loc={first:()=>loc,filter:()=>loc,locator:()=>loc,waitFor(){},fill(){},click(){},innerText:()=>"CLI v1.2.3 · Skill v2.0.0"};
     module.exports.chromium={executablePath:()=>process.execPath,launch:()=>({
       newPage:()=>({keyboard:{press(){}},setDefaultTimeout(){},on(){},setViewportSize(){},waitForFunction(){},
-        route(){},locator:()=>loc,close(){},goto:()=>({status:()=>200})}),
+        route(){},locator:()=>loc,close(){},goto(url){this.href=url;return {status:()=>200}},url(){return this.href}}),
       close:async()=>{},
     })};
   `,
@@ -258,6 +347,7 @@ esac
     JSON.stringify({
       notify: false,
       report_hook: adapter,
+      server_probe: true,
       playwright_path: driver,
     }),
   );
@@ -388,6 +478,39 @@ test("detached full release publishes isolated evidence, reports once and remain
     "server\nreport\n",
   );
   assert(!existsSync(join(checkpoint, "runner.lock")));
+  // Crash after persisting all receipts but before updating latest or unlocking.
+  const latest = join(dir, "latest.json"),
+    lock = join(dir, "pipeline.lock");
+  const pipeline = read(join(checkpoint, "pipeline.json"));
+  pipeline.pid = 2147483647;
+  writeFileSync(join(checkpoint, "pipeline.json"), JSON.stringify(pipeline));
+  const receipts = readFileSync(join(checkpoint, "state.json"));
+  writeFileSync(
+    latest,
+    JSON.stringify({
+      sha,
+      status: "running",
+      pid: pipeline.pid,
+      version: pipeline.version,
+    }),
+  );
+  writeFileSync(lock, String(pipeline.pid), { mode: 0o600 });
+  const pending = invoke("--status");
+  assert.equal(pending.repair_pending, true);
+  assert.equal(pending.reason, "LOCAL_CHECKPOINT");
+  assert.equal(read(latest).status, "running");
+  assert(existsSync(lock));
+  assert.deepEqual(invoke("--resume", "--execute"), status);
+  assert.equal(read(latest).status, "completed");
+  assert(!existsSync(lock));
+  assert.deepEqual(readFileSync(join(checkpoint, "state.json")), receipts);
+  assert.equal(
+    readFileSync(join(dir, "hooks.log"), "utf8"),
+    "server\nreport\n",
+  );
+  writeFileSync(lock, String(process.pid), { mode: 0o600 });
+  assert.deepEqual(invoke("--status"), status);
+  assert.equal(readFileSync(lock, "utf8"), String(process.pid));
 });
 
 test("resuming a pending docs CI preserves staged edits, never republishes and reports only after success", (t) => {
@@ -426,4 +549,132 @@ test("resuming a pending docs CI preserves staged edits, never republishes and r
     readFileSync(join(dir, "hooks.log"), "utf8"),
     "server\nreport\n",
   );
+});
+
+test("docs CI capacity retry survives a lost response and stale attempt without duplicate writes", (t) => {
+  const { dir, env, read, remote, checkpoint, start, expectExit, invoke } =
+    fixture(t);
+  const cloud = () => read(join(dir, "cloud.json"));
+  const hooks = () => readFileSync(join(dir, "hooks.log"), "utf8");
+  const pushes = () => readFileSync(join(dir, "pushes.log"), "utf8");
+  const resume = ["--resume", "--execute", "--wait", "--wait-seconds", "1"];
+  env.QA_DOCS_CAPACITY = "stale";
+  const first = expectExit(2, ...start, "--wait", "--wait-seconds", "1");
+  const docs = remote("refs/heads/main");
+  const published = pushes();
+  assert.equal(cloud().retries, 1);
+  for (const status of [first, expectExit(2, ...resume)]) {
+    assert.equal(status.status, "waiting");
+    assert.equal(status.stage, "docs_ci");
+    assert.equal(status.runs.docs_ci, 5);
+    assert.deepEqual(status.runner_retries, { docs_ci: 1 });
+    assert.equal(status.docs_sha, docs);
+    assert.equal(status.progress, "10/12");
+  }
+  assert.equal(cloud().retries, 1);
+  assert.equal(hooks(), "server\n");
+  env.QA_DOCS_CAPACITY = "recovered";
+  const result = invoke(...resume);
+  assert.equal(result.status, "completed");
+  assert.equal(result.progress, "12/12");
+  const { docs_ci } = read(join(checkpoint, "state.json")).completed;
+  assert.equal(docs_ci.head_sha, docs);
+  assert.equal(docs_ci.id, 5);
+  assert.equal(docs_ci.run_attempt, 2);
+  assert.equal(cloud().retries, 1);
+  assert.equal(pushes(), published);
+  assert.equal(hooks(), "server\nreport\n");
+  for (const file of [
+    "state.json",
+    "pipeline.json",
+    "events.jsonl",
+    "notification.json",
+  ])
+    assert.doesNotMatch(
+      readFileSync(join(checkpoint, file), "utf8"),
+      /sensitive-/,
+    );
+});
+
+test("a pending Pages run never masks a server failure, and resume probes instead of redeploying", (t) => {
+  const { dir, env, start, expectExit, invoke } = fixture(t);
+  env.QA_WAIT_PAGES = "1";
+  env.QA_FAIL_SERVER = "1";
+  const failed = expectExit(1, ...start, "--wait", "--wait-seconds", "1");
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.stage, "server");
+  assert.equal(failed.reason, "SERVER_UNCONFIRMED");
+  assert.equal(failed.issues.pages.status, "waiting");
+  assert.equal(failed.issues.pages.reason, "REMOTE_RUNNING");
+  assert.equal(failed.issues.server.status, "failed");
+  assert.equal(failed.runs.pages, 4);
+  assert.equal(failed.needs_ai, true);
+  assert.deepEqual(invoke("--status"), failed);
+  delete env.QA_WAIT_PAGES;
+  const done = invoke("--resume", "--execute", "--wait");
+  assert.equal(done.status, "completed");
+  assert.equal(done.issues, undefined);
+  assert.equal(Object.keys(done.elapsed_seconds).length, 12);
+  assert.equal(
+    readFileSync(join(dir, "hooks.log"), "utf8"),
+    "server\nprobe\nreport\n",
+  );
+});
+
+test("an old server hook cannot be invoked again by an ordinary resume after an uncertain deployment", (t) => {
+  const { dir, env, read, start, expectExit, invoke } = fixture(t);
+  const configPath = join(dir, "pipeline.json");
+  const config = read(configPath);
+  delete config.server_probe;
+  writeFileSync(configPath, JSON.stringify(config));
+  env.QA_FAIL_SERVER = "1";
+  const first = expectExit(1, ...start, "--wait");
+  assert.equal(first.reason, "SERVER_UNCONFIRMED");
+  delete env.QA_FAIL_SERVER;
+  const resume = ["--resume", "--execute", "--wait"];
+  assert.equal(expectExit(1, ...resume).reason, "SERVER_UNCONFIRMED");
+  const hooks = () => readFileSync(join(dir, "hooks.log"), "utf8");
+  assert.equal(hooks(), "server\n");
+  assert.equal(invoke(...resume, "--retry-server").status, "completed");
+  assert.equal(hooks(), "server\nserver\nreport\n");
+});
+
+test("partial delivery keeps only safe counts and guidance, and corrupt terminal receipts block recovery", (t) => {
+  const { root, env, start, checkpoint, read, expectExit, invoke } = fixture(t);
+  env.QA_REPORT_CONFLICT = "1";
+  const failed = expectExit(1, ...start, "--wait");
+  assert.equal(failed.reason, "DAY_REPORT_CONFLICT");
+  assert.equal(failed.recovery, "human_review");
+  assert.equal(failed.delivery.reports, 1);
+  const brief = spawnSync(
+    process.execPath,
+    ["scripts/release/run.mjs", "--status", "--brief"],
+    { cwd: root, env, encoding: "utf8" },
+  );
+  assert.equal(brief.status, 0);
+  assert.match(brief.stdout, /核对当日已有简报/);
+  assert.match(brief.stdout, /1\/2/);
+  assert.doesNotMatch(
+    brief.stdout + JSON.stringify(failed),
+    /sensitive-|private-synthetic/,
+  );
+  const file = join(checkpoint, "state.json");
+  const state = read(file);
+  state.completed.report = {
+    verified_at: new Date().toISOString(),
+    verified: false,
+    spaces: 2,
+    reports: 2,
+    sha: state.sha,
+    version: state.version,
+  };
+  writeFileSync(file, JSON.stringify(state));
+  const resume = spawnSync(
+    process.execPath,
+    ["scripts/release/run.mjs", "--resume", "--execute", "--wait"],
+    { cwd: root, env, encoding: "utf8" },
+  );
+  assert.equal(resume.status, 1);
+  assert.match(resume.stderr, /receipt/);
+  assert.deepEqual(invoke("--status"), failed);
 });
