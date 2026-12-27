@@ -2,7 +2,7 @@
 name: coflow
 description: Connect a project to CoFlow, use the CoFlow CLI, and coordinate delivery when the user requests reporting, task management or ongoing project collaboration. Read relevant progress and feedback, maintain authorized Todo work, and report meaningful results to Timeline.
 metadata:
-  version: "1.9.0"
+  version: "1.10.0"
 ---
 
 # CoFlow
@@ -46,6 +46,7 @@ Check the deployed service contract and the relevant module reference before usi
 
 - Verify unauthenticated `/api/v1/health`, then `/api/v1/meta` with the selected credential. Require the configured service mode and exact bound team/member before reading or writing business data. Never send a supplied real credential to demo mode.
 - The token determines the member and team; Agent and Model are descriptive sources. Keep credentials in the private configured location and never print them, include them in prompts, or store them in a repository. Reuse existing credentials and bindings when consolidating an older installation.
+- Check required scopes per space with `coflow auth check --scope SCOPES --json`. For an authorized [permission change](references/cli.md#check-and-request-permissions), reuse a pending request or prepare an owner review with `coflow auth permissions`. Keep the review link private. Only the owner can apply changes in the web app. Verify live permissions again before resuming.
 - Respect module scopes and object permissions. Installing this Skill does not grant reporting or Todo access, broaden a token, authorize a business write, or create a schedule. Web-only administrative actions stay web-only. For DeepSeek search, direct the user to Web services in personal or team settings. A verified model configuration can be linked only within its own scope. Never ask for a model key in chat or use it as an Agent Token.
 - Check `ai-review-v1` before preparing budget or MCP OAuth operations. A signed-in person reviews each request. Keep provider consent and credentials in the browser. Confirm the actual grant, tool approvals or budget in CoFlow before reporting success. Do not raise caps, switch funding sources or retry a blocked model call without authorization.
 - For recurring deliveries, identify the specific Todo occurrence before scheduling, reporting or counting progress. Check the deployed contract before using repeat or follow fields. For Milestone use [the scoped CLI workflow](references/cli.md#milestone-commands) when the server advertises `milestones-v1`. Check source scopes before interpreting linked progress. The web app handles private Activity summary chats and interactive approval preferences. A Calendar version marker does not create a Milestone or authorize a release.

@@ -1,4 +1,4 @@
-import commands from "../../cli/commands.json";
+import commands from "../../cli/commands.json" with { type: "json" };
 
 type BrowserCommand = { browser?: boolean; method?: string; path?: string; flags: string[] };
 const registry: Record<string, BrowserCommand> = commands;
@@ -32,4 +32,43 @@ export function browserOperation(commandName: string, method: string, path: stri
     }
   }
   return command;
+}
+
+type CLIRequest = {
+  command: string;
+  method: string;
+  path: string;
+  server: string;
+  team_id: string;
+  user_id: string;
+  request_id?: string;
+  expires_at?: string;
+  body?: Record<string, unknown>;
+};
+
+export function parseRequest(input: string, origin: string): CLIRequest {
+  const value = JSON.parse(input);
+  if (!value || typeof value.command !== "string" || !browserOperation(value.command, value.method, value.path)
+    || (("request_id" in value || "status" in value || "expires_at" in value)
+      && (typeof value.request_id !== "string" || !/^[0-9a-f]{32}$/.test(value.request_id)
+        || value.status !== "pending" || typeof value.expires_at !== "string" || !Number.isFinite(Date.parse(value.expires_at))))
+    || typeof value.server !== "string" || !value.team_id || !value.user_id
+    || (value.body !== undefined && (!value.body || typeof value.body !== "object" || Array.isArray(value.body)))) {
+    throw new Error();
+  }
+  const server = new URL(value.server);
+  if (server.origin !== origin || server.username || server.password
+    || server.pathname !== "/" || server.search || server.hash) throw new Error();
+  return value;
+}
+
+// Links only open a tracked permission preview. No other CLI action accepts
+// drafts from the address bar. The signed-in owner still approves explicitly.
+export function parsePermissionLink(hash: string, origin: string) {
+  if (!hash.startsWith("#permissions=") || hash.length > 8192) throw new Error();
+  const params = new URLSearchParams(hash.slice(1));
+  if (params.size !== 1) throw new Error();
+  const review = parseRequest(params.get("permissions") ?? "", origin);
+  if (review.command !== "auth permissions" || !review.request_id) throw new Error();
+  return review;
 }

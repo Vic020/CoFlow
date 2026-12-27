@@ -16,7 +16,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { SelectMenu } from "@/components/ui/select-menu";
 import { useAgentPrompt } from "@/lib/agent-prompt";
-import { credentialCapabilities, isActiveAgentToken as isActive } from "@/lib/report-prompt";
+import { ScopeFields, EditPermissions } from "./credential-permissions";
+import { hasBusinessRead, permissionModules } from "@/lib/credential-scopes";
+import { isActiveAgentToken as isActive } from "@/lib/report-prompt";
 import { Meta, request } from "@/lib/types";
 type Token = {
   id: string;
@@ -27,19 +29,6 @@ type Token = {
   revoked_at: string | null;
   last_used_at: string | null;
 };
-
-const permissionModules = [
-  { label: "Timeline 简报", detail: "发布、更新简报", read: "reports:read", write: "reports:write" },
-  { label: "Todo 任务", detail: "新建、更新、归档任务", read: "todos:read", write: "todos:write", writeNeedsRead: true },
-  { label: "Milestone 里程碑", detail: "制定计划、关联工作、记录指标和进展", read: "milestones:read", write: "milestones:write", writeNeedsRead: true },
-  { label: "Calendar 日历", detail: "新建、更新、归档日历节点", read: "calendar:read", write: "calendar:write", writeNeedsRead: true },
-  { label: "Context 知识", detail: "新建、更新、归档知识", read: "context:read", write: "context:write", writeNeedsRead: true },
-  { label: "评论与协作", detail: "发表评论、处理协作请求", read: null, write: "comments:write" },
-  { label: "Activity 动态", detail: "查看动态和收件箱，管理关注和已读状态", read: "activity:read", write: "activity:write", writeNeedsRead: true },
-] as const;
-type PermissionModule = (typeof permissionModules)[number];
-const permissionActions = [["read", "读取"], ["write", "写入"]] as const;
-const collaborationScopes = ["reports:read", "reports:write", "todos:read", "todos:write"];
 
 export function TokenManager() {
   const { t: tr, date: formatDate } = useI18n();
@@ -54,7 +43,7 @@ export function TokenManager() {
   const [name, setName] = useState("Codex");
   const [days, setDays] = useState("90");
   const [scopes, setScopes] = useState(["reports:read", "reports:write"]);
-  const hasReadScope = permissionModules.some(({ read }) => read && read !== "activity:read" && scopes.includes(read));
+  const hasReadScope = hasBusinessRead(scopes);
   const [issuedTaskAccess, setIssuedTaskAccess] = useState(false);
   const [issuedScopes, setIssuedScopes] = useState<string[] | undefined>();
   const [replaceExisting, setReplaceExisting] = useState(false);
@@ -68,7 +57,12 @@ export function TokenManager() {
   const [error, setError] = useState("");
   const [issued, setIssued] = useState("");
   const mounted = useRef(false);
-  const permissionStart = useRef<HTMLInputElement>(null);
+  const [savedId, setSavedId] = useState("");
+  useEffect(() => {
+    if (!savedId) return;
+    const timer = setTimeout(() => setSavedId(""), 2400);
+    return () => clearTimeout(timer);
+  }, [savedId]);
   function closeSecret() {
     setIssued("");
     setCredential("");
@@ -83,6 +77,7 @@ export function TokenManager() {
     };
   }, [setCredential]);
   const load = useCallback(async () => {
+    setError("");
     try {
       setTokens(
         (
@@ -101,22 +96,6 @@ export function TokenManager() {
   useEffect(() => {
     void load();
   }, [load]);
-  function toggleScope(module: PermissionModule, action: "read" | "write", checked: boolean) {
-    const scope = module[action];
-    if (!scope) return;
-    const needsRead = "writeNeedsRead" in module;
-    setScopes((previous) => {
-      if (!checked) {
-        return previous.filter((value) =>
-          value !== scope && !(needsRead && action === "read" && value === module.write),
-        );
-      }
-      const next = new Set(previous);
-      if (needsRead && action === "write") next.add(module.read);
-      next.add(scope);
-      return [...next];
-    });
-  }
   async function create(e: React.FormEvent) {
     e.preventDefault();
     if (busy || !name.trim() || !hasReadScope) return;
@@ -217,7 +196,7 @@ export function TokenManager() {
         {tab === "review" && (
           <div className="credentials-review-panel">
             <h2>{tr("审查 CLI 请求")}</h2>
-            <CLIRequestReview />
+            <CLIRequestReview tokens={tokens} loading={loading} onRefresh={load} />
           </div>
         )}
         <div hidden={tab !== "tokens"}>
@@ -249,55 +228,7 @@ export function TokenManager() {
             ]}
           />
         </label>
-        <fieldset className="credential-scope-fields" disabled={busy} aria-describedby="credential-scope-help">
-          <legend>
-            {tr("权限")}
-            <span role="status" className="scope-count">
-              {tr("已选 {count} 项", { count: scopes.length })}
-            </span>
-          </legend>
-          <table className="credential-scope-matrix">
-            <thead>
-              <tr>
-                <th scope="col">{tr("模块")}</th>
-                <th scope="col">{tr("读取")}</th>
-                <th scope="col">{tr("写入")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {permissionModules.map((module) => (
-                <tr key={module.write}>
-                  <th scope="row">
-                    {tr(module.label)}
-                    <small>{tr(module.detail)}</small>
-                  </th>
-                  {permissionActions.map(([action, label]) => {
-                    const scope = module[action];
-                    return (
-                      <td key={action}>
-                        {scope ? (
-                          <label className="credential-scope-option">
-                            <input
-                              ref={scope === "reports:read" ? permissionStart : undefined}
-                              type="checkbox"
-                              aria-label={tr("{module} · {action}", { module: tr(module.label), action: tr(label) })}
-                              checked={scopes.includes(scope)}
-                              onChange={(e) => toggleScope(module, action, e.target.checked)}
-                            />
-                          </label>
-                        ) : <span className="credential-scope-unavailable">{tr("复用简报或任务的读取权限")}</span>}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p id="credential-scope-help" className="credential-scope-help">
-            {!hasReadScope && <strong>{tr("请至少选择一项业务模块的读取权限。")} </strong>}
-            {tr("关联工作需有对应模块的读取权限。批量排期需读写任务。凭证不授予删除权限。")}
-          </p>
-        </fieldset>
+        <ScopeFields scopes={scopes} onChange={setScopes} busy={busy} />
         <Button type="submit" disabled={busy || !name.trim() || !hasReadScope}>
           {busy ? <Loader2 className="animate-spin" /> : <Plus />}
           {tr("创建凭证")}
@@ -379,7 +310,7 @@ export function TokenManager() {
       </div>
       <p className="credential-guidance">
         {tr(
-          "凭证按权限区分，不代表 Skill 版本。任务与简报联动需同时具备两组读写权限；已有凭证不会自动扩权。",
+          "修改权限后无需更换密钥。所有使用此凭证的 Agent 从下次请求起生效。",
         )}
       </p>
       {loading ? (
@@ -393,11 +324,7 @@ export function TokenManager() {
             .sort((a, b) => Number(isActive(b)) - Number(isActive(a)))
             .map((t) => {
               const active = isActive(t);
-              const capability = credentialCapabilities(t.scopes);
-              const upgrade =
-                active && !t.prefix.startsWith("cf_cli_") &&
-                !capability.collaboration &&
-                (capability.reports || capability.todos);
+              const device = t.prefix.startsWith("cf_cli_");
               return (
                 <div className="credential-row" key={t.id}>
                   <span
@@ -421,11 +348,7 @@ export function TokenManager() {
                         </span>;
                       })}
                     </div>
-                    {upgrade && (
-                      <span className="credential-upgrade">
-                        {tr("联动任务与简报时建议升级")}
-                      </span>
-                    )}
+                    {active && device && <small>{tr("如需更改权限，请重新配对 CLI。")}</small>}
                     <small>
                       {t.last_used_at
                         ? tr("最近使用 {0}", {
@@ -448,19 +371,20 @@ export function TokenManager() {
                   </div>
                   {active ? (
                     <div className="credential-row-actions">
-                      {upgrade && (
-                        <Button
-                          size="sm"
-                          variant="outline"
+                      {!device && (
+                        <EditPermissions
+                          token={t}
                           disabled={busy}
-                          onClick={() => {
-                            setScopes([...new Set([...t.scopes, ...collaborationScopes])]);
-                            setName(t.name);
-                            permissionStart.current?.focus();
+                          saved={savedId === t.id}
+                          reload={load}
+                          onSave={(updated) => {
+                            setTokens((items) => items.map((item) =>
+                              item.id === t.id ? { ...item, scopes: updated } : item,
+                            ));
+                            setSavedId(t.id);
+                            void refreshTokens();
                           }}
-                        >
-                          {tr("配置协作凭证")}
-                        </Button>
+                        />
                       )}
                       <Button
                         size="sm"

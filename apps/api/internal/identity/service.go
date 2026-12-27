@@ -58,6 +58,10 @@ func (p Principal) LimitedGrant() bool {
 	return p.GrantProject != "" || p.GrantTodo != ""
 }
 
+func (p Principal) PersonalToken() bool {
+	return p.Kind == "token" && p.TokenID != "" && p.GrantID == "" && !p.LimitedGrant()
+}
+
 func (p Principal) AllowsTodo(id, project string) bool {
 	return (p.GrantTodo == "" || p.GrantTodo == id) && (p.GrantProject == "" || p.GrantProject == project)
 }
@@ -536,6 +540,80 @@ func (s *Service) ListTokens(ctx context.Context, p Principal) ([]db.ListAgentTo
 	}
 	return rows, err
 }
+
+// CheckTokenScopeEdit locks the token until the caller registers a CLI receipt
+// or applies the change. A token can only propose a change to its own scopes.
+func CheckTokenScopeEdit(ctx context.Context, tx pgx.Tx, p Principal, id string, expected, scopes []string, confirmExpansion bool) ([]string, error) {
+	if p.Kind != "session" && (!p.PersonalToken() || id != p.TokenID) {
+		return nil, Denied("请使用原 CLI 凭证")
+	}
+	clean, err := validateTokenScopes(scopes)
+	if err != nil {
+		return nil, err
+	}
+	original, err := validateTokenScopes(expected)
+	if err != nil {
+		return nil, err
+	}
+	if p.Kind == "token" && (len(original) != len(expected) || len(clean) != len(scopes)) {
+		return nil, Invalid("无效的凭证权限")
+	}
+
+	// Compare sets while holding the row lock. Scope order is not significant.
+	var device, current, expands bool
+	err = tx.QueryRow(ctx, `SELECT starts_with(prefix, 'cf_cli_') OR cli_project_id <> '' OR cli_todo_id <> '',
+		scopes @> $4::text[] AND scopes <@ $4::text[], NOT (scopes @> $5::text[])
+		FROM agent_tokens WHERE id=$1 AND team_id=$2 AND user_id=$3 AND revoked_at IS NULL
+		AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR UPDATE`,
+		id, p.TeamID, p.UserID, original, clean).Scan(&device, &current, &expands)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, notFound("凭证不存在或已失效")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if device {
+		return nil, Denied("CLI 设备授权请重新登录后调整权限")
+	}
+	if !current {
+		return nil, conflict("凭证权限已变更，请刷新后重试")
+	}
+	if expands && !confirmExpansion {
+		return nil, Invalid("请确认新增的凭证权限")
+	}
+	if p.Kind == "token" && !expands && (confirmExpansion || len(clean) == len(original)) {
+		return nil, Invalid("无效的凭证权限")
+	}
+	return clean, nil
+}
+
+// UpdateTokenScopes edits a personal token in place. All copies of the token
+// inherit its new permissions on their next authenticated request.
+func (s *Service) UpdateTokenScopes(ctx context.Context, p Principal, id string, expected, scopes []string, confirmExpansion bool) ([]string, error) {
+	if p.Kind != "session" {
+		return nil, Denied("此操作需要网页登录，Agent 凭证不可管理账号或团队")
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	clean, err := CheckTokenScopeEdit(ctx, tx, p, id, expected, scopes, confirmExpansion)
+	if err != nil {
+		return nil, err
+	}
+	// The token could have expired while this transaction waited for its lock.
+	tag, err := tx.Exec(ctx, `UPDATE agent_tokens SET scopes=$2 WHERE id=$1
+		AND (expires_at IS NULL OR expires_at > clock_timestamp())`, id, clean)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, notFound("凭证不存在或已失效")
+	}
+	return clean, tx.Commit(ctx)
+}
+
 func (s *Service) RevokeToken(ctx context.Context, p Principal, id string) error {
 	n, err := s.Q.RevokeAgentToken(ctx, db.RevokeAgentTokenParams{ID: id, TeamID: p.TeamID, UserID: p.UserID})
 	if err != nil {

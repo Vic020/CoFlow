@@ -7,6 +7,7 @@ use std::{
 };
 use tempfile::TempDir;
 
+const MANUAL: &str = "cf_synthetic_manual";
 const TOKEN: &str = concat!("cf_cli_", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
 const DEVICE: &str = "cd_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
 
@@ -140,7 +141,30 @@ fn command_registry_help_and_typo_contract() {
     let data = value(command(&home).args(["help", "--json"]).output().unwrap());
     assert_eq!(data["version"], env!("CARGO_PKG_VERSION"));
     let entries = data["commands"].as_array().unwrap();
-    assert_eq!(entries.len(), 152);
+    assert_eq!(entries.len(), 154);
+    let whoami = entries
+        .iter()
+        .find(|entry| entry["name"] == "whoami")
+        .unwrap();
+    assert_eq!(whoami["effect"], "read");
+    let guide = whoami["details"].as_str().unwrap();
+    assert!(guide.contains("My credentials → Edit permissions"));
+    assert!(guide.contains("all copies"));
+    assert!(guide.contains("Device grants require new pairing"));
+    let permissions = entries
+        .iter()
+        .find(|item| item["name"] == "auth permissions")
+        .unwrap();
+    assert_eq!(permissions["confirmation"], "browser");
+    assert_eq!(
+        permissions["review_flags"],
+        json!(["--prepare", "--submit"])
+    );
+    assert!(!permissions["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["flag"] == "--id"));
     for name in [
         "ai budget-show",
         "ai budget-set",
@@ -172,6 +196,69 @@ fn command_registry_help_and_typo_contract() {
     let output = command(&home).args(["lsit", "--json"]).output().unwrap();
     assert!(String::from_utf8_lossy(&output.stderr).contains("coflow list"));
     error(output, 2, "UNKNOWN_COMMAND");
+}
+
+#[test]
+fn whoami_reads_current_scopes_and_identifies_limited_grants() {
+    let home = TempDir::new().unwrap();
+    let mut reads = 0;
+    let (server, worker) = serve(6, move |req| {
+        assert_eq!(req.method, "GET");
+        if req.path == "/api/v1/health" {
+            assert!(req.auth.is_none());
+            return (200, json!({"mode":"team"}));
+        }
+        assert_eq!(req.path, "/api/v1/meta");
+        reads += 1;
+        let mut info = meta();
+        if reads <= 2 {
+            assert_eq!(req.auth, Some(format!("Bearer {MANUAL}")));
+            info["grant_id"] = json!("");
+            if reads == 2 {
+                info["scopes"] = json!(["todos:read", "todos:write"]);
+            }
+        } else {
+            auth(&req);
+            info["todo_id"] = json!("todo-1");
+        }
+        (200, info)
+    });
+    for scopes in [json!(["todos:read"]), json!(["todos:read", "todos:write"])] {
+        let data = value(
+            command(&home)
+                .env("COFLOW_TOKEN", MANUAL)
+                .env("COFLOW_URL", &server)
+                .args(["whoami", "--json"])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(data["scopes"], scopes);
+        assert!(data.get("grant_id").is_none());
+        assert!(!data.to_string().contains(MANUAL));
+    }
+    let data = value(invoke(&home, &server, &["whoami"], true, ""));
+    assert_eq!(data["grant_id"], "grant-1");
+    assert_eq!(data["todo_id"], "todo-1");
+    worker.join().unwrap();
+}
+
+#[test]
+fn forbidden_distinguishes_scope_checks_from_record_access() {
+    let home = TempDir::new().unwrap();
+    let (server, worker) = serve(1, |req| {
+        auth(&req);
+        assert_eq!(req.path, "/api/v1/reports");
+        (403, json!({"error":"forbidden"}))
+    });
+    let out = invoke(&home, &server, &["list"], true, "");
+    let failure: Value = serde_json::from_slice(&out.stderr).unwrap();
+    let hint = failure["next_steps"][0].as_str().unwrap();
+    assert!(hint.contains("coflow whoami --json"));
+    assert!(hint.contains("coflow help list --json"));
+    assert!(hint.contains("record access"));
+    assert!(!hint.contains(TOKEN));
+    error(out, 4, "FORBIDDEN");
+    worker.join().unwrap();
 }
 
 #[test]
@@ -1132,4 +1219,254 @@ fn updater_opt_out_is_offline_and_does_not_touch_configuration() {
         .unwrap();
     error(unsafe_path, 2, "INVALID_FLAG");
     assert!(!home.path().join(".config").exists());
+}
+
+fn manual_meta() -> Value {
+    let mut identity = meta();
+    identity["agent_capabilities"] = json!(["token-permissions-v1", "cli-requests-v1"]);
+    identity["token_id"] = json!("1234567890abcdef1234567890abcdef");
+    identity["grant_id"] = json!("");
+    identity["scopes"] = json!(["todos:read", "reports:read", "todos:write"]);
+    identity
+}
+
+fn permission_command(identity: Value, args: &[&str], submit: bool) -> Output {
+    let home = TempDir::new().unwrap();
+    let (server, worker) = serve(2 + usize::from(submit), move |req| {
+        if req.path == "/api/v1/health" {
+            assert!(req.auth.is_none());
+            return (200, json!({"mode":"team", "version":"0.9.0"}));
+        }
+        assert_eq!(req.auth, Some(format!("Bearer {MANUAL}")));
+        if req.path == "/api/v1/meta" {
+            assert_eq!(req.method, "GET");
+            return (200, identity.clone());
+        }
+        assert!(submit);
+        assert_eq!(req.path, "/api/v1/cli/requests");
+        assert_eq!(req.method, "POST");
+        assert!(!req.body.contains(MANUAL));
+        let draft: Value = serde_json::from_str(&req.body).unwrap();
+        assert_eq!(draft["command"], "auth permissions");
+        assert_eq!(draft["method"], "PATCH");
+        assert_eq!(draft["path"], "/tokens/1234567890abcdef1234567890abcdef");
+        assert_eq!(draft["body"]["expected_scopes"], identity["scopes"]);
+        assert!(draft.get("review_url").is_none());
+        (
+            201,
+            json!({"command":draft["command"],"request_id":"00000000000000000000000000000001",
+              "status":"pending","expires_at":"2026-12-15T00:30:00Z","extra":MANUAL}),
+        )
+    });
+    let output = command(&home)
+        .env("COFLOW_URL", &server)
+        .env("COFLOW_TOKEN", MANUAL)
+        .args(["auth", "--json"])
+        .args(args)
+        .output()
+        .unwrap();
+    worker.join().unwrap();
+    for data in [&output.stdout, &output.stderr] {
+        assert!(!String::from_utf8_lossy(data).contains(MANUAL));
+    }
+    output
+}
+
+#[test]
+fn auth_check_reports_missing_scopes_without_permission_edit_support() {
+    let mut legacy = manual_meta();
+    legacy.as_object_mut().unwrap().remove("token_id");
+    legacy["agent_capabilities"] = json!([]);
+    let present = value(permission_command(
+        legacy.clone(),
+        &["check", "--scope", "todos:read todos:write"],
+        false,
+    ));
+    assert_eq!(present["ok"], true);
+    assert_eq!(present["missing_scopes"], json!([]));
+    let absent = permission_command(
+        legacy.clone(),
+        &[
+            "check",
+            "--scope",
+            "todos:read milestones:read milestones:write",
+        ],
+        false,
+    );
+    let body: Value = serde_json::from_slice(&absent.stderr).unwrap();
+    assert_eq!(body["team_id"], "team-1");
+    assert_eq!(body["user_id"], "user-1");
+    assert_eq!(body["ok"], false);
+    assert_eq!(
+        body["missing_scopes"],
+        json!(["milestones:read", "milestones:write"])
+    );
+    error(absent, 4, "MISSING_SCOPES");
+    error(
+        permission_command(
+            legacy,
+            &["permissions", "--submit", "--add", "milestones:read"],
+            false,
+        ),
+        1,
+        "CAPABILITY_UNAVAILABLE",
+    );
+}
+
+#[test]
+fn permission_review_uses_exact_live_scopes_and_private_fragment() {
+    for mode in ["--prepare", "--submit"] {
+        let tracked = mode == "--submit";
+        let mut draft = value(permission_command(
+            manual_meta(),
+            &[
+                "permissions",
+                mode,
+                "--add",
+                "milestones:read milestones:write milestones:read todos:read",
+                "--remove",
+                "todos:write",
+            ],
+            tracked,
+        ));
+        assert_eq!(
+            draft["body"],
+            json!({"expected_scopes":["todos:read","reports:read","todos:write"],
+            "scopes":["todos:read","reports:read","milestones:read","milestones:write"],"confirm_expansion":true})
+        );
+        if tracked {
+            let link = draft.as_object_mut().unwrap().remove("review_url").unwrap();
+            let url = url::Url::parse(link.as_str().unwrap()).unwrap();
+            assert_eq!(url.origin().ascii_serialization(), draft["server"]);
+            assert_eq!(url.path(), "/credentials");
+            assert_eq!(url.query(), Some("tab=review"));
+            let (key, data) = url::form_urlencoded::parse(url.fragment().unwrap().as_bytes())
+                .next()
+                .unwrap();
+            assert_eq!(key, "permissions");
+            assert_eq!(serde_json::from_str::<Value>(&data).unwrap(), draft);
+            assert_eq!(draft["status"], "pending");
+        } else {
+            assert!(draft.get("review_url").is_none() && draft.get("request_id").is_none());
+        }
+    }
+    let remove = value(permission_command(
+        manual_meta(),
+        &["permissions", "--remove", "todos:write", "--prepare"],
+        false,
+    ));
+    assert_eq!(remove["body"]["confirm_expansion"], false);
+    assert_eq!(
+        remove["body"]["scopes"],
+        json!(["todos:read", "reports:read"])
+    );
+    let unchanged = value(permission_command(
+        manual_meta(),
+        &["permissions", "--add", "todos:read", "--submit"],
+        false,
+    ));
+    assert_eq!(unchanged["status"], "unchanged");
+    assert!(unchanged.get("request_id").is_none());
+}
+
+#[test]
+fn permission_review_rejects_missing_dependencies_foreign_targets_and_device_grants() {
+    let home = TempDir::new().unwrap();
+    error(
+        invoke(
+            &home,
+            "http://127.0.0.1:1",
+            &["auth", "permissions", "--add", "context:read", "--prepare"],
+            false,
+            "",
+        ),
+        3,
+        "UNAUTHENTICATED",
+    );
+    error(
+        invoke(
+            &home,
+            "http://127.0.0.1:1",
+            &["auth", "permissions", "--add", "context:read"],
+            true,
+            "",
+        ),
+        6,
+        "BROWSER_CONFIRMATION_REQUIRED",
+    );
+    error(
+        invoke(
+            &home,
+            "http://127.0.0.1:1",
+            &[
+                "auth",
+                "permissions",
+                "--id",
+                "other",
+                "--add",
+                "context:read",
+                "--submit",
+            ],
+            true,
+            "",
+        ),
+        2,
+        "INVALID_FLAG",
+    );
+    let valid = ["permissions", "--add", "context:read", "--submit"];
+    error(permission_command(meta(), &valid, false), 4, "FORBIDDEN");
+    error(
+        permission_command(
+            manual_meta(),
+            &[
+                "permissions",
+                "--add",
+                "context:read",
+                "--submit",
+                "--space",
+                "other-team",
+            ],
+            false,
+        ),
+        1,
+        "IDENTITY_MISMATCH",
+    );
+    for args in [
+        vec!["permissions", "--submit", "--add", "milestones:write"],
+        vec!["permissions", "--submit", "--remove", "todos:read"],
+        vec![
+            "permissions",
+            "--submit",
+            "--remove",
+            "todos:read todos:write reports:read",
+        ],
+        vec![
+            "permissions",
+            "--submit",
+            "--add",
+            "todos:read",
+            "--remove",
+            "todos:read",
+        ],
+        vec!["permissions", "--submit", "--add", MANUAL],
+    ] {
+        error(
+            permission_command(manual_meta(), &args, false),
+            2,
+            "INVALID_FLAG",
+        );
+    }
+    for (key, invalid) in [
+        ("token_id", json!("../other")),
+        ("scopes", json!(["todos:read", MANUAL])),
+        ("current_user", json!("/home/private")),
+    ] {
+        let mut info = manual_meta();
+        info[key] = invalid;
+        error(
+            permission_command(info, &valid, false),
+            1,
+            "INVALID_RESPONSE",
+        );
+    }
 }

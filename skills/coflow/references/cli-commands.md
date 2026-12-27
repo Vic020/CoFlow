@@ -2,7 +2,7 @@
 
 <!-- Generated from apps/cli/commands.json. Run node scripts/sync-cli-reference.mjs. -->
 
-This table lists all 152 registered commands. See the [CLI guide](cli.md) for workflows and `coflow help COMMAND --json` for flags and examples in your installed version.
+This table lists all 154 registered commands. See the [CLI guide](cli.md) for workflows and `coflow help COMMAND --json` for flags and examples in your installed version.
 
 Commands marked Browser accept `--submit` for a tracked request or `--prepare` for a local draft. Review either in **Agent credentials → Review CLI request**. Device login and grant instead use a browser pairing code. Scope cells show the scopes declared for the command. Identity, workspace and object permissions still apply.
 
@@ -54,10 +54,12 @@ Commands marked Browser accept `--submit` for a tracked request or `--prepare` f
 | `coflow ai web-config-delete --id ID --file input.json` | Remove a web search configuration. | write · Browser | — |
 | `coflow ai web-config-list` | List web search configurations. | read · Browser | — |
 | `coflow ai web-config-verify --file input.json` | Check a draft web search configuration. | write · Browser | — |
+| `coflow auth check --scope SCOPES` | Check the current credential for missing permissions without requesting changes. | read | — |
 | `coflow auth grant --space TEAM_ID --todo TODO_ID [--days 1] [--scope SCOPES]` | Ask a person to allow this CLI to work on one task or one project's tasks. | write | — |
 | `coflow auth list` | List issued credentials in this space. | read · Browser | — |
 | `coflow auth login [--space TEAM_ID] [--days 7] [--scope SCOPES]` | Sign in to CoFlow from a browser, even when the CLI runs on another machine. | write | — |
 | `coflow auth logout` | Revoke this CLI login and remove its local credential. | write | — |
+| `coflow auth permissions [--add SCOPES] [--remove SCOPES]` | Ask the owner to review scope changes for the current manual token. | write · Browser | — |
 | `coflow auth revoke --id ID` | Revoke a credential from your account. | write · Browser | — |
 | `coflow auth status` | Check the saved CLI login online and see when it expires. | read | — |
 | `coflow calendar change --id EVENT_ID --file change.json` | Edit or archive a calendar node. | write | `calendar:read`, `calendar:write` |
@@ -156,7 +158,7 @@ Commands marked Browser accept `--submit` for a tracked request or `--prepare` f
 | `coflow update apply [--skill-dir DIRECTORY] [--json]` | Check now and install verified CLI and Skill updates. | local | — |
 | `coflow update check [--skill-dir DIRECTORY] [--json]` | Compare local CLI and Skill versions with the latest stable GitHub release. | read | — |
 | `coflow update sync [--skill-dir DIRECTORY] [--json]` | Register a user-level CoFlow Skill and run the daily update if due. | local | — |
-| `coflow whoami` | Check which user and space your credential belongs to. | read | — |
+| `coflow whoami` | Check your current user, space, granted scopes and access limits. | read | — |
 | `coflow workspace bind --server URL --space TEAM_ID` | Remember this server and space for commands run from this directory. | local | — |
 | `coflow workspace show` | Find the project, domain and member values you can use. | read | — |
 | `coflow workspace unbind` | Clear the server and space selected for this directory. | local | — |

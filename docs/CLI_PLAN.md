@@ -22,6 +22,26 @@ Go 对每次操作取用户现有权限、授权范围和对象规则的交集�
 
 删除或合并分类、批量改期、角色与权限变更等命令显示影响范围。高影响操作按服务端规则要求本人确认，即使在非交互模式也如此。当前确认结果显示在网页。Agent 可在有权限时重新查询被变更的记录。登录、授权和密钥轮换由本人完成，明文密钥只在签发流程按现有规则交付。
 
+### 核对和申请权限
+
+在有多套绑定时，每条命令明确指定空间。先运行 `coflow whoami --space TEAM_ID --json` 核对站点、账号与团队。以绑定已有任务到里程碑为例，先确认当前权限。
+
+```sh
+coflow auth check --space TEAM_ID --scope "milestones:read milestones:write todos:read" --json
+```
+
+若只缺里程碑权限，且本人同意为这份手动凭证增加权限，可发起以下申请。
+
+```sh
+coflow auth permissions --space TEAM_ID --add "milestones:read milestones:write" --submit
+coflow request status --space TEAM_ID --id REQUEST_ID --json
+```
+
+- `auth check` 读取当前范围，缺少权限时以非零状态退出。即使检查通过，具体对象仍按创建人、负责人和成员权限判断。
+- `auth permissions` 需要服务端支持 `token-permissions-v1`。用 `--remove` 指定收回项。用 `--prepare` 仅生成本地草稿。设备授权需要重新配对。
+- `--submit` 提交待审请求。由本人打开私有 `review_url`，核对团队、凭证名称和增减项。新增权限要勾选确认。链接中的申请内容仅供预览，请勿写入公共日志、简报或工单。
+- 收据成功后再运行一次 `auth check`，重新读取已有记录，按未完成项续接。拒绝、过期、凭证失效或范围冲突时，停止依赖该授权的写入。不同空间分别检查。
+
 ### 已实现的浏览器登录
 
 用 `COFLOW_URL` 指向 CoFlow 实例，例如本地团队模式的 `http://127.0.0.1:3103`。执行 `coflow auth login`。终端给出网页地址和配对码，在网页的 Agent 凭证页输入配对码，核对账号、空间、权限和有效期，再点击允许。默认只读，七天后失效。需要写入时用 `--scope "reports:read reports:write"` 明确提出。随后运行 `auth status` 或 `whoami` 核对。退出用 `auth logout`，也可通过网页凭证列表撤销。

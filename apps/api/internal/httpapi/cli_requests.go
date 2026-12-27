@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -41,6 +42,23 @@ type cliDraft struct {
 	Body    json.RawMessage `json:"body,omitempty"`
 	TeamID  string          `json:"team_id"`
 	UserID  string          `json:"user_id"`
+}
+
+const tokenPermissionsCommand = "auth permissions"
+
+func (d *cliDraft) decode(c *gin.Context) bool {
+	fields := map[string]any{
+		"command": &d.Command, "method": &d.Method, "path": &d.Path, "body": &d.Body,
+		"team_id": &d.TeamID, "user_id": &d.UserID, "server": new(string),
+	}
+	var requestID string
+	if c.Param("id") != "" {
+		// The reviewing browser can send the receipt metadata back on rejection.
+		fields["request_id"] = &requestID
+		fields["status"], fields["expires_at"], fields["review_url"] = new(string), new(string), new(string)
+	}
+	return decodeExactObject(http.MaxBytesReader(c.Writer, c.Request.Body, 128<<10), fields) &&
+		(requestID == "" || requestID == c.Param("id"))
 }
 
 // Validate what the browser will display, but never dispatch to an arbitrary
@@ -195,11 +213,13 @@ func registerCLIRequests(r *gin.RouterGroup, s *identity.Service) {
 	g.POST("", tokenOnly, func(c *gin.Context) {
 		p := principal(c)
 		var d cliDraft
-		if !decode(c, &d) {
+		if !d.decode(c) || d.UserID != p.UserID || d.TeamID != p.TeamID || !d.valid() {
+			fail(c, identity.Invalid("无效的 CLI 请求"))
 			return
 		}
-		if d.UserID != p.UserID || d.TeamID != p.TeamID || !d.valid() {
-			fail(c, identity.Invalid("无效的 CLI 请求"))
+		var edit tokenScopeEdit
+		if d.Command == tokenPermissionsCommand && (!edit.decode(bytes.NewReader(d.Body)) || edit.confirmExpansion == nil) {
+			fail(c, identity.Invalid("无效的凭证权限"))
 			return
 		}
 		hash, err := d.fingerprint()
@@ -214,7 +234,13 @@ func registerCLIRequests(r *gin.RouterGroup, s *identity.Service) {
 			return
 		}
 		defer tx.Rollback(ctx)
-		if _, err = tx.Exec(ctx, `SELECT id FROM agent_tokens WHERE id=$1 FOR UPDATE`, p.TokenID); err != nil {
+		if d.Command == tokenPermissionsCommand {
+			id := strings.TrimPrefix(d.Path, "/tokens/")
+			_, err = identity.CheckTokenScopeEdit(ctx, tx, p, id, edit.expected, edit.scopes, *edit.confirmExpansion)
+		} else {
+			_, err = tx.Exec(ctx, `SELECT id FROM agent_tokens WHERE id=$1 FOR UPDATE`, p.TokenID)
+		}
+		if err != nil {
 			fail(c, err)
 			return
 		}
@@ -249,11 +275,8 @@ func registerCLIRequests(r *gin.RouterGroup, s *identity.Service) {
 	})
 	g.POST("/:id/reject", sessionOnly, func(c *gin.Context) {
 		var d cliDraft
-		if !decode(c, &d) {
-			return
-		}
 		p := principal(c)
-		if !d.valid() || d.TeamID != p.TeamID || d.UserID != p.UserID {
+		if !d.decode(c) || !d.valid() || d.TeamID != p.TeamID || d.UserID != p.UserID {
 			fail(c, identity.Invalid("无效的 CLI 请求"))
 			return
 		}
@@ -267,6 +290,14 @@ func registerCLIRequests(r *gin.RouterGroup, s *identity.Service) {
 
 func claimCLIRequest(c *gin.Context, s *identity.Service, id string, d cliDraft, state string) error {
 	p := principal(c)
+	// Reject ambiguous fields before claiming the receipt, even if the last
+	// occurrence would match the approved request's fingerprint.
+	if d.Command == tokenPermissionsCommand {
+		var edit tokenScopeEdit
+		if !edit.decode(bytes.NewReader(d.Body)) {
+			return identity.Invalid("无效的凭证权限")
+		}
+	}
 	hash, err := d.fingerprint()
 	if err != nil {
 		return err

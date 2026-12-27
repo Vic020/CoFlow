@@ -31,6 +31,17 @@ coflow workspace show --space TEAM_ID
 - **Working in multiple spaces.** Use `space list` and `space use --space TEAM_ID` for saved logins, or `workspace bind --server URL --space TEAM_ID` to bind the current directory. `workspace unbind` removes that binding. Explicit `--server` or `COFLOW_URL` takes precedence over the directory binding. Pin the verified account with `COFLOW_EXPECT_USER` and pass `--space TEAM_ID` on team business commands. Confirm server, team, user and mode with `whoami` before doing work.
 - **Sign out.** Use `auth logout --space TEAM_ID` for your saved login. Use the current workspace's credential controls to review or revoke other grants.
 
+## Check and request permissions
+
+Prefer CLI operations over desktop automation. For each authorized space, pin its credential and expected user first. Use `coflow help COMMAND --json` to identify required scopes. For example, to check Milestone access and request a change only when authorized and needed, run the following steps separately.
+
+1. Run `coflow whoami --space TEAM_ID --json` and `coflow auth check --space TEAM_ID --scope "milestones:read milestones:write" --json`. The check works with CoFlow 0.9.0. Exit 4 with `MISSING_SCOPES` lists `missing_scopes` on stderr. If the check succeeds, object permissions, `project_id` and `todo_id` limits still apply.
+2. For an active manual token, check for `token-permissions-v1` and `cli-requests-v1`. Reuse a matching pending request for the same server, team, user, credential and change. Otherwise run `coflow auth permissions --space TEAM_ID --add "milestones:read milestones:write" --submit --json`. Use `--remove "milestones:write"` for an authorized reduction. An unchanged scope set returns `unchanged` without creating a request.
+3. Give the owner the **private** `review_url` to open. Leave approval to the owner. Its fragment contains the review draft and request ID. Keep it out of shared reports, logs and issues. The page previews the change. Only the owner can apply it, with explicit confirmation for additions affecting every copy of the token. To prepare a local draft instead, use `--prepare` and paste the JSON into **Agent credentials → Review CLI request**.
+4. For a tracked request, check `coflow request status --space TEAM_ID --id REQUEST_ID --json` using the original credential. Repeat step 1 after approval and verify any removals against the live scopes. On a conflict, reread permissions before proposing a revised change. Keep each space's requests and results separate.
+
+The CLI derives the current token ID and scope snapshot from `/meta`. It never adds dependencies automatically. Keep a read scope for reports, todos, milestones, calendar or context. Writes to todos, milestones, calendar, context and activity each require their matching read scope. On an older server without permission review, use the owner's [web options](installation.md#changing-agent-token-permissions) if available. Device grants require new pairing.
+
 ## Pick up work from Activity
 
 Check `coflow whoami --json` for the intended user, workspace, scopes and `activity-v1`. Browser login defaults and existing tokens keep their current scopes. Request only the scopes needed for this assignment. For example, to read task activity and manage personal follows in the approved workspace, use `coflow auth login --space TEAM_ID --scope "todos:read activity:read activity:write"`. A single-task or project grant stays limited to Todo.
@@ -142,7 +153,7 @@ Paste the draft into **Agent credentials → Review CLI request** or open that p
 
 ### Track a decision from the terminal
 
-On a team server advertising `cli-requests-v1`, use `--submit` in place of `--prepare` for a tracked draft. This sends the request to the selected server and returns a review URL, request ID, expiry and the original draft. Paste that JSON into the review page. Keep secret-bearing configuration local with `--prepare`. To promote a pending Context entry, read it first and supply all editable fields, `action: confirm`, `state: active`, `expected_revision` and a fresh `operation_id` with `context change --submit`.
+On a team server advertising `cli-requests-v1`, use `--submit` in place of `--prepare` for a tracked draft. This sends the request to the selected server and returns a review URL, request ID, expiry and the original draft. For `auth permissions` the private link opens the preview directly. For other commands paste the JSON into the review page. Keep secret-bearing configuration local with `--prepare`. To promote a pending Context entry, read it first and supply all editable fields, `action: confirm`, `state: active`, `expected_revision` and a fresh `operation_id` with `context change --submit`.
 
 ```sh
 coflow calendar reschedule --file changes.json --submit --json

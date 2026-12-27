@@ -1,6 +1,7 @@
 mod actions;
 mod auth;
 mod client;
+mod permissions;
 mod settings;
 mod skill_update;
 mod update;
@@ -34,6 +35,7 @@ struct Failure {
     steps: Vec<String>,
     status: Option<u16>,
     retry_after: u64,
+    scope_check: Option<Box<Value>>,
 }
 impl Failure {
     fn new(code: &'static str, message: impl Into<String>) -> Self {
@@ -43,6 +45,7 @@ impl Failure {
             steps: vec![],
             status: None,
             retry_after: 0,
+            scope_check: None,
         }
     }
     fn hint(mut self, step: impl Into<String>) -> Self {
@@ -54,7 +57,7 @@ impl Failure {
             "INVALID_FLAG" | "UNKNOWN_COMMAND" | "MISSING_FLAG" | "MISSING_VALUE"
             | "INVALID_JSON" | "INVALID_ID" | "INVALID_PAYLOAD" => 2,
             "UNAUTHENTICATED" => 3,
-            "FORBIDDEN" => 4,
+            "FORBIDDEN" | "MISSING_SCOPES" => 4,
             "CONFLICT" => 5,
             "BROWSER_CONFIRMATION_REQUIRED" => 6,
             "NETWORK_ERROR" => 7,
@@ -219,7 +222,7 @@ fn help(topic: &str, commands: &Commands, machine: bool) -> Result<()> {
             if command.browser {
                 println!("  --submit registers a tracked browser request. --prepare only prints a local draft.");
             }
-            if command.effect == "write" {
+            if command.effect == "write" && (!command.browser || command.direct) {
                 println!("  This command changes saved CoFlow data.");
             }
             if let Some(recovery) = &command.recovery {
@@ -325,11 +328,17 @@ fn main() {
     }
     let machine = globals.iter().any(|flag| flag == "--json");
     if let Err(error) = run(&words, &globals, &commands, machine) {
+        let exit = error.exit_code();
         if machine {
             let mut value =
                 json!({"code":error.code,"message":error.message,"next_steps":error.steps});
             if let Some(status) = error.status {
                 value["http_status"] = json!(status);
+            }
+            if let Some(check) = error.scope_check {
+                if let Value::Object(fields) = *check {
+                    value.as_object_mut().unwrap().extend(fields);
+                }
             }
             eprintln!("{value}");
         } else {
@@ -338,7 +347,7 @@ fn main() {
                 eprintln!("{step}");
             }
         }
-        std::process::exit(error.exit_code());
+        std::process::exit(exit);
     }
 }
 
@@ -393,7 +402,7 @@ fn run(words: &[String], globals: &[String], commands: &Commands, machine: bool)
         has("--submit"),
         has("--non-interactive"),
     )?;
-    if !has("--prepare") {
+    if !has("--prepare") && name != "auth check" {
         update::automatic(machine || has("--non-interactive"));
     }
     Ok(())
@@ -432,10 +441,11 @@ fn require_capability(meta: &Value, capability: &str) -> Result<()> {
         return Ok(());
     }
     let hint = match capability {
-        "milestones-v1" => "Use a team server supporting milestones-v1 and request explicit milestone scopes.",
+        "milestones-v1" => "Use a team server supporting milestones-v1. Check server features with coflow whoami --json.",
         "activity-v1" => "Use Activity in the browser or upgrade the server. Older inbox commands support --prepare.",
         "ai-review-v1" => "Upgrade the team server before preparing a budget or MCP OAuth request.",
         "cli-requests-v1" => "Use --prepare for a local draft. Tracked requests require a server with cli-requests-v1.",
+        "token-permissions-v1" => "Use coflow auth check to verify scopes. The team server needs an upgrade for permission requests. The owner can check Agent credentials → My credentials in the browser.",
         _ => "Read the task directly with coflow todo show --id TODO_ID.",
     };
     Err(Failure::new(
@@ -508,6 +518,7 @@ fn business(
         "handoff read" => Some("context-v1"),
         "handoff changes" => Some("changes-v1"),
         "request status" => Some("cli-requests-v1"),
+        "auth permissions" => Some("token-permissions-v1"),
         _ if name.starts_with("milestone ")
             || name == "calendar list"
                 && (args.contains_key("--milestone")
@@ -575,6 +586,10 @@ fn business(
         print(&auth::run(&api, args, non_interactive)?);
         return Ok(());
     }
+    if name == "auth permissions" && token.is_none() {
+        return Err(Failure::new("UNAUTHENTICATED", "This review needs an active manual token.")
+            .hint("Use the verified private COFLOW_TOKEN for this account and space. Device grants require new pairing."));
+    }
     if space.is_some() && token.is_none() {
         return Err(Failure::new(
             "SPACE_NOT_LOGGED_IN",
@@ -604,7 +619,7 @@ fn business(
                 .and_then(|saved| saved.data["user_id"].as_str())
         });
     let mut meta = Value::Null;
-    if name == "whoami"
+    if matches!(name, "whoami" | "auth check")
         || name == "workspace bind"
         || review
         || expect_team.is_some()
@@ -612,6 +627,7 @@ fn business(
         || capability.is_some()
     {
         if (review
+            || name == "auth check"
             || name == "workspace bind"
             || matches!(
                 capability,
@@ -635,6 +651,14 @@ fn business(
         meta = api.get("/meta", token)?;
         identity(&meta, expect_team, expect_user)?;
         match name {
+            "auth check" => {
+                print(&permissions::check(args, &meta)?);
+                return Ok(());
+            }
+            "auth permissions" if saved.is_some() || permissions::device(&meta) => {
+                return Err(Failure::new("FORBIDDEN", "Only an active manual token can request permission changes.")
+                    .hint("Device grants require new pairing with coflow auth login or coflow auth grant."));
+            }
             "whoami" => {
                 let mut result = json!({"server":server,"version":health["version"],"mode":meta["mode"],
                     "user_id":meta["current_user"],"team":meta["team"],"role":meta["role"],
@@ -647,6 +671,12 @@ fn business(
                         if let Some(value) = saved.data.get(key) {
                             result[key] = value.clone();
                         }
+                    }
+                }
+                // The server also reports limits for a device grant supplied via COFLOW_TOKEN.
+                for key in ["grant_id", "project_id", "todo_id"] {
+                    if let Some(id) = meta[key].as_str().filter(|id| !id.is_empty()) {
+                        result[key] = json!(id);
                     }
                 }
                 print(&result);
@@ -684,7 +714,23 @@ fn business(
     if submit {
         require_capability(&meta, "cli-requests-v1")?;
     }
-    let (mut path, route_params) = route(command.path.as_deref().expect("command path"), args)?;
+    let template = command.path.as_deref().expect("command path");
+    let ((mut path, route_params), body) = if name == "auth permissions" {
+        let Some((id, change)) = permissions::change(args, &meta, &target)? else {
+            print(&json!({"status":"unchanged","team_id":meta["team"]["id"],
+                "user_id":meta["current_user"],"scopes":meta["scopes"]}));
+            return Ok(());
+        };
+        (
+            route(template, &Args::from([("--id".into(), id)]))?,
+            Some(change),
+        )
+    } else {
+        (
+            route(template, args)?,
+            actions::body(name, command, args, review)?,
+        )
+    };
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     for (flag, value) in args {
         if command.method.as_deref().unwrap_or("GET") == "GET"
@@ -745,7 +791,6 @@ fn business(
         path.push('?');
         path.push_str(&query);
     }
-    let body = actions::body(name, command, args, review)?;
     if let ("report upsert", Some(report)) = (name, &body) {
         if actions::conditional_report(report)? {
             // The legacy endpoint can ignore new fields. Never retry there.
@@ -796,7 +841,14 @@ fn business(
             for key in ["request_id", "status", "expires_at"] {
                 draft[key] = receipt[key].clone();
             }
-            draft["review_url"] = json!(format!("{server}/credentials?tab=review"));
+            let mut review_url = format!("{server}/credentials?tab=review");
+            if name == "auth permissions" {
+                let fragment: String =
+                    url::form_urlencoded::byte_serialize(draft.to_string().as_bytes()).collect();
+                review_url.push_str("#permissions=");
+                review_url.push_str(&fragment);
+            }
+            draft["review_url"] = json!(review_url);
         }
         print(&draft);
     } else {

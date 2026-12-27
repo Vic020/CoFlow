@@ -45,12 +45,12 @@
   "whoami": {
     "path": "/meta",
     "usage": "coflow whoami",
-    "description": "Check which user and space your credential belongs to.",
+    "description": "Check your current user, space, granted scopes and access limits.",
     "scopes": [],
     "flags": [],
     "required": [],
     "effect": "read",
-    "details": "Team mode needs one module read permission. This shows the current role and server features. Check the user and space before making changes."
+    "details": "Team mode needs one module read permission. Compare live scopes with coflow help COMMAND --json or run coflow auth check --scope SCOPES --json. Record permissions and project or task limits still apply.\nThe owner of an active manual token can use Agent credentials → My credentials → Edit permissions in the current team. For browser review from the CLI, see coflow help auth permissions. Added permissions require confirmation and affect all copies of that token. The secret and expiry stay the same.\nExpired or revoked tokens cannot be edited. Device grants require new pairing to change access. Run coflow whoami --json again to verify access."
   },
   "workspace show": {
     "path": "/meta",
@@ -2291,6 +2291,35 @@
     "browser": true,
     "details": "Print a review request with --prepare. Open Agent credentials in CoFlow, paste the request and confirm it with your browser login."
   },
+  "auth check": {
+    "path": "/meta",
+    "usage": "coflow auth check --scope SCOPES",
+    "description": "Check the current credential for missing permissions without requesting changes.",
+    "flags": [
+      "--scope"
+    ],
+    "required": [
+      "--scope"
+    ],
+    "effect": "read",
+    "scopes": [],
+    "details": "Try coflow auth check --scope \"milestones:read milestones:write\" --json. Reads current scopes from /meta, including on CoFlow 0.9.0. Missing scopes return exit 4 and missing_scopes on stderr with --json. Record and project limits still apply."
+  },
+  "auth permissions": {
+    "method": "PATCH",
+    "path": "/tokens/{id}",
+    "usage": "coflow auth permissions [--add SCOPES] [--remove SCOPES]",
+    "description": "Ask the owner to review scope changes for the current manual token.",
+    "flags": [
+      "--add",
+      "--remove"
+    ],
+    "required": [],
+    "effect": "write",
+    "scopes": [],
+    "browser": true,
+    "details": "Requires token-permissions-v1. Try coflow auth permissions --add \"milestones:read milestones:write\" --submit. Open the private review_url and check the account, team and changes. Use --prepare for a local draft. Only the signed-in owner can confirm. Changes affect all copies of this token. Device grants require new pairing.\nUse space-separated scopes. Keep at least one of reports:read, todos:read, milestones:read, calendar:read or context:read. Each of todos, milestones, calendar, context and activity requires its own read scope for write access. Also supported: reports:write and comments:write.\nCheck each space separately. Verify with coflow auth check --scope \"milestones:read milestones:write\" --json."
+  },
   "auth login": {
     "usage": "coflow auth login [--space TEAM_ID] [--days 7] [--scope SCOPES]",
     "description": "Sign in to CoFlow from a browser, even when the CLI runs on another machine.",
@@ -2302,7 +2331,7 @@
     "required": [],
     "effect": "write",
     "scopes": [],
-    "details": "Use COFLOW_URL for your CoFlow address. Run this from a private terminal. Open the printed page, enter the short code and check the account and space before you allow access. Default access is read-only for seven days. For explicit write access, try --scope \"reports:read reports:write\". Access can last 1 to 30 days."
+    "details": "Use COFLOW_URL for your CoFlow address. Run this from a private terminal. Open the printed page, enter the short code and check the account and space before you allow access. Default access is read-only for seven days. For explicit write access, try --scope \"reports:read reports:write\". Access can last 1 to 30 days. Changing device scopes requires new pairing. Verify with coflow whoami --json."
   },
   "space list": {
     "usage": "coflow space list",
@@ -2338,7 +2367,7 @@
     ],
     "effect": "write",
     "scopes": [],
-    "details": "Choose --todo TODO_ID or --project PROJECT_ID. Default is read-only for one day. Ask for --scope \"todos:read todos:write\" to edit allowed task fields. Keep this login under the Agent's own OS account."
+    "details": "Choose --todo TODO_ID or --project PROJECT_ID. Default is read-only for one day. Ask for --scope \"todos:read todos:write\" to edit allowed task fields. Keep this login under the Agent's own OS account. Changing device scopes requires new pairing. Verify the task or project limit with coflow whoami --json."
   },
   "auth logout": {
     "usage": "coflow auth logout",

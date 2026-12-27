@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { parsePermissionLink } from "../apps/web/lib/cli-browser-operation.ts";
+import { hasBusinessRead, permissionModules, permissionReview, scopeChanges, toggleScope } from "../apps/web/lib/credential-scopes.ts";
 import {
   reportPrompt,
   credentialFilePath,
@@ -321,4 +323,68 @@ test("Agent and offline draft payloads exclude server-owned fields and demo refe
       !demo.includes("COFLOW_TOKEN") &&
       !demo.includes(".token"),
   );
+});
+
+test("credential scope changes follow write dependencies without mutating the saved snapshot", () => {
+  const original = ["reports:read"];
+  for (const module of permissionModules) {
+    if (!("writeNeedsRead" in module)) continue;
+    const expanded = toggleScope(original, module, "write", true);
+    assert.deepEqual(scopeChanges(original, expanded), {
+      added: [module.read, module.write], removed: [], changed: true,
+    });
+    assert.deepEqual(toggleScope(expanded, module, "read", false), original);
+    assert.deepEqual(toggleScope(expanded, module, "write", false), [...original, module.read]);
+    assert.deepEqual(toggleScope(expanded, module, "write", true), expanded);
+  }
+  assert.deepEqual(original, ["reports:read"]);
+});
+
+test("scope edits require a business read and compare grants independent of order", () => {
+  assert.equal(hasBusinessRead(["comments:write", "activity:read", "reports:write"]), false);
+  assert.equal(hasBusinessRead(["milestones:read"]), true);
+  assert.equal(scopeChanges(["todos:read", "reports:read"], ["reports:read", "todos:read"]).changed, false);
+  assert.deepEqual(scopeChanges(["todos:read", "reports:read"], ["reports:read", "reports:write"]), {
+    added: ["reports:write"], removed: ["todos:read"], changed: true,
+  });
+});
+
+test("permission review recomputes exact changes and rejects ambiguous drafts", () => {
+  const id = "a".repeat(32);
+  const path = "/tokens/" + id;
+  const request = {
+    expected_scopes: ["todos:read", "todos:write"],
+    scopes: ["todos:read", "milestones:read"],
+    confirm_expansion: true,
+  };
+  assert.deepEqual(permissionReview(path, request), {
+    id, expected: request.expected_scopes, added: ["milestones:read"], removed: ["todos:write"],
+  });
+  assert.deepEqual(permissionReview(path, { ...request, scopes: ["todos:read"], confirm_expansion: false }).added, []);
+  for (const invalid of [
+    { confirm_expansion: false }, { expected_scopes: [] }, { scopes: ["todos:read", "todos:read"] },
+    { scopes: ["todos:read", "context:write"] }, { scopes: ["todos:read", "invalid:read"] },
+    { scopes: request.expected_scopes }, { confirmation: true },
+  ]) assert.throws(() => permissionReview(path, { ...request, ...invalid }));
+  assert.throws(() => permissionReview(path + "?extra", request));
+  assert.throws(() => permissionReview("/tokens/other", request));
+});
+
+test("CLI permission links only preview same-site tracked permission requests", () => {
+  const server = "https://coflow.example";
+  const draft = {
+    command: "auth permissions", method: "PATCH", path: "/tokens/" + "b".repeat(32),
+    server, team_id: "team", user_id: "user", request_id: "c".repeat(32),
+    expires_at: "2030-03-02T08:30:00Z", status: "pending",
+    body: { expected_scopes: ["todos:read"], scopes: ["todos:read", "todos:write"], confirm_expansion: true },
+  };
+  const link = (patch) => "#permissions=" + encodeURIComponent(JSON.stringify({ ...draft, ...patch })).replaceAll("%20", "+");
+  const parsed = parsePermissionLink(link({}), server);
+  assert.deepEqual(permissionReview(parsed.path, parsed.body).added, ["todos:write"]);
+  assert.throws(() => parsePermissionLink(link({}), "https://elsewhere.example"));
+  for (const patch of [
+    { command: "auth login" }, { method: "DELETE" }, { path: "/tokens/x/other" },
+    { request_id: undefined }, { status: "rejected" }, { server: server + "/other" },
+  ]) assert.throws(() => parsePermissionLink(link(patch), server));
+  assert.throws(() => parsePermissionLink(link({}) + "&permissions=another", server));
 });

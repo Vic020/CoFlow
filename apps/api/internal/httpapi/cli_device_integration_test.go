@@ -77,6 +77,22 @@ func TestCLIDeviceAuthorization(t *testing.T) {
 	}
 	poll(device, "expired_token", 400)
 	cli := &authClient{t: t, h: h, token: out["access_token"].(string)}
+	assertDeviceCannotEdit := func() {
+		t.Helper()
+		meta := cli.call("GET", "/api/v1/meta", nil, 200)
+		if meta["token_id"] != nil || meta["grant_id"] != out["grant_id"] {
+			t.Fatal("device grant presented as a personal token")
+		}
+		cli.call("POST", "/api/v1/cli/requests", map[string]any{
+			"command": "auth permissions", "method": "PATCH", "path": "/tokens/" + out["grant_id"].(string),
+			"user_id": out["user_id"], "team_id": out["team_id"],
+			"body": map[string]any{"expected_scopes": meta["scopes"], "scopes": []string{"reports:read"}, "confirm_expansion": true},
+		}, 403)
+	}
+	assertDeviceCannotEdit()
+	owner.call("PATCH", "/api/v1/tokens/"+out["grant_id"].(string), map[string]any{
+		"expected_scopes": []string{"todos:read"}, "scopes": []string{"reports:read"}, "confirm_expansion": true,
+	}, 403)
 	cli.call("GET", "/api/v1/todos", nil, 200)
 	cli.call("GET", "/api/v1/reports", nil, 403)
 	cli.call("POST", "/api/v1/cli/device/review", map[string]any{"code": code}, 403)
@@ -105,6 +121,10 @@ func TestCLIDeviceAuthorization(t *testing.T) {
 	decision(code, scoped, true, 200)
 	out = poll(device, "", 200)
 	cli.token = out["access_token"].(string)
+	assertDeviceCannotEdit()
+	owner.call("PATCH", "/api/v1/tokens/"+out["grant_id"].(string), map[string]any{
+		"expected_scopes": []string{"todos:read", "todos:write"}, "scopes": []string{"todos:read"},
+	}, 403)
 	items := cli.call("GET", "/api/v1/todos", nil, 200)["items"].([]any)
 	if len(items) != 1 || items[0].(map[string]any)["id"] != task["id"] {
 		t.Fatal("task scope was not enforced on list")

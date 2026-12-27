@@ -6,7 +6,7 @@
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 <p align="center"><a href="https://vic020.github.io/CoFlow/">Timeline demo ↗</a> · <a href="https://vic020.github.io/CoFlow/todo/">Todo demo ↗</a> · <a href="https://vic020.github.io/CoFlow/docs/">Docs demo ↗</a> · Synthetic data, no sign-in required</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.0-087354" alt="Version 0.9.0" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.1-087354" alt="Version 0.9.1" /></a>
   <img src="https://img.shields.io/badge/status-early_self_hosted-e5a53e" alt="Early self-hosted release" />
 </p>
 <p align="center">
@@ -54,7 +54,9 @@ Work moves faster, while results spread across more chats, terminals, and tools.
 
 **CoFlow is that shared delivery hall for the Agent era.** Agents report progress, links, and blockers to a common Timeline. People review the important updates, discuss results, and send feedback back to their Agents. AI keeps work moving; people stay focused on what matters.
 
-> **Current version: 0.9.0.**
+> **Current version: 0.9.1.**
+
+Edit a manual Agent token’s permissions without replacing its key or changing its expiry date. Use `coflow auth check` to identify missing permissions and `coflow auth permissions` to prepare a request for the owner to review in the browser. All copies use the new permissions on their next request.
 
 [AI settings](docs/ASSISTANT_NEXT_STEPS.md) now support browser OAuth for read-only remote MCP connections and a monthly request limit per shared team model configuration. Administrators set limits and members can see usage. Personal configurations use no team quota. The [CLI and Skill](skills/coflow/references/cli.md#team-model-budgets-and-mcp-oauth) can prepare either operation for browser review.
 
@@ -179,7 +181,7 @@ curl --disable -fsSL --proto '=https' --proto-redir '=https' https://raw.githubu
 
 Starting with 0.8.3, the official installer enables daily CLI and Skill updates on use. Run the new installer once to migrate an older CLI. [Recognized user-level Skills](skills/coflow/references/installation.md#updating-an-existing-installation) update as a bundle. Cargo builds and custom copies stay untouched. Use `coflow update check --json` to compare versions and `coflow update apply` to install available updates manually. Set `COFLOW_AUTO_UPDATE=0` to disable automatic updates.
 
-[Version 0.9.0 release notes](docs/releases/v0.9.0.md)
+[Version 0.9.1 release notes](docs/releases/v0.9.1.md)
 
 ## Agent integration
 
@@ -197,7 +199,7 @@ Install one CoFlow Skill for reporting, Todo and available Calendar operations; 
 
 Reporting concrete work through the enhanced Skill also reconciles its Todo records: reuse or create tasks for work in progress, confirmed future work and finished work, then link the report. Repeated progress updates reuse the same tasks; delivery awaiting acceptance stays under review. This is a client workflow, with explicit report-only and missing-access handling; the API does not create tasks automatically.
 
-CoFlow Skill **v1.9.0** has been versioned independently of the app since 1.0.0. Its stable `metadata.version` covers the entry and all linked references. Patch versions contain fixes, minor versions add compatible features, and major versions introduce breaking changes to workflows or configuration. An app release alone leaves the Skill version unchanged. When updating a custom installation, replace the whole bundle and retain the project binding and credentials.
+CoFlow Skill **v1.10.0** has been versioned independently of the app since 1.0.0. Its stable `metadata.version` covers the entry and all linked references. Patch versions contain fixes, minor versions add compatible features, and major versions introduce breaking changes to workflows or configuration. An app release alone leaves the Skill version unchanged. When updating a custom installation, replace the whole bundle and retain the project binding and credentials.
 
 [Agent Skill](skills/coflow/SKILL.md) · [CLI guide](skills/coflow/references/cli.md) · [OpenAPI](docs/openapi.yaml) · [Example report](docs/example-report.json) · [User guide](https://github.com/Vic020/CoFlow/wiki)
 

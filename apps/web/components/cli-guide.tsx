@@ -188,6 +188,16 @@ export function CLIGuide() {
                 </div>
                 <div>
                   <Terminal size={16} />
+                  <code>coflow auth check --scope milestones:read</code>
+                  <span>{t("检查当前凭证能否读取里程碑")}</span>
+                </div>
+                <div>
+                  <Terminal size={16} />
+                  <code>coflow help auth permissions</code>
+                  <span>{t("查看如何申请调整权限")}</span>
+                </div>
+                <div>
+                  <Terminal size={16} />
                   <code>coflow help report upsert</code>
                   <span>{t("查看上报示例和权限要求")}</span>
                 </div>

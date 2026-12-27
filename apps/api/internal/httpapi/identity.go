@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"github.com/gin-gonic/gin"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -101,6 +103,42 @@ func sessionOnly(c *gin.Context) {
 	}
 	c.Next()
 }
+
+type tokenScopeEdit struct {
+	scopes, expected []string
+	confirmExpansion *bool
+}
+
+func (v *tokenScopeEdit) decode(r io.Reader) bool {
+	return decodeExactObject(r, map[string]any{
+		"scopes": &v.scopes, "expected_scopes": &v.expected, "confirm_expansion": &v.confirmExpansion,
+	}) && v.expected != nil && v.scopes != nil
+}
+
+// Read one object with exact, non-repeated keys before building a fingerprint
+// or applying permissions. encoding/json normally merges duplicate keys.
+func decodeExactObject(r io.Reader, fields map[string]any) bool {
+	d := json.NewDecoder(r)
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return false
+	}
+	for d.More() {
+		key, err := d.Token()
+		name, ok := key.(string)
+		target := fields[name]
+		if err != nil || !ok || target == nil {
+			return false
+		}
+		delete(fields, name)
+		var raw json.RawMessage
+		if d.Decode(&raw) != nil || string(raw) == "null" || json.Unmarshal(raw, target) != nil {
+			return false
+		}
+	}
+	end, err := d.Token()
+	return err == nil && end == json.Delim('}') && d.Decode(new(any)) == io.EOF
+}
+
 func setSession(c *gin.Context, raw string, secure bool) {
 	c.SetSameSite(http.SameSiteLaxMode)
 	c.SetCookie(sessionCookie, raw, 7*24*3600, "/", "", secure, true)
@@ -411,6 +449,21 @@ func registerIdentity(r *gin.Engine, cfg Config) {
 			return
 		}
 		c.JSON(201, row)
+	})
+	own.PATCH("/tokens/:id", func(c *gin.Context) {
+		var v tokenScopeEdit
+		if !v.decode(http.MaxBytesReader(c.Writer, c.Request.Body, 128<<10)) {
+			fail(c, identity.Invalid("无效的凭证权限"))
+			return
+		}
+		id := c.Param("id")
+		confirmed := v.confirmExpansion != nil && *v.confirmExpansion
+		scopes, err := s.UpdateTokenScopes(c.Request.Context(), principal(c), id, v.expected, v.scopes, confirmed)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(200, gin.H{"id": id, "scopes": scopes})
 	})
 	own.DELETE("/tokens/:id", func(c *gin.Context) {
 		if err := s.RevokeToken(c.Request.Context(), principal(c), c.Param("id")); err != nil {

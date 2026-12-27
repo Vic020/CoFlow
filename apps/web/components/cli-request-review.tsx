@@ -1,40 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { permissionModules, permissionReview, scopeChanges } from "@/lib/credential-scopes";
+import { isActiveAgentToken } from "@/lib/report-prompt";
 import { cliAIPreview, cliReceipt, cliReviewJSON, type CLIReceipt } from "@/lib/cli-ai-review";
-import { browserOperation } from "@/lib/cli-browser-operation";
+import { parseRequest, parsePermissionLink } from "@/lib/cli-browser-operation";
 import { useAuth } from "./auth-gate";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
 import { request } from "@/lib/types";
-
-type CLIRequest = {
-  command: string;
-  method: string;
-  path: string;
-  server: string;
-  team_id: string;
-  user_id: string;
-  request_id?: string;
-  expires_at?: string;
-  body?: Record<string, unknown>;
-};
-
-function parseRequest(input: string): CLIRequest {
-  const value = JSON.parse(input);
-  if (!value || typeof value.command !== "string" || !browserOperation(value.command, value.method, value.path)
-    || (("request_id" in value || "status" in value || "expires_at" in value)
-      && (typeof value.request_id !== "string" || !/^[0-9a-f]{32}$/.test(value.request_id)
-        || value.status !== "pending" || typeof value.expires_at !== "string" || !Number.isFinite(Date.parse(value.expires_at))))
-    || typeof value.server !== "string" || !value.team_id || !value.user_id
-    || (value.body !== undefined && (!value.body || typeof value.body !== "object" || Array.isArray(value.body)))) {
-    throw new Error();
-  }
-  const server = new URL(value.server);
-  if (server.origin !== window.location.origin || server.username || server.password
-    || server.pathname !== "/" || server.search || server.hash) throw new Error();
-  return value;
-}
 
 function Receipt({ result }: { result: CLIReceipt }) {
   const { t, date } = useI18n();
@@ -75,15 +49,47 @@ function Receipt({ result }: { result: CLIReceipt }) {
   );
 }
 
-export function CLIRequestReview() {
+type Credential = {
+  id: string; name: string; prefix: string; scopes: string[];
+  revoked_at: string | null; expires_at: string | null;
+};
+
+function readReview(review: ReturnType<typeof parseRequest>) {
+  const changes = review.command === "auth permissions" ? permissionReview(review.path, review.body) : undefined;
+  return { review, changes, preview: cliAIPreview(review.command, review.body) };
+}
+
+function ChangedScopes({ label, scopes }: { label: string; scopes: string[] }) {
+  const { t } = useI18n();
+  if (!scopes.length) return null;
+  return (
+    <div className="credential-scope-list">
+      <strong>{label}</strong>
+      {scopes.map((scope) => {
+        const module = permissionModules.find((m) => m.read === scope || m.write === scope)!;
+        return <span key={scope} title={scope}>{t("{module} · {action}", {
+          module: t(module.label), action: scope === module.read ? t("读取") : t("写入"),
+        })}</span>;
+      })}
+    </div>
+  );
+}
+
+export function CLIRequestReview({ tokens, loading, onRefresh }: {
+  tokens: Credential[]; loading: boolean; onRefresh: () => Promise<void>;
+}) {
   const { t, date } = useI18n();
   const { me } = useAuth();
   const [input, setInput] = useState("");
-  const [pending, setPending] = useState<{
-    review: CLIRequest;
-    preview: ReturnType<typeof cliAIPreview>;
-  }>();
-  const { review, preview } = pending || {};
+  const [pending, setPending] = useState<ReturnType<typeof readReview>>();
+  const [confirmed, setConfirmed] = useState(false);
+  const { review, preview, changes } = pending || {};
+  const token = changes && tokens.find((item) => item.id === changes.id);
+  const invalid = !changes || loading ? "" :
+    !token || !isActiveAgentToken(token) ? "凭证不存在或已失效" :
+    token.prefix.startsWith("cf_cli_") ? "CLI 设备授权请重新登录后调整权限" :
+    scopeChanges(changes.expected, token.scopes).changed ? "凭证权限已变更，请刷新后重试" : "";
+  const locked = changes && (loading || !!invalid || (changes.added.length > 0 && !confirmed));
   const [result, setResult] = useState<CLIReceipt>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -95,8 +101,29 @@ export function CLIRequestReview() {
     : review?.command === "ai mcp-create" && review.body?.scope === "team"
       ? "仅管理员可管理团队连接" : "";
 
+  useEffect(() => {
+    function readLink() {
+      const hash = window.location.hash;
+      if (!hash.startsWith("#permissions=")) return;
+      setPending(undefined);
+      setConfirmed(false);
+      setResult(undefined);
+      setInput("");
+      setError("");
+      try {
+        setPending(readReview(parsePermissionLink(hash, window.location.origin)));
+      } catch {
+        setError("无法识别这份请求。请检查是否来自当前站点的 CoFlow CLI。");
+      }
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    }
+    readLink();
+    window.addEventListener("hashchange", readLink);
+    return () => window.removeEventListener("hashchange", readLink);
+  }, []);
+
   async function confirm(reject = false) {
-    if (!review || !matches || busy || (reject ? !review.request_id : !!restricted)) return;
+    if (!review || !matches || busy || (reject ? !review.request_id : !!restricted || locked)) return;
     setBusy(true);
     setResult(undefined);
     setError("");
@@ -116,7 +143,9 @@ export function CLIRequestReview() {
           });
       setResult(reject
         ? { message: "请求已拒绝" }
+        : changes ? { message: "权限已保存" }
         : cliReceipt(review.command, response, (url) => window.location.assign(url)));
+      if (changes && !reject) void onRefresh();
       setPending(undefined);
       setInput("");
     } catch (e) {
@@ -131,17 +160,17 @@ export function CLIRequestReview() {
 
   return (
     <>
-      <form className="token-form" onSubmit={(event) => {
+      <form className="token-form" hidden={!!changes} onSubmit={(event) => {
         event.preventDefault();
         if (busy) return;
         setPending(undefined);
         setError("");
         setResult(undefined);
         try {
-          const review = parseRequest(input);
-          const preview = cliAIPreview(review.command, review.body);
-          setPending({ review, preview });
-          if (preview || review.command.startsWith("ai ")) setInput("");
+          const next = readReview(parseRequest(input, window.location.origin));
+          setConfirmed(false);
+          setPending(next);
+          if (next.changes || next.preview || next.review.command.startsWith("ai ")) setInput("");
         } catch {
           if (/secret|password|credential|token|api_key|authorization/i.test(input)) setInput("");
           setError("无法识别这份请求。请检查是否来自当前站点的 CoFlow CLI。");
@@ -176,17 +205,36 @@ export function CLIRequestReview() {
             </div>
           )}
           <p>{t("账号与空间")} · {me?.user.name} · {team?.name}</p>
-          <p>{review.command} · {review.method} {review.path}</p>
+          {changes ? (
+            <div className="cli-ai-summary">
+              <strong>{t("编辑权限")}{matches && token && <> · {token.name} · {token.prefix}…</>}</strong>
+              <ChangedScopes label={t("新增权限")} scopes={changes.added} />
+              <ChangedScopes label={t("移除权限")} scopes={changes.removed} />
+              {matches && invalid && <p role="alert" className="error-text">{t(invalid)}</p>}
+              {matches && !loading && !invalid && changes.added.length > 0 && (
+                <label className="credential-replacement">
+                  <input type="checkbox" checked={confirmed} disabled={busy}
+                    onChange={(event) => setConfirmed(event.target.checked)} />
+                  {t("我确认所有使用此凭证的 Agent 都将获得新增权限。")}
+                </label>
+              )}
+            </div>
+          ) : <p>{review.command} · {review.method} {review.path}</p>}
           {review.request_id && review.expires_at && (
             <p>{t("请求编号")} · <code>{review.request_id}</code> · {t("有效期至")} {date(review.expires_at, { dateStyle: "short", timeStyle: "short" })}</p>
           )}
-          {preview?.revision !== undefined
+          {changes ? null : preview?.revision !== undefined
             ? <p>{t("修订号 {revision}", { revision: String(preview.revision) })}</p>
             : review.body && <pre>{cliReviewJSON(review.body)}</pre>}
           {!matches && <p role="alert">{t("请切换到请求中指定的账号与空间。")}</p>}
           {matches && restricted && <p role="alert">{t(restricted)}</p>}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={busy || !matches || !!restricted} onClick={() => void confirm()}>{t("用当前账号执行")}</Button>
+            <Button type="button" disabled={busy || !matches || !!restricted || !!locked} onClick={() => void confirm()}>{changes ? t("保存权限") : t("用当前账号执行")}</Button>
+            {changes && (
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => setPending(undefined)}>
+                {t("取消")}
+              </Button>
+            )}
             {review.request_id && (
               <Button type="button" variant="outline" disabled={busy || !matches} onClick={() => void confirm(true)}>{t("拒绝请求")}</Button>
             )}

@@ -1,13 +1,13 @@
 {
-  "version": "1.9.0",
+  "version": "1.10.0",
   "files": {
-    "SKILL.md": "fec0cac40f321e87488b6341202fa77eb159fc9ceae95c2e4f2f4be23e8d371d",
+    "SKILL.md": "8977e2dce2ac7be7a97abf8859bb64c60c2caf2fa53b04a06d5710a50de777dd",
     "references/calendar.md": "4157f21295028ec4594cb69e4d854bd004c400b1980c0f64c76d126bf9122b9b",
-    "references/cli-commands.md": "6bfcb818ea76f177365e2f6b2ec5e50c9fa70788df1f481e823b247541aabbf0",
-    "references/cli.md": "06ae405fe61759af5c4736edee215f61ad65b1fd96da113758bfc04f6ac9fb0a",
+    "references/cli-commands.md": "f4552404e5be744c16f9773102f3f034a95f1c56997c23bf07bbbe07cac5f22a",
+    "references/cli.md": "0adaa00278a54751dbe057cfd1d655706f6d13b05283283a8d6e155ded646b13",
     "references/context.md": "3d7ad44688b212796075ae0ff5b13b6d88a83637e2e2b7c6c89fabfc2d1e2622",
-    "references/installation.md": "9718973604bb3c1688d6be1bd397aea2295efc0f4fa51325831c91b164419f40",
-    "references/reporting.md": "a7edb1f1ca5441ea103081fe75533aca42a7628be9bea8d316718cfc87b261f2",
+    "references/installation.md": "3caa9df456d72752310e79b812bc0210e343afc2676a598342ba0482995654d3",
+    "references/reporting.md": "37018ebab1efed2c867b9d38213c5c61bafc92b76166764e843123db577d5ed6",
     "references/todos.md": "1a2f967ee60b5affbbdcad3f14d482108f2efab2591d1d6e1e7eab6b9ceb4a80"
   }
 }

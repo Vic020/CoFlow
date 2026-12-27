@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.9.0
+  version: 0.9.1
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -116,6 +116,11 @@ paths:
         The server verifies the session, original grant, command, method, path and body.
         A single claim precedes normal route authorization and execution. Conflicting,
         mismatched and expired confirmations return 409. Limit 100 registrations per token per hour.
+        For auth permissions, token-permissions-v1 lets an active manual token propose
+        changes only to its own ID. The draft carries the full original and desired
+        scopes and an explicit confirm_expansion flag. The owner reviews the changes
+        in a signed-in browser session. Submission alone does not change any grant.
+        A stale scope snapshot also returns 409 at submission. Read current scopes before retrying.
         Check ai-review-v1 for shared model budget and MCP OAuth reviews. Authorization
         starts in the reviewing browser. A successful start receipt only confirms the
         handoff to the browser. Check the connection after consent. Receipts never
@@ -132,7 +137,9 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/CLIReceipt'}
         '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
         '429': {$ref: '#/components/responses/Error'}
   /cli/requests/{id}:
     get:
@@ -2260,7 +2267,7 @@ paths:
       operationId: getMetadata
       responses:
         '200':
-          description: Current authenticated member and team, members, projects, domains, role, mode and timezone. Requires reports:read, todos:read, calendar:read, milestones:read or context:read. Check agent_capabilities for milestones-v1, activity-v1, cli-requests-v1 and ai-review-v1. The latter advertises browser review of shared model budgets and MCP OAuth operations without granting session privileges.
+          description: Current authenticated member and team, members, projects, domains, role, mode and timezone. Requires reports:read, todos:read, calendar:read, milestones:read or context:read. Check agent_capabilities for milestones-v1, activity-v1, cli-requests-v1 and ai-review-v1. ai-review-v1 advertises browser review of shared model budgets and MCP OAuth operations. Active manual bearer tokens also receive their own non-secret token_id and token-permissions-v1 for requesting a scope change. Neither capability grants session privileges.
           content:
             application/json:
               schema:
@@ -3041,7 +3048,7 @@ paths:
                 name: *id003
                 scopes:
                   type: array
-                  items:
+                  items: &agentTokenScope
                     type: string
                     enum:
                     - todos:read
@@ -3069,6 +3076,70 @@ paths:
               required:
               - name
   /tokens/{id}:
+    patch:
+      operationId: updatePersonalTokenScopes
+      summary: Replace the permissions of an active personal token
+      description: |
+        Only the owner signed in to the token's team can edit a manually issued token.
+        Bearer clients and CLI device grants are excluded. The token ID, secret, name
+        and expiry stay unchanged. Every copy uses the new scopes on its next request.
+        Both arrays must include a read scope for reports, todos, milestones, calendar
+        or context. Writes for todos, milestones, calendar, context and activity also
+        require the corresponding read scope. Scope order and duplicates are ignored.
+      security:
+      - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [scopes, expected_scopes]
+              properties:
+                scopes:
+                  type: array
+                  minItems: 1
+                  items: *agentTokenScope
+                  description: Complete replacement set. Omitted scopes are removed.
+                expected_scopes:
+                  type: array
+                  minItems: 1
+                  items: *agentTokenScope
+                  description: Original scope set from GET /tokens when editing began.
+                confirm_expansion:
+                  type: boolean
+                  default: false
+                  description: Must be true if the new set adds any scope, even when others are removed.
+      responses:
+        '200':
+          description: Saved token ID and permissions only.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, scopes]
+                properties:
+                  id: *id003
+                  scopes:
+                    type: array
+                    minItems: 1
+                    uniqueItems: true
+                    items: *agentTokenScope
+        '400':
+          $ref: '#/components/responses/Error'
+          description: Invalid request, duplicate fields, invalid scope set or missing expansion confirmation.
+        '401': *id001
+        '403':
+          $ref: '#/components/responses/Error'
+          description: Bearer authentication or a device, project or task grant.
+        '404':
+          $ref: '#/components/responses/Error'
+          description: Missing, expired, revoked or outside the signed-in member and team.
+        '409':
+          $ref: '#/components/responses/Error'
+          description: Scopes changed since the previous read. Reload and review the new permissions before retrying.
     delete:
       operationId: revokePersonalToken
       description: Only token owner in its bound team may revoke. Effective on the next request.

@@ -112,6 +112,7 @@ impl<'a> Client<'a> {
         let message = parsed
             .as_ref()
             .and_then(|data| data["error"].as_str())
+            .filter(|text| token.is_none_or(|credential| !text.contains(credential)))
             .unwrap_or("");
         let code = match (path, status, message) {
             ("/oauth/token", _, "authorization_pending") => "authorization_pending",
@@ -133,7 +134,13 @@ impl<'a> Client<'a> {
         };
         let step = match status {
             401 => "Check COFLOW_URL and the credential for this space.".into(),
-            403 => format!("Check the permissions listed by coflow help {}.", self.name),
+            403 if path == "/meta" || token.is_none() => {
+                "Check the account, space and access rules with the credential owner.".into()
+            }
+            403 => format!(
+                "Compare coflow whoami --json with coflow help {} --json. For missing scopes, see coflow help whoami. If scopes match, check record access and project or task limits.",
+                self.name
+            ),
             404 | 405 if self.command.conditional_path.as_deref() == Some(path) => {
                 "Check the server supports conditional report writes. Preserve the condition when retrying.".into()
             }

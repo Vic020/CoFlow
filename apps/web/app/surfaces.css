@@ -108,6 +108,31 @@
 .credential-scope-matrix th small, .credential-scope-unavailable, .credential-scope-help,
 .settings-panel .credential-guidance { color: var(--ui-muted); }
 .credential-scope-help strong { color: #945419; font-weight: 550; }
+.info-dialog.credential-edit-dialog {
+  display: flex; flex-direction: column; gap: 16px; overflow: hidden;
+  width: min(640px, calc(100vw - 24px)); max-height: min(92dvh, 880px);
+  padding: clamp(16px, 3vw, 28px); overflow-wrap: anywhere;
+}
+.credential-edit-dialog .modal-description { margin: 4px 24px 0 0; text-wrap: balance; }
+.credential-edit-body { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.credential-edit-body > button { margin-top: 6px; }
+.credential-edit-body td[data-change="add"] { background: #d3f3e5; }
+.credential-edit-body td[data-change="remove"] { background: #ffebe3; }
+.credential-edit-dialog .credential-dialog-actions {
+  margin: 0; align-items: center; justify-content: flex-end;
+  border-top: 1px solid var(--color-border); padding-top: 12px;
+}
+.credential-edit-dialog [role="status"]:first-child {
+  margin-inline-end: auto; color: var(--ui-muted); font-size: 12px;
+}
+@media (max-width: 520px) {
+  .credential-edit-dialog .credential-scope-matrix th small { display: none; }
+  .credential-edit-dialog .credential-dialog-actions > span:not(:empty) { flex-basis: 100%; }
+}
+@media (max-height: 520px) {
+  .info-dialog.credential-edit-dialog { display: block; overflow-y: auto; }
+  .credential-edit-dialog > * + * { margin-top: 12px; }
+}
 @media (min-width: 761px) {
   .team-settings-page { grid-template-columns: 158px minmax(0,1fr); }
   .settings-categories { position: sticky; top: 18px; }

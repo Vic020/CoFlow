@@ -114,7 +114,12 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 			v["scopes"] = p.Scopes
 			v["grant_id"] = p.GrantID
 		}
-		v["agent_capabilities"] = []string{"milestones-v1", "activity-v1", "cli-requests-v1", "ai-review-v1", "changes-v1", "context-v1", "todo-review-v1", "todo-blockers-v1", "delegations-v1", "knowledge-v1", "context-wiki-v1", "context-graph-v1", "context-explore-v1", "context-auto-v1"}
+		capabilities := []string{"milestones-v1", "activity-v1", "cli-requests-v1", "ai-review-v1", "changes-v1", "context-v1", "todo-review-v1", "todo-blockers-v1", "delegations-v1", "knowledge-v1", "context-wiki-v1", "context-graph-v1", "context-explore-v1", "context-auto-v1"}
+		if p.PersonalToken() {
+			v["token_id"] = p.TokenID
+			capabilities = append(capabilities, "token-permissions-v1")
+		}
+		v["agent_capabilities"] = capabilities
 		c.JSON(200, v)
 	})
 	protected.GET("/api/v1/reports", requireScope("reports:read"), func(c *gin.Context) {

@@ -1,6 +1,6 @@
 # CoFlow 版本工作计划
 
-当前版本为 **0.9.0**。[本版](releases/v0.9.0.md) 支持[远程 MCP OAuth 与团队 AI 用量预算](ASSISTANT_NEXT_STEPS.md)。CLI 0.9.0 和 Skill 1.9.0 可以准备这两类网页审批请求并回查结果。
+当前版本为 **[0.9.1](releases/v0.9.1.md)**，支持修改手动凭证权限和通过 CLI 申请审批。上一版 [0.9.0](releases/v0.9.0.md) 已于 2026-12-27 [完成双站验收](VERIFICATION.md)。下一轮 [0.10](#后续双周计划) 从 2026-12-28 开始，聚焦 Data，先让团队看清哪些知识需要复核，再按同一筛选条件导出结果。
 
 [0.8.5](releases/v0.8.5.md) 为简报上报增加并发保护，改进上线进度、恢复和验收。
 
@@ -14,7 +14,7 @@
 
 ## 产品主线
 
-**Todo 管行动，Calendar 管时间，Timeline 管进展与交付，AI 助手通过对话串联操作，Context 沉淀值得记住的团队上下文，数据统计帮助团队回顾推进与交付。**
+**Milestone 定目标，Todo 拆任务，Calendar 与甘特排时间，Timeline 留下进展和交付证据。** Context 沉淀决定和约束，Data 用来核对结果，AI 和 CLI 串联这些操作。
 
 各模块共用团队、项目、领域、成员及权限体系。Todo 完成、调整排期和 Agent 上报可以相互关联，避免同一项工作在多个页面重复维护。
 
@@ -34,11 +34,63 @@
 
 ## 后续双周计划
 
-2026-12-27 复核。[0.9](https://github.com/Vic020/CoFlow/milestone/6) 的 [MCP 授权](https://github.com/Vic020/CoFlow/issues/10)与[团队预算](https://github.com/Vic020/CoFlow/issues/11)已完成开发和隔离验收，0.10 保留原计划。每个功能版本两周，每周安排一项尚未交付的功能。日期按上海时间计算，含首尾两天。两项均通过验收后再决定是否发布。
+只给未完成的功能排期。每个功能版本连续 14 个自然日，按上海时间计算，含首尾两天。提前交付的任务保留历史，移出未来甘特。每轮分别核对功能验收和发布结果。
 
-| 里程碑 | 第一周 | 第二周 | 计划验收日 |
+| 版本与目标 | 开始至验收 | 第一周 | 第二周 |
 | --- | --- | --- | --- |
-| [0.10 · Data 知识指标与导出](https://github.com/Vic020/CoFlow/milestone/7) | 01/11–01/17 [Context 复核和有效性指标](https://github.com/Vic020/CoFlow/issues/12) | 01/18–01/24 [按当前筛选导出 CSV](https://github.com/Vic020/CoFlow/issues/13) | 2027-01-24 |
+| [0.10 · Data 知识指标与导出](https://github.com/Vic020/CoFlow/milestone/7) | 2026-12-28 至 2027-01-10 | [#12 · Context 复核与有效性指标](https://github.com/Vic020/CoFlow/issues/12) | [#13 · 按筛选导出 CSV](https://github.com/Vic020/CoFlow/issues/13) |
+| [0.11 · 里程碑结项与结转](https://github.com/Vic020/CoFlow/milestone/8) | 2027-01-11 至 2027-01-24 | [#14 · 结项前核对](https://github.com/Vic020/CoFlow/issues/14) | [#15 · 原任务结转](https://github.com/Vic020/CoFlow/issues/15) |
+| [0.12 · AI 主动项目管理](https://github.com/Vic020/CoFlow/milestone/9) | 2027-01-25 至 2027-02-07 | [#16 · 识别进度风险](https://github.com/Vic020/CoFlow/issues/16) | [#17 · 预览调整方案](https://github.com/Vic020/CoFlow/issues/17) |
+| [0.13 · Agent 持续协作](https://github.com/Vic020/CoFlow/milestone/10) | 2027-02-08 至 2027-02-21 | [#18 · 跨会话接续](https://github.com/Vic020/CoFlow/issues/18) | [#19 · 分工与交付验收](https://github.com/Vic020/CoFlow/issues/19) |
+| [0.14 · 工作空间个性化](https://github.com/Vic020/CoFlow/milestone/11) | 2027-02-22 至 2027-03-07 | [#20 · 保存个人视图](https://github.com/Vic020/CoFlow/issues/20) | [#21 · 成员工作台](https://github.com/Vic020/CoFlow/issues/21) |
+| [1.0 · 产品成熟度](https://github.com/Vic020/CoFlow/milestone/12) | 2027-03-08 至 2027-03-21 | [#22 · 性能与可靠性](https://github.com/Vic020/CoFlow/issues/22) | [#23 · 权限与体验验收](https://github.com/Vic020/CoFlow/issues/23) |
+
+1.0 的日期用于评估发布条件。先核对性能、异常恢复、权限隔离和端到端交付证据，再单独决定是否发布。
+
+### 0.10 · Data 知识指标与导出
+
+[本轮目标](https://github.com/Vic020/CoFlow/milestone/7)是让团队能从统计数字查到原文，并把同一范围的结果带出工作区。计划于 2027-01-10 验收。
+
+| 计划时间 | 任务 | 验收重点 |
+| --- | --- | --- |
+| 2026-12-28 至 2027-01-03 | [#12 · Context 复核与有效性指标](https://github.com/Vic020/CoFlow/issues/12) | 统计可见的待复核、有效和过期文档。点击数字能核对原文。覆盖复核日、有效期、来源变化和跨团队权限。 |
+| 2027-01-04 至 01-10 | [#13 · 按当前筛选导出 CSV](https://github.com/Vic020/CoFlow/issues/13) | 导出所有匹配的指标和分组。日期范围、时区、权限和数字与页面一致。覆盖空结果、中文、引号、换行和公式防护。 |
+
+#### 建议的对账场景
+
+- **一篇文档同时已过期、待复核。** 分别统计状态和复核标记，同一指标内只计一次。汇总文档数按文档去重，区分当前快照和期间变化。
+- **同一项目下有两个里程碑。** 从其中一个进入 Data，核对目标回顾与常规项目统计各自的范围。页面、AI 解读和 CSV 都应标明实际筛选范围，避免把整个项目的数据归到一个目标下。
+
+同步检查 [Data 口径](STATISTICS.md)、API、AI 工具、CLI、Skill 和离线演示。用同一组合成数据核对页面、明细和导出结果。
+
+### 0.11 至 1.0 的验收重点
+
+**0.11 · 里程碑结项与结转**　结项前看清未完成的工作，让下一轮接续原任务和历史。
+
+- 逐项可回到原记录。覆盖提前完成、需人工验收和周期任务。预览不会改动任务、简报或排期。
+- 保留原任务 ID、历史、负责人和独立截止日。Todo、Calendar 与甘特一致，重复提交不产生新任务，版本冲突可复核。
+
+**0.12 · AI 主动项目管理**　主动识别项目风险，并让用户明确选择要采取的行动。
+
+- 每项风险标明时间范围、判断依据与可访问的原记录。区分缺少信息和确定延期，同一风险不重复提示。
+- 先预览，再按权限和审批策略执行。未选项保持原状，支持拒绝、冲突重读和逐项回查，保留人工指定的截止日。
+
+**0.13 · Agent 持续协作**　让多个 Agent 能够接续同一项工作，保留清晰的责任和交付记录。
+
+- 新会话复用原任务与交付链接。验证重复读取、游标中断、权限变化和跨空间隔离，避免重复建任务或简报。
+- 两个 Agent 可分别提交证据并核对冲突。退回后可沿原任务继续，验收人权限保留，未经授权不自动执行。
+
+**0.14 · 工作空间个性化**　让成员按自己的工作习惯组织视图和日常入口。
+
+- 重新登录后保留个人选择，团队与账号间隔离。已失效的筛选项可识别并清除，桌面与窄屏均可使用。
+- 只展示当前成员可见内容，数字与原模块一致。布局可恢复，覆盖空状态、慢请求和窄屏。
+
+**1.0 · 产品成熟度**　以性能、可靠性、权限安全与端到端体验为验收依据，独立决定是否发布。
+
+- 明确测试规模、环境和可复现步骤。核对升级、备份恢复、并发冲突与数据保留，区分合成测试和真实环境未验项。
+- 覆盖 Web、CLI、Skill、AI、双语和窄屏。核对越权拒绝、撤销生效和交付证据，记录阻塞与回退条件。验收日期不触发自动发版。
+
+### 跨版本验收
 
 [跨版本专项验收](https://github.com/Vic020/CoFlow/milestone/1)保留两项开放工作。[跨工具、跨成员交接和远程 MCP](https://github.com/Vic020/CoFlow/issues/2)与[异地网络、跨设备和容量恢复](https://github.com/Vic020/CoFlow/issues/3)待环境就绪后分别安排。已交付版本不重复占用开发甘特。
 
@@ -377,3 +429,10 @@ Context 是团队主动维护的长期知识库，也是 AI 助手可检索、�
 ## 0.8 · CLI 协作与审批回查
 
 [0.8 里程碑](https://github.com/Vic020/CoFlow/milestone/5)的[动态与关注](https://github.com/Vic020/CoFlow/issues/8)和[网页审批回查](https://github.com/Vic020/CoFlow/issues/9)已通过隔离验收，纳入 0.8.0。剩余版本保留原排期。详见 [CLI 交付流程](CLI_PLAN.md)与[验证记录](VERIFICATION.md)。
+
+## 0.9 · MCP 授权与团队 AI 预算
+
+[0.9 里程碑](https://github.com/Vic020/CoFlow/milestone/6)的两项功能已随 [0.9.0](releases/v0.9.0.md) 交付。CLI 0.9.0 和 Skill 1.9.0 支持[六条网页审批命令](CLI_PLAN.md#团队-ai-预算与-mcp-oauth)和请求状态回查。
+
+- [#10 · 远程 MCP 授权](https://github.com/Vic020/CoFlow/issues/10) 覆盖浏览器授权、续期、断开和撤销。逐项批准只读工具，授权过期和撤销后限制访问。协议验收使用模拟服务商，真实跨工具接续仍由 [#2](https://github.com/Vic020/CoFlow/issues/2) 跟踪。
+- [#11 · 团队 AI 预算](https://github.com/Vic020/CoFlow/issues/11) 按团队共用配置独立计量。管理员设置上限，成员查看用量。隔离验收覆盖并发限额、耗尽与恢复，以及个人配置独立计量。

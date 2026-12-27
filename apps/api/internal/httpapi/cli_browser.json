@@ -42,6 +42,7 @@
   "ai web-config-list": {"method":"GET","path":"/assistant/web-configs","flags":[]},
   "ai web-config-verify": {"method":"POST","path":"/assistant/web-configs/verify","flags":["--file"]},
   "auth list": {"method":"GET","path":"/tokens","flags":[]},
+  "auth permissions": {"method":"PATCH","path":"/tokens/{id}","flags":["--add","--remove"]},
   "auth revoke": {"method":"DELETE","path":"/tokens/{id}","flags":["--id"]},
   "calendar reschedule": {"method":"POST","path":"/todo-schedules/batch","flags":["--file"]},
   "catalog change": {"method":"PATCH","path":"/catalog/{kind}/{id}","flags":["--kind","--id","--file"]},

@@ -2604,6 +2604,9 @@ input[type="checkbox"] {
   color: #9aa79f;
   font-size: 11px;
 }
+.credentials-list {
+  container: credentials / inline-size;
+}
 .credential-row {
   display: grid;
   grid-template-columns: 36px minmax(100px, 1fr) minmax(140px, 1.4fr) 110px auto;
@@ -2648,7 +2651,6 @@ input[type="checkbox"] {
   background: var(--color-muted);
   overflow-wrap: anywhere;
 }
-.credential-upgrade { display: block; margin-top: 5px; color: #98620b; }
 .credential-guidance { color: #718078; font-size: 12px; line-height: 1.6; margin: 0 0 12px; }
 .credential-row-actions { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .credential-replacement { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.6; }
@@ -2710,7 +2712,7 @@ input[type="checkbox"] {
 .credentials-manager > .error-text {
   margin-top: 14px;
 }
-@media (max-width: 760px) {
+@container credentials (max-width: 660px) {
   .credential-row {
     grid-template-columns: 30px minmax(0, 1fr) auto;
     gap: 10px;
@@ -2746,6 +2748,8 @@ input[type="checkbox"] {
     display: inline;
     margin-left: 7px;
   }
+}
+@media (max-width: 760px) {
   .credentials-secret-actions {
     flex-wrap: wrap;
   }
@@ -6606,13 +6610,13 @@ input[type="checkbox"] {
 .credential-scope-matrix td {
   text-align: center;
 }
-.token-form .credential-scope-option {
+.credential-scope-fields .credential-scope-option {
   display: grid;
   min-height: 38px;
   place-items: center;
   cursor: pointer;
 }
-.token-form .credential-scope-option input {
+.credential-scope-fields .credential-scope-option input {
   appearance: auto;
   width: 16px;
   height: 16px;
@@ -6620,7 +6624,7 @@ input[type="checkbox"] {
   accent-color: #087f64;
   cursor: inherit;
 }
-.token-form .credential-scope-option input:focus-visible {
+.credential-scope-fields .credential-scope-option input:focus-visible {
   outline: 2px solid #087f64;
   outline-offset: 2px;
 }
