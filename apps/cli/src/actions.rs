@@ -8,6 +8,101 @@ fn revision(args: &Args, flag: &str) -> Result<u64> {
         .ok_or_else(|| Failure::new("INVALID_FLAG", format!("{flag} needs a positive revision.")))
 }
 
+// A browser review is still a request sent to the server under --submit.
+// Only allow public MCP metadata there. Legacy bearer credentials stay local.
+fn mcp_oauth(input: &Value, submit: bool) -> Result<bool> {
+    let invalid = || {
+        Failure::new(
+            "INVALID_PAYLOAD",
+            "Use public MCP metadata only. OAuth needs a public client ID and no credentials.",
+        )
+        .hint("Use --prepare for a local bearer token draft. See coflow help ai mcp-create.")
+    };
+    let fields = input.as_object().ok_or_else(invalid)?;
+    let oauth = match fields.get("auth_type") {
+        None => false,
+        Some(v) if v == "bearer" => false,
+        Some(v) if v == "oauth" => true,
+        _ => {
+            return Err(Failure::new(
+                "INVALID_PAYLOAD",
+                "Use auth_type oauth or bearer.",
+            ))
+        }
+    };
+    for (key, value) in fields {
+        let allowed = match key.as_str() {
+            "id" | "name" | "scope" | "auth_type" => value.is_string(),
+            "revision" => value.as_u64().is_some_and(|v| v <= 9_007_199_254_740_991),
+            "url" => value.as_str().is_some_and(credential_free_endpoint),
+            "oauth_issuer" if oauth => {
+                value == "" || value.as_str().is_some_and(credential_free_endpoint)
+            }
+            "oauth_client_id" | "oauth_scope" if oauth => value.is_string(),
+            "token" if !oauth && !submit => value.is_string(),
+            _ => false,
+        };
+        if !allowed {
+            return Err(invalid());
+        }
+    }
+    if oauth
+        && !input["oauth_client_id"]
+            .as_str()
+            .is_some_and(|v| !v.trim().is_empty())
+    {
+        return Err(Failure::new(
+            "INVALID_PAYLOAD",
+            "Supply oauth_client_id for the public OAuth client.",
+        ));
+    }
+    Ok(oauth)
+}
+
+fn credential_free_endpoint(raw: &str) -> bool {
+    crate::valid_url(raw).is_some_and(|url| url.scheme() == "https")
+}
+
+// Guard local drafts too: older servers may ignore new OAuth fields and
+// accidentally turn an OAuth connection into a bearer connection.
+pub fn review_capability(
+    name: &str,
+    body: Option<&Value>,
+    submit: bool,
+) -> Result<Option<&'static str>> {
+    let input = body.unwrap_or(&Value::Null);
+    if name.starts_with("ai mcp-oauth-")
+        || matches!(name, "ai budget-show" | "ai budget-set")
+        || (name == "ai mcp-create" && mcp_oauth(input, submit)?)
+    {
+        return Ok(Some("ai-review-v1"));
+    }
+    if submit
+        && (name.starts_with("ai config-")
+            || name.starts_with("ai web-config-")
+            || name == "ai models")
+    {
+        let sensitive = |(key, value): (&String, &Value)| match key.to_ascii_lowercase().as_str() {
+            "api_key" | "verification_token" | "token" | "client_secret" => true,
+            "url" | "base_url" | "oauth_issuer" => {
+                value != "" && !value.as_str().is_some_and(credential_free_endpoint)
+            }
+            _ => false,
+        };
+        if input
+            .as_object()
+            .is_some_and(|fields| fields.iter().any(sensitive))
+        {
+            return Err(Failure::new(
+                "INVALID_PAYLOAD",
+                "Tracked requests cannot include credentials.",
+            )
+            .hint("Use --prepare for a local configuration draft."));
+        }
+    }
+    Ok(None)
+}
+
 // Presence matters even for null and false. Treat invalid conditions as an
 // error so they cannot accidentally turn into an unconditional upsert.
 pub fn conditional_report(report: &Value) -> Result<bool> {
@@ -37,6 +132,23 @@ pub fn body(name: &str, cmd: &Command, args: &Args, review: bool) -> Result<Opti
         if cmd.method.as_deref() == Some("POST") {
             return milestone_change(action, args, value).map(Some);
         }
+    }
+    if name.starts_with("ai mcp-oauth-") || name == "ai budget-set" {
+        let mut input = json!({"expected_revision":revision(args, "--revision")?});
+        if name == "ai budget-set" {
+            let limit = arg(args, "--limit")
+                .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|v| v.parse::<u32>().ok())
+                .filter(|v| *v <= 1_000_000_000)
+                .ok_or_else(|| {
+                    Failure::new(
+                        "INVALID_FLAG",
+                        "--limit needs an integer from 0 to 1000000000.",
+                    )
+                })?;
+            input["limit"] = json!(limit);
+        }
+        value = Some(input);
     }
     if name == "inbox read" {
         if args.contains_key("--id") && args.contains_key("--file") {

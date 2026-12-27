@@ -68,6 +68,7 @@ func (s *Service) BeginConversation(ctx context.Context, p identity.Principal, i
 	if len(title) > 45 {
 		title = title[:45]
 	}
+	config.Budget = nil // Ephemeral team totals do not belong in a saved transcript.
 	_, err = s.Pool.Exec(ctx, `INSERT INTO assistant_conversations(id,team_id,owner_id,config_id,title,config_snapshot,document) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING`, id, p.TeamID, p.UserID, config.ID, string(title), mustJSON(config), mustJSON(doc))
 	if err != nil {
 		return empty, err

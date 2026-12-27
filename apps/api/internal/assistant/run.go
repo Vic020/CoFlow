@@ -78,6 +78,8 @@ func runFailure(ctx context.Context, err error, run []RunEvent) Failure {
 		code = "output_length"
 	case err.Error() == resultLimitMessage:
 		code = "result_too_large"
+	case err.Error() == teamBudgetMessage:
+		code = "team_budget"
 	case err.Error() == taskBudgetMessage:
 		code = "task_tokens"
 	case strings.HasPrefix(err.Error(), "工具步骤已达上限"):

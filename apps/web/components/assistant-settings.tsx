@@ -16,6 +16,7 @@ import { request } from "@/lib/types";
 import { aiProviders, type AIConfig } from "@/lib/assistant";
 import { ContentSkeleton } from "./ui/loading-status";
 import { publicDemo } from "@/lib/runtime";
+import { ConfigBudget } from "./assistant-budget";
 
 export function AISettings({ scope }: { scope: "team" | "personal" }) {
   const ai = useAssistant(),
@@ -86,7 +87,7 @@ export function AISettings({ scope }: { scope: "team" | "personal" }) {
                         {c.is_default ? ` · ${tr("默认")}` : ""}
                       </small>
                     </div>
-                    {c.editable && (
+                    {editable && c.editable && (
                       <div className="ai-row-actions">
                         <Button
                           variant="ghost"
@@ -105,6 +106,9 @@ export function AISettings({ scope }: { scope: "team" | "personal" }) {
                           <Trash2 size={14} />
                         </Button>
                       </div>
+                    )}
+                    {scope === "team" && auth.mode === "team" && (
+                      <ConfigBudget config={c} admin={editable} />
                     )}
                   </div>
                 ))}

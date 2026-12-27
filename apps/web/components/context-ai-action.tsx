@@ -23,6 +23,8 @@ import {
   DialogTitle,
   DialogDescription,
 } from "./ui/dialog";
+import { teamBudget } from "@/lib/assistant-access";
+import { BudgetWarning } from "./assistant-budget";
 import { defaultAIConfig } from "@/lib/assistant";
 import {
   contextOperationKey,
@@ -122,6 +124,7 @@ export function ContextAIAction({
       return;
     }
     if (busy || plan) return;
+    if (teamBudget(config)) void ai.refresh(true);
     setArchived(0);
     setShowMerge(!config);
     const generation = ++planGeneration.current;
@@ -439,6 +442,8 @@ export function ContextAIAction({
                   {tr("配置 AI 服务")}
                 </Button>
               </div>
+            ) : config && teamBudget(config)?.exhausted ? (
+              <BudgetWarning config={config} />
             ) : pickSources && !plan.retryID && !plan.error ? (
               <ContextExtractionPlan
                 meta={meta}

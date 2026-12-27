@@ -140,7 +140,7 @@ type usageContext struct{}
 
 func usageCount(v any) int {
 	n, _ := v.(float64)
-	if n < 0 {
+	if n < 0 || n > 2147483647 || n != float64(int(n)) {
 		return 0
 	}
 	return int(n)

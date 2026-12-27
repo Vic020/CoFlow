@@ -31,17 +31,19 @@ type Service struct {
 	Client    *http.Client
 }
 type Config struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Scope      string     `json:"scope"`
-	Provider   string     `json:"provider"`
-	Protocol   string     `json:"protocol"`
-	BaseURL    string     `json:"base_url"`
-	Model      string     `json:"model"`
-	Revision   int        `json:"revision"`
-	Default    bool       `json:"is_default"`
-	VerifiedAt *time.Time `json:"verified_at"`
-	Editable   bool       `json:"editable"`
+	ID         string      `json:"id"`
+	Name       string      `json:"name"`
+	Scope      string      `json:"scope"`
+	Provider   string      `json:"provider"`
+	Protocol   string      `json:"protocol"`
+	BaseURL    string      `json:"base_url"`
+	Model      string      `json:"model"`
+	Revision   int         `json:"revision"`
+	Default    bool        `json:"is_default"`
+	VerifiedAt *time.Time  `json:"verified_at"`
+	Editable   bool        `json:"editable"`
+	Budget     *TeamBudget `json:"budget,omitempty"`
+	teamID     string
 	secret     []byte
 	owner      *string
 	keyTeam    *string
@@ -175,14 +177,17 @@ func (s *Service) client() *http.Client {
 	return secureClient()
 }
 
-const configCols = `id,name,provider,protocol,base_url,model,revision,is_default,verified_at,secret,owner_id,secret_context`
+const configCols = `id,name,provider,protocol,base_url,model,revision,is_default,verified_at,secret,owner_id,secret_context,` + budgetCols
 
 func scanConfig(row pgx.Row, p identity.Principal) (Config, error) {
 	var c Config
-	e := row.Scan(&c.ID, &c.Name, &c.Provider, &c.Protocol, &c.BaseURL, &c.Model, &c.Revision, &c.Default, &c.VerifiedAt, &c.secret, &c.owner, &c.keyTeam)
+	budget, e := scanBudget(row, &c.ID, &c.Name, &c.Provider, &c.Protocol, &c.BaseURL, &c.Model, &c.Revision, &c.Default, &c.VerifiedAt, &c.secret, &c.owner, &c.keyTeam)
 	c.Scope = "team"
 	if c.owner != nil {
 		c.Scope = "personal"
+	} else {
+		c.Budget = &budget
+		c.teamID = p.TeamID
 	}
 	c.Editable = c.owner != nil || admin(p)
 	return c, e

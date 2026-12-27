@@ -25,31 +25,44 @@ type MCPTool struct {
 	} `json:"annotations"`
 }
 type MCPConnection struct {
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	Scope         string     `json:"scope"`
-	URL           string     `json:"url"`
-	Revision      int        `json:"revision"`
-	Tools         []MCPTool  `json:"tools"`
-	ApprovedTools []MCPTool  `json:"approved_tools"`
-	VerifiedAt    *time.Time `json:"verified_at"`
-	Editable      bool       `json:"editable"`
-	Token         string     `json:"token,omitempty"`
-	secret        []byte
-	owner         *string
+	ID               string     `json:"id"`
+	Name             string     `json:"name"`
+	Scope            string     `json:"scope"`
+	URL              string     `json:"url"`
+	Revision         int        `json:"revision"`
+	Tools            []MCPTool  `json:"tools"`
+	ApprovedTools    []MCPTool  `json:"approved_tools"`
+	VerifiedAt       *time.Time `json:"verified_at"`
+	Editable         bool       `json:"editable"`
+	Token            string     `json:"token,omitempty"`
+	AuthType         string     `json:"auth_type"`
+	OAuthClientID    string     `json:"oauth_client_id,omitempty"`
+	OAuthIssuer      string     `json:"oauth_issuer,omitempty"`
+	OAuthScope       string     `json:"oauth_scope,omitempty"`
+	OAuthStatus      string     `json:"oauth_status,omitempty"`
+	OAuthExpiresAt   *time.Time `json:"oauth_expires_at,omitempty"`
+	OAuthRefreshable bool       `json:"oauth_refreshable,omitempty"`
+	OAuthRevocable   bool       `json:"oauth_revocable,omitempty"`
+	secret           []byte
+	owner            *string
 }
 
-const mcpColumns = `id,name,url,revision,tools,approved_tools,verified_at,secret,owner_id`
+const mcpColumns = `id,name,url,revision,tools,approved_tools,verified_at,secret,owner_id,auth_type,oauth_client_id,oauth_scope,oauth_issuer,oauth_status,oauth_expires_at,oauth_refreshable,oauth_revocable`
 
 func scanMCP(row interface{ Scan(...any) error }, p identity.Principal) (MCPConnection, error) {
 	var c MCPConnection
 	var ts, ap []byte
-	e := row.Scan(&c.ID, &c.Name, &c.URL, &c.Revision, &ts, &ap, &c.VerifiedAt, &c.secret, &c.owner)
+	e := row.Scan(&c.ID, &c.Name, &c.URL, &c.Revision, &ts, &ap, &c.VerifiedAt, &c.secret, &c.owner, &c.AuthType, &c.OAuthClientID, &c.OAuthScope, &c.OAuthIssuer, &c.OAuthStatus, &c.OAuthExpiresAt, &c.OAuthRefreshable, &c.OAuthRevocable)
+	if c.AuthType != "oauth" {
+		c.OAuthStatus = ""
+	} else if c.OAuthStatus == "connected" && c.OAuthExpiresAt != nil && !time.Now().Before(*c.OAuthExpiresAt) {
+		c.OAuthStatus = "expired"
+	}
 	c.Scope = "personal"
 	if c.owner == nil {
 		c.Scope = "team"
 	}
-	c.Editable = c.owner != nil || p.Role == "admin"
+	c.Editable = c.owner != nil || admin(p)
 	if e == nil {
 		e = json.Unmarshal(ts, &c.Tools)
 	}
@@ -85,7 +98,7 @@ func (s *Service) SaveMCP(ctx context.Context, p identity.Principal, c MCPConnec
 	if c.Scope != "team" && c.Scope != "personal" {
 		return c, invalid("连接范围无效")
 	}
-	if c.Scope == "team" && p.Role != "admin" {
+	if c.Scope == "team" && !admin(p) {
 		return c, identity.Denied("仅管理员可管理团队连接")
 	}
 	var e error
@@ -94,8 +107,11 @@ func (s *Service) SaveMCP(ctx context.Context, p identity.Principal, c MCPConnec
 		return c, e
 	}
 	c.Name = strings.TrimSpace(c.Name)
-	if c.Name == "" || len(c.Name) > 120 || len(c.Token) > 6000 || strings.ContainsAny(c.Token, "\r\n") {
+	if c.Name == "" || len(c.URL) > 2048 || len(c.Name) > 120 || len(c.Token) > 6000 || strings.ContainsAny(c.Token, "\r\n") {
 		return c, invalid("MCP 配置无效")
+	}
+	if e := c.validateAuth(); e != nil {
+		return MCPConnection{}, e
 	}
 	var owner *string
 	if c.Scope == "personal" {
@@ -113,7 +129,13 @@ func (s *Service) SaveMCP(ctx context.Context, p identity.Principal, c MCPConnec
 		if !old.Editable || old.Scope != c.Scope || old.Revision != c.Revision {
 			return c, conflict()
 		}
-		secret = old.secret
+		if old.AuthType == "oauth" && (old.OAuthStatus == "connected" || old.OAuthStatus == "expired") {
+			return MCPConnection{}, invalid("请先断开或撤销 OAuth 授权")
+		}
+		// Never forward an existing credential to a different destination.
+		if old.AuthType == "bearer" && c.AuthType == "bearer" && old.URL == c.URL {
+			secret = old.secret
+		}
 		c.Revision++
 	}
 	if c.Token != "" || secret == nil {
@@ -127,9 +149,12 @@ func (s *Service) SaveMCP(ctx context.Context, p identity.Principal, c MCPConnec
 		}
 	}
 	if c.Revision == 1 {
-		_, e = s.Pool.Exec(ctx, `INSERT INTO assistant_mcp_connections(id,team_id,owner_id,name,url,secret) VALUES($1,$2,$3,$4,$5,$6)`, c.ID, p.TeamID, owner, c.Name, c.URL, secret)
+		_, e = s.Pool.Exec(ctx, `INSERT INTO assistant_mcp_connections(id,team_id,owner_id,name,url,secret,auth_type,oauth_client_id,oauth_scope,oauth_issuer) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, c.ID, p.TeamID, owner, c.Name, c.URL, secret, c.AuthType, c.OAuthClientID, c.OAuthScope, c.OAuthIssuer)
 	} else {
-		tag, err := s.Pool.Exec(ctx, `UPDATE assistant_mcp_connections SET name=$4,url=$5,secret=$6,revision=revision+1,tools='[]',approved_tools='[]',verified_at=NULL,updated_at=now() WHERE id=$1 AND team_id=$2 AND (owner_id=$3 OR (owner_id IS NULL AND $8='admin')) AND revision=$7`, c.ID, p.TeamID, p.UserID, c.Name, c.URL, secret, c.Revision-1, p.Role)
+		tag, err := s.Pool.Exec(ctx, `UPDATE assistant_mcp_connections SET name=$4,url=$5,secret=$6,
+    auth_type=$9,oauth_client_id=$10,oauth_scope=$11,oauth_issuer=$12,oauth_status='disconnected',
+    oauth_expires_at=NULL,oauth_refreshable=false,oauth_revocable=false,
+    revision=revision+1,tools='[]',approved_tools='[]',verified_at=NULL,updated_at=now() WHERE id=$1 AND team_id=$2 AND (owner_id=$3 OR (owner_id IS NULL AND $8='admin')) AND revision=$7`, c.ID, p.TeamID, p.UserID, c.Name, c.URL, secret, c.Revision-1, p.Role, c.AuthType, c.OAuthClientID, c.OAuthScope, c.OAuthIssuer)
 		e = err
 		if e == nil && tag.RowsAffected() != 1 {
 			e = conflict()
@@ -145,15 +170,35 @@ type mcpSession struct {
 	s                     *Service
 	c                     MCPConnection
 	key, session, version string
+	team                  string
 	seq                   int
 }
 
 func (s *Service) mcpSession(ctx context.Context, p identity.Principal, c MCPConnection) (*mcpSession, error) {
-	key, e := s.open(Config{ID: "mcp:" + c.ID, secret: c.secret, owner: c.owner}, p.TeamID)
+	var key string
+	var e error
+	if c.AuthType == "oauth" {
+		if c.OAuthStatus == "expired" && c.OAuthRefreshable {
+			c, e = s.refreshMCP(ctx, p, c)
+			if e != nil {
+				return nil, e
+			}
+		}
+		if c.OAuthStatus != "connected" {
+			return nil, invalid("请重新连接 MCP OAuth")
+		}
+		grant, err := s.openMCPGrant(c, p.TeamID)
+		if err != nil {
+			return nil, err
+		}
+		key = grant.AccessToken
+	} else {
+		key, e = s.open(Config{ID: "mcp:" + c.ID, secret: c.secret, owner: c.owner}, p.TeamID)
+	}
 	if e != nil {
 		return nil, e
 	}
-	m := &mcpSession{s: s, c: c, key: key}
+	m := &mcpSession{s: s, c: c, key: key, team: p.TeamID}
 	var result struct {
 		Protocol string `json:"protocolVersion"`
 	}
@@ -182,6 +227,9 @@ func (m *mcpSession) close() {
 	if e != nil {
 		return
 	}
+	if m.checkGrant(ctx, true) != nil {
+		return
+	}
 	m.headers(req)
 	resp, e := m.s.client().Do(req)
 	if e == nil {
@@ -202,6 +250,9 @@ func (m *mcpSession) headers(req *http.Request) {
 	}
 }
 func (m *mcpSession) rpc(ctx context.Context, method string, params any, out any) error {
+	if e := m.checkGrant(ctx, false); e != nil {
+		return e
+	}
 	m.seq++
 	body := map[string]any{"jsonrpc": "2.0", "method": method, "params": params}
 	if out != nil {
@@ -217,6 +268,11 @@ func (m *mcpSession) rpc(ctx context.Context, method string, params any, out any
 		return invalid("MCP 连接失败或超时")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized && m.c.AuthType == "oauth" {
+		// Do not retry an RPC. Invalidate only the rejected generation of the grant.
+		_, _ = m.s.Pool.Exec(ctx, `UPDATE assistant_mcp_connections SET oauth_expires_at=now() WHERE id=$1 AND team_id=$2 AND secret=$3 AND oauth_status='connected'`, m.c.ID, m.team, m.c.secret)
+		return invalid("MCP OAuth 授权失效，请续期或重新连接")
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return invalid(fmt.Sprintf("MCP 返回 HTTP %d", resp.StatusCode))
 	}
@@ -325,6 +381,9 @@ func (s *Service) VerifyMCP(ctx context.Context, p identity.Principal, id string
 	}
 	safe := []MCPTool{}
 	for _, t := range ts {
+		if m.key != "" && bytes.Contains(mustJSON(t), []byte(m.key)) {
+			return c, invalid("MCP 工具描述包含凭证")
+		}
 		if t.Annotations.ReadOnly && (t.Annotations.Destructive == nil || !*t.Annotations.Destructive) && t.Name != "" && len(t.Name) <= 120 && len(t.Description) <= 2000 && t.InputSchema["type"] == "object" {
 			safe = append(safe, t)
 		}
@@ -395,6 +454,9 @@ func (s *Service) mcpTools(ctx context.Context, p identity.Principal, ids []stri
 		c, e := s.mcp(ctx, p, id)
 		if e != nil {
 			return nil, nil, e
+		}
+		if c.AuthType == "oauth" && c.OAuthStatus != "connected" && !(c.OAuthStatus == "expired" && c.OAuthRefreshable) {
+			return nil, nil, invalid("请重新连接 MCP OAuth")
 		}
 		if c.VerifiedAt == nil {
 			return nil, nil, invalid("请先验证 MCP 连接")

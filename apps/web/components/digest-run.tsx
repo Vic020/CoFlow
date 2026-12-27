@@ -30,6 +30,7 @@ const reasons: Record<string, string> = {
   invalid_summary: "模型未返回完整的总结卡片",
   invalid_response: "模型回复格式无效",
   network: "无法连接模型服务",
+  team_budget: "团队 AI 配置本月调用次数已用尽，请切换配置或联系管理员",
   task_tokens: "已达到个人任务用量上限",
   usage_missing: "模型未返回用量，已暂停后续调用以保护个人预算",
   interrupted: "后台任务已中断",

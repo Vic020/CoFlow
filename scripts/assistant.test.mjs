@@ -4,7 +4,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import { answerPlugins } from "../apps/web/lib/assistant-markdown.ts";
-import { defaultAIConfig, reusableDeepSeekConfigs, safeAssistantLink, webConfigLabel } from '../apps/web/lib/assistant.ts';
+import { chatFailureMessage, defaultAIConfig, reusableDeepSeekConfigs, safeAssistantLink, webConfigLabel } from '../apps/web/lib/assistant.ts';
+import { assistantHeaders, budgetLabel, canUseMCP, mcpAuthorizationURL, mcpDraft, mcpOAuthState, teamBudget } from '../apps/web/lib/assistant-access.ts';
+import { cliAIPreview, cliReceipt, cliReviewJSON } from '../apps/web/lib/cli-ai-review.ts';
+import { runDiagnostics } from '../apps/web/lib/assistant-diagnostics.ts';
+import { translate } from '../apps/web/lib/i18n/core.ts';
 import { publicDemoRequest } from '../apps/web/lib/public-demo.ts';
 const config=(id,scope,is_default,verified_at='2026-11-06')=>({id,scope,is_default,verified_at});
 test('assistant configuration preference never chooses an unverified key',()=>{
@@ -139,4 +143,125 @@ test("assistant formatting preserves literal code, including an open streaming f
     assert.doesNotMatch(html, /<strong>|<br\/>/);
   }
   assert.doesNotMatch(renderAnswer("<script>alert(1)</script>"), /<script>/);
+});
+
+test('MCP drafts keep auth methods separate and never replay tool grants', () => {
+  const base = { id: 'test', name: 'Docs', scope: 'team', url: 'https://docs.example/mcp', revision: 7 };
+  const auth = { oauth_client_id: 'public-app', oauth_issuer: 'https://auth.example', oauth_scope: 'docs offline_access' };
+  const draft = { ...base, ...auth, token: 'synthetic', editable: true, approved_tools: [{ name: 'search' }], oauth_status: 'connected' };
+  assert.deepEqual(mcpDraft({ ...draft, auth_type: 'oauth' }), { ...base, ...auth, auth_type: 'oauth' });
+  assert.deepEqual(mcpDraft(draft), { ...base, token: 'synthetic', auth_type: 'bearer' });
+  assert.deepEqual(assistantHeaders({ user: { id: 'alice' }, current_team: 'design' }), {
+    'X-CoFlow-CLI-User': 'alice', 'X-CoFlow-CLI-Team': 'design',
+  });
+  assert.equal(assistantHeaders(null), undefined);
+});
+
+test('MCP needs approved read-only tools plus a live or renewable OAuth grant', () => {
+  const now = Date.parse('2026-11-01T00:00:00Z');
+  const approved = { verified_at: '2026-10-31', approved_tools: [{ name: 'search' }] };
+  const oauth = { ...approved, auth_type: 'oauth', oauth_status: 'connected', oauth_expires_at: new Date(now).toISOString() };
+  assert.equal(canUseMCP(approved, now), true);
+  assert.equal(canUseMCP(oauth, now - 1), true);
+  assert.equal(mcpOAuthState(oauth, now), 'expired');
+  assert.equal(canUseMCP(oauth, now), false);
+  assert.equal(canUseMCP({ ...oauth, oauth_refreshable: true }, now), true);
+  assert.equal(canUseMCP({ ...oauth, approved_tools: [] }, now - 1), false);
+  assert.equal(canUseMCP({ ...oauth, verified_at: null }, now - 1), false);
+  for (const oauth_status of ['revoked', 'disconnected', undefined]) {
+    assert.equal(canUseMCP({ ...oauth, oauth_status, oauth_refreshable: true }, now - 1), false);
+  }
+});
+
+test('MCP browser authorization only navigates to HTTPS without credentials or fragments', () => {
+  const target = 'https://auth.example/authorize?state=synthetic';
+  assert.equal(mcpAuthorizationURL(target), target);
+  for (const location of ['http://auth.example', '/authorize', 'javascript:void(0)', 'https://a@auth.example', target + '#fragment']) {
+    assert.throws(() => mcpAuthorizationURL(location), /OAuth/);
+  }
+});
+
+test('team budgets have localized limits and failure receipts, isolated from personal settings', () => {
+  const budget = { used: 1500, limit: 2000, exhausted: false };
+  const team = { scope: 'team', budget };
+  const personal = { ...team, scope: 'personal' };
+  const t = (key, fields) => translate('en', key, fields);
+  assert.equal(teamBudget(personal), undefined);
+  assert.equal(budgetLabel(personal, t), undefined);
+  assert.equal(budgetLabel(team, t), '1,500 / 2,000 requests this month');
+  assert.match(budgetLabel({ ...team, budget: { ...budget, limit: 0 } }, t), /Unlimited/);
+  assert.match(budgetLabel({ ...team, budget: { ...budget, exhausted: true } }, t), /limit reached/);
+  assert.match(t(chatFailureMessage('team_budget')), /team AI configuration/);
+  assert.equal(runDiagnostics({ number: 1, failure: 'team_budget' }).failure, 'team_budget');
+});
+
+test('offline demo refuses OAuth and budget changes without disclosing or storing credentials', async () => {
+  assert.deepEqual(await publicDemoRequest('/assistant/mcp'), { items: [] });
+  for (const action of ['start', 'refresh', 'disconnect', 'revoke']) {
+    await assert.rejects(publicDemoRequest('/assistant/mcp/test/oauth/' + action, { method: 'POST' }), /MCP/);
+  }
+  await assert.rejects(publicDemoRequest('/assistant/configs/demo-ai/budget', { method: 'PUT' }), /演示/);
+  assert.equal((await publicDemoRequest('/assistant/configs')).items[0].budget, undefined);
+});
+
+test('CLI authorization requires a separate provider click and only exposes the host', () => {
+  const target = 'https://login.example.com/authorize?state=synthetic&code_challenge=fake';
+  const navigation = [];
+  const go = url => navigation.push(url);
+  const preview = cliAIPreview('ai mcp-oauth-start', { expected_revision: 7 });
+  assert.match(translate('en', preview.hint), /provider domain/);
+  const result = cliReceipt('ai mcp-oauth-start', { authorization_url: target }, go);
+  assert.equal(result.authorization.host, 'login.example.com');
+  assert.equal(navigation.length, 0);
+  assert.match(translate('en', result.message), /Awaiting provider approval/);
+  assert.doesNotMatch(JSON.stringify(result), /authorization_url|synthetic|code_challenge|https:/);
+  result.authorization.open();
+  assert.deepEqual(navigation, [target]);
+  for (const value of [null, [], 'javascript:void(0)', 'http://login.example.com', 'https://a@b.example']) {
+    assert.throws(() => cliReceipt('ai mcp-oauth-start', { authorization_url: value }, go), /OAuth/);
+  }
+  assert.deepEqual(navigation, [target]);
+});
+
+test('CLI OAuth receipts distinguish local and remote revocation and exclude sensitive fields', () => {
+  const go = () => assert.fail('only a confirmed start may redirect');
+  const connection = { id: 'am_synthetic', revision: 7 };
+  const reply = { ...connection, auth_type: 'oauth', authorization_url: 'private-url', refresh_token: 'private-token' };
+  const draft = { name: 'Docs', scope: 'team', url: 'https://docs.example/mcp', auth_type: 'oauth', oauth_client_id: 'public-app' };
+  assert.ok(cliAIPreview('ai mcp-create', draft));
+  assert.throws(() => cliAIPreview('ai mcp-create', { ...draft, client_secret: 'private-key' }));
+  assert.throws(() => cliAIPreview('ai mcp-create', { ...draft, oauth_issuer: 'https://provider.example?token=private' }));
+  assert.equal(cliAIPreview('ai mcp-create', { auth_type: 'bearer' }), null);
+  assert.match(cliReceipt('ai mcp-create', reply, go).message, /尚未授权/);
+  assert.match(cliReceipt('ai mcp-oauth-refresh', reply, go).message, /已续期/);
+  assert.match(cliReceipt('ai mcp-oauth-disconnect', reply, go).message, /未向服务商请求撤销/);
+  for (const confirmed of [true, false, undefined]) {
+    const result = cliReceipt('ai mcp-oauth-revoke', { ...reply, revocation_confirmed: confirmed }, go);
+    assert.deepEqual(result.connection, connection);
+    assert.match(translate('en', result.message), confirmed ? /acknowledged/ : /Confirm revocation/);
+    assert.doesNotMatch(JSON.stringify(result), /private-/);
+  }
+  assert.doesNotMatch(cliReviewJSON({ payload: reply, api_key: 'private-key' }), /private-/);
+  assert.doesNotMatch(cliReceipt('ai mcp-list', { items: [reply] }, go).json, /private-/);
+  assert.equal(cliReceipt('report edit', { id: 'result' }, go).json, JSON.stringify({ id: 'result' }, null, 2));
+});
+
+test('CLI shared model budget previews distinguish unlimited, reject malformed drafts, and return UTC usage', () => {
+  const body = { expected_revision: 3, limit: 0 };
+  const unlimited = cliAIPreview('ai budget-set', body);
+  assert.equal(unlimited.limit, 0);
+  assert.match(translate('en', unlimited.hint), /UTC/);
+  assert.equal(cliAIPreview('ai budget-set', { ...body, limit: 1_000_000_000 }).limit, 1_000_000_000);
+  for (const limit of ['0', 1.5, -1, 1_000_000_001, null, undefined]) {
+    assert.throws(() => cliAIPreview('ai budget-set', { ...body, limit }));
+  }
+  assert.throws(() => cliAIPreview('ai budget-show', body));
+  assert.throws(() => cliAIPreview('ai mcp-oauth-start', { expected_revision: 0 }));
+  assert.throws(() => cliAIPreview('ai mcp-oauth-start', { expected_revision: 1, authorization_url: 'https://unexpected.example' }));
+  const budget = { revision: 4, limit: 0, used: 12, tokens: 4200, unreported: 1, exhausted: false, resets_at: '2027-01-01T00:00:00Z' };
+  for (const command of ['ai budget-show', 'ai budget-set']) {
+    const result = cliReceipt(command, { ...budget, api_key: 'private-key' }, assert.fail);
+    assert.deepEqual(result.budget, budget);
+    assert.throws(() => cliReceipt(command, { ...budget, resets_at: 'invalid' }, assert.fail));
+  }
 });

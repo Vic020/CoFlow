@@ -302,6 +302,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 		}
 		c.JSON(200, gin.H{"items": v})
 	})
+	registerMCPOAuth(g, s, session)
 	g.GET("/mcp", func(c *gin.Context) {
 		v, e := s.MCPConnections(c.Request.Context(), principal(c))
 		if e != nil {
@@ -386,6 +387,27 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 	})
 	g.POST("/configs", save)
 	g.PUT("/configs/:id", save)
+	g.GET("/configs/:id/budget", func(c *gin.Context) {
+		c.Header("Cache-Control", "private, no-store")
+		v, err := s.TeamBudget(c.Request.Context(), principal(c), c.Param("id"))
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(200, v)
+	})
+	g.PUT("/configs/:id/budget", func(c *gin.Context) {
+		var in assistant.BudgetInput
+		if !decode(c, &in) {
+			return
+		}
+		v, err := s.SaveTeamBudget(c.Request.Context(), principal(c), c.Param("id"), in)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(200, v)
+	})
 	g.DELETE("/configs/:id", func(c *gin.Context) {
 		var in struct {
 			Revision int `json:"expected_revision"`

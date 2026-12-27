@@ -151,6 +151,36 @@ coflow request status --id REQUEST_ID --json
 
 The person can execute or reject the draft once, within 30 minutes. Query with the original credential in the same workspace for up to 30 days. Status reads never repeat the action. `pending` and `executing` require waiting. `rejected` and `expired` stop that request. `succeeded` and `failed` return only the HTTP outcome. Read the target to verify the actual effect. For `unknown` or lost responses, reconcile first and avoid issuing a duplicate. A local `--prepare` draft has no tracking ID.
 
+## Team model budgets and MCP OAuth
+
+Check `coflow help ai --json` and `coflow whoami --json` for the right account, workspace and `ai-review-v1`. Use an unrestricted workspace credential. A project- or Todo-limited grant cannot prepare these requests. If the command or capability is missing, use the matching web settings on a supported instance. Do not send OAuth fields to an older server.
+
+Use [browser review](#when-a-person-must-confirm-in-the-browser) even for reads. The examples use local drafts. For a tracked request replace `--prepare` with `--submit` on a server with `cli-requests-v1`. Check `coflow request status --id REQUEST_ID --json` using the original credential. The terminal receives the HTTP outcome only. Verify the effect on the review page or in the relevant settings. Never paste a provider URL containing state, a callback, a token, a client secret or a session cookie into a conversation or tracked request.
+
+### Shared model budget
+
+1. Review `coflow ai config-list --prepare` to find a shared configuration. Use `coflow ai budget-show --id CONFIG_ID --prepare` to see the current limit, calls used, exhaustion state, usage and reset time. These reads do not call a model.
+2. Only a team administrator may set a requested cap. For example, to allow 500 calls per UTC calendar month, prepare `coflow ai budget-set --id CONFIG_ID --limit 500 --revision BUDGET_REV --prepare`. Use the revision from **budget-show**, or `budget.revision` from the configuration list. The model has a separate revision. Zero removes the cap and preserves usage. On conflict reread and reconcile before preparing another change.
+3. Read the budget again. Each admitted model request consumes one call, including retries, individual tool rounds and saved configuration checks. Failed requests can count. Tokens are reported separately. If exhausted, explain when it resets and offer a change by an administrator. Switching to an authorized personal configuration changes who pays. Never switch automatically.
+
+### Remote MCP connection
+
+1. Review `coflow ai mcp-list --prepare` first. Reuse an existing connection if appropriate. Its owner manages a personal connection and an administrator manages a team connection. For a new connection register the callback shown under **AI → MCP connections** with the provider as a public PKCE client. Save only public metadata in a local file such as `mcp.json` and run `coflow ai mcp-create --file mcp.json --prepare`.
+
+   ```json
+   {"name":"Project lookup","scope":"personal","url":"https://mcp.example.com/tools","auth_type":"oauth","oauth_client_id":"PUBLIC_CLIENT_ID"}
+   ```
+
+2. Read the saved connection ID and revision. Run `coflow ai mcp-oauth-start --id CONNECTION_ID --revision REV --prepare`. Review the service and issuer, then complete consent in the same browser session within ten minutes. Starting again replaces a pending flow. A successful start receipt only confirms initiation. Check that the connection shows **Connected** after return.
+3. Review `coflow ai mcp-verify --id CONNECTION_ID --prepare`. Inspect the latest tool definitions and select only the requested read-only tools. For `coflow ai mcp-approve --id CONNECTION_ID --file tools.json --prepare` use the post-verification revision and exact approved names, for example `{"expected_revision":3,"tools":["lookup"]}`. Verify the saved selection. Authorization alone enables no tools.
+4. Choose just the requested action below and use the latest **connection** revision. Check the resulting state in MCP connections. After reauthorization, verify the tools and approve them again.
+
+| Action | Example | What to verify |
+| --- | --- | --- |
+| Renew | `coflow ai mcp-oauth-refresh --id CONNECTION_ID --revision REV --prepare` | Check expiry. Renewal also happens on use after expiry if a refresh token is available. Otherwise authorize again. |
+| Disconnect | `coflow ai mcp-oauth-disconnect --id CONNECTION_ID --revision REV --prepare` | Local credentials and tool approvals are cleared. Provider consent may remain. |
+| Revoke | `coflow ai mcp-oauth-revoke --id CONNECTION_ID --revision REV --prepare` | Choose this directly when provider revocation is intended. Check the provider confirmation separately. If unconfirmed, revoke at the provider. |
+
 ## Use it from an agent
 
 - Start with `coflow whoami --json`. Report the actual workspace and user before acting, and stop if they differ from the user's intended target.

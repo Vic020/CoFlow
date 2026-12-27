@@ -4,6 +4,7 @@ import { ChangeSummary } from "./milestone-workspace";
 import { actions as msActions } from "@/lib/milestone";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { AssistantAnswer, Markdown } from "./markdown";
 import { ScheduleText } from "./schedule-editor";
 import { civilDay, validCivilDay } from "../lib/calendar";
@@ -69,6 +70,8 @@ import {
 import { request } from "@/lib/types";
 import { TurnDetails } from "./assistant-run";
 import { AssistantOperations, ContextTaskNotice, OperationBadge } from "./assistant-operations";
+import { budgetLabel, teamBudget } from "@/lib/assistant-access";
+import { BudgetWarning } from "./assistant-budget";
 import { publicDemo } from "@/lib/runtime";
 
 function ApprovalModeMenu() {
@@ -130,13 +133,30 @@ export function AssistantWorkspace({ compact = false }: { compact?: boolean }) {
     { id: "mcp", label: "MCP 连接", Icon: Plug },
   ] as const;
   const [shareID, setShareID] = useState("");
+  const [mcpReturn, setMCPReturn] = useState("");
+  const router = useRouter();
+  const query = useSearchParams().toString();
   useEffect(() => {
-    if (!compact && !publicDemo) {
-      setShareID(
-        new URLSearchParams(window.location.search).get("share") || "",
-      );
+    if (compact || publicDemo) return;
+    const params = new URLSearchParams(query);
+    if (!params.has("mcp_oauth")) {
+      setShareID(params.get("share") || "");
+      return;
     }
-  }, [compact]);
+    // Let the shared filters finish restoring the URL before consuming this
+    // one-shot callback, or their outstanding replace can restore the result.
+    if (!params.has("filters")) return;
+    const result = params.get("mcp_oauth");
+    if (result && ["connected", "failed", "cancelled"].includes(result)) {
+      setMCPReturn(result);
+      setPage("mcp");
+    }
+    params.delete("mcp_oauth");
+    router.replace(`/assistant?${params}`, { scroll: false });
+  }, [compact, query, router]);
+  useEffect(() => {
+    if (page !== "mcp" && mcpReturn) setMCPReturn("");
+  }, [page, mcpReturn]);
   if (shareID && !compact) return <SharedAssistantConversation id={shareID} />;
   if (compact) return <AssistantChat compact />;
   return (
@@ -204,6 +224,7 @@ export function AssistantWorkspace({ compact = false }: { compact?: boolean }) {
             <AssistantTools
               key={page}
               page={page}
+              mcpReturn={mcpReturn}
               onClose={() => setPage("chat")}
             />
           )}
@@ -235,6 +256,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
     count + (turn.actions?.filter((action) => action.state === "pending").length || 0), 0);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const config = ai.configs.find((c) => c.id === ai.configID);
+  const exhausted = teamBudget(config)?.exhausted;
   const contextTask = ai.current && !ai.busy && !ai.pending && !ai.turns.length &&
     pendingContextTask(ai.current) ? ai.current : null;
   const sourceChanged =
@@ -335,11 +357,13 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
           <SelectMenu
             label={tr("AI 配置与模型")}
             value={ai.configID}
+            onOpen={() => { if (ai.ready && !publicDemo) void ai.refresh(true); }}
             disabled={ai.busy}
             options={
               ai.configs.length
                 ? ai.configs.map((c) => ({
                     value: c.id,
+                    description: budgetLabel(c, tr),
                     label: `${tr(c.scope === "team" ? "团队共用" : "个人")} · ${c.name} · ${c.model}${c.verified_at ? "" : ` · ${tr("待验证")}`}`,
                   }))
                 : [{ value: "", label: tr("配置 AI 服务") }]
@@ -471,6 +495,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
           </Button>
         </div>
       </div>
+      {config && exhausted && <BudgetWarning config={config} />}
       {ai.template && (
         <div className="ai-template-chip">
           {templateTitle(ai.template, tr)} · v{ai.template.version}
@@ -650,7 +675,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
               <TurnDetails
                 number={index + 1}
                 turn={turn}
-                diagnose={enabled && !ai.busy && !ai.pending && auth.mode === "team" && !publicDemo && !turn.diagnose_turn
+                diagnose={enabled && !exhausted && !ai.busy && !ai.pending && auth.mode === "team" && !publicDemo && !turn.diagnose_turn
                   ? (message) => void ai.diagnose(index + 1, message)
                   : undefined}
               />
@@ -700,7 +725,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
             <p role="alert" className="error-text">
               {tr(chatErrorLabel(ai.error))}
             </p>
-            {ai.pending && !ai.busy && (ai.retryModeChanged ? (
+            {ai.pending && !ai.busy && !exhausted && (ai.retryModeChanged ? (
               <small>{tr("重试需切回原审批模式，也可以发送新请求。")}</small>
             ) : (
               <Button
@@ -719,7 +744,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
         className="ai-composer"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!input.trim() || ai.busy) return;
+          if (!input.trim() || ai.busy || exhausted) return;
           const v = input;
           latest();
           setInput("");
@@ -744,7 +769,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
               !e.nativeEvent.isComposing
             ) {
               e.preventDefault();
-              if (input.trim() && !ai.busy) {
+              if (input.trim() && !ai.busy && !exhausted) {
                 const v = input;
                 latest();
                 setInput("");
@@ -784,7 +809,7 @@ function AssistantChat({ compact = false }: { compact?: boolean }) {
           ) : (
             <Button
               size="icon"
-              disabled={!enabled || !input.trim()}
+              disabled={!enabled || exhausted || !input.trim()}
               aria-label={tr("发送")}
             >
               <ArrowUp size={18} />

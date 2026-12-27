@@ -67,6 +67,7 @@ const failureCodes = new Set([
   "timeout",
   "network",
   "task_tokens",
+  "team_budget",
   "tool_budget",
   "result_too_large",
   "interrupted",

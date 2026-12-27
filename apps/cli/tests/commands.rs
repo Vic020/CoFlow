@@ -140,7 +140,20 @@ fn command_registry_help_and_typo_contract() {
     let data = value(command(&home).args(["help", "--json"]).output().unwrap());
     assert_eq!(data["version"], env!("CARGO_PKG_VERSION"));
     let entries = data["commands"].as_array().unwrap();
-    assert_eq!(entries.len(), 146);
+    assert_eq!(entries.len(), 152);
+    for name in [
+        "ai budget-show",
+        "ai budget-set",
+        "ai mcp-oauth-start",
+        "ai mcp-oauth-refresh",
+        "ai mcp-oauth-disconnect",
+        "ai mcp-oauth-revoke",
+    ] {
+        let entry = entries.iter().find(|entry| entry["name"] == name).unwrap();
+        assert_eq!(entry["confirmation"], "browser");
+        assert_eq!(entry["review_flags"], json!(["--prepare", "--submit"]));
+        assert!(entry["details"].as_str().unwrap().contains("ai-review-v1"));
+    }
     let item = entries
         .iter()
         .find(|entry| entry["name"] == "catalog merge")
@@ -586,6 +599,314 @@ fn activity_and_receipts_use_advertised_capabilities() {
         "CAPABILITY_UNAVAILABLE",
     );
     worker.join().unwrap();
+}
+
+const AI_CAPS: &[&str] = &["ai-review-v1", "cli-requests-v1"];
+const MCP_PUBLIC: &str = r#"{"name":"Docs","scope":"personal","url":"https://mcp.example.test/mcp","auth_type":"oauth","oauth_client_id":"public-client","oauth_scope":"read"}"#;
+
+// Only the identity checks and, when expected, registration are permitted.
+// No review may call an assistant endpoint with the CLI credential.
+fn ai_review(args: &[&str], input: &str, capabilities: &[&str], tracked: bool) -> Output {
+    let home = TempDir::new().unwrap();
+    let mut identity = meta();
+    identity["agent_capabilities"] = json!(capabilities);
+    let (server, worker) = serve(2 + usize::from(tracked), move |req| {
+        match req.path.as_str() {
+            "/api/v1/health" => (200, json!({"mode":"team"})),
+            "/api/v1/meta" => {
+                auth(&req);
+                (200, identity.clone())
+            }
+            "/api/v1/cli/requests" if tracked => {
+                auth(&req);
+                assert_eq!(req.method, "POST");
+                assert!(!req.body.contains("private-test"));
+                let draft: Value = serde_json::from_str(&req.body).unwrap();
+                assert_eq!(draft["team_id"], "team-1");
+                assert_eq!(draft["user_id"], "user-1");
+                assert!(draft.get("request_id").is_none());
+                (
+                    201,
+                    json!({"command":draft["command"],"request_id":"00000000000000000000000000000001",
+                "status":"pending","expires_at":"2026-12-15T00:30:00Z"}),
+                )
+            }
+            _ => panic!("unexpected {}", req.path),
+        }
+    });
+    let out = invoke(&home, &server, args, true, input);
+    if tracked {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    worker.join().unwrap();
+    out
+}
+
+#[test]
+fn ai_review_encodes_oauth_and_budget_without_direct_execution() {
+    for mode in ["--prepare", "--submit"] {
+        let run = |args: &[&str], input: &str| {
+            let mut words = vec!["ai", mode];
+            words.extend_from_slice(args);
+            let draft = value(ai_review(&words, input, AI_CAPS, mode == "--submit"));
+            assert_eq!(draft["command"], format!("ai {}", args[0]));
+            assert_eq!(draft.get("status").is_some(), mode == "--submit");
+            if mode == "--submit" {
+                assert_eq!(draft["status"], "pending");
+                assert_eq!(
+                    draft["review_url"],
+                    format!(
+                        "{}/credentials?tab=review",
+                        draft["server"].as_str().unwrap()
+                    )
+                );
+            }
+            draft
+        };
+        let create = run(&["mcp-create", "--file", "-"], MCP_PUBLIC);
+        assert_eq!(create["path"], "/assistant/mcp");
+        assert_eq!(
+            create["body"],
+            serde_json::from_str::<Value>(MCP_PUBLIC).unwrap()
+        );
+        for verb in ["start", "refresh", "disconnect", "revoke"] {
+            let draft = run(
+                &[
+                    &format!("mcp-oauth-{verb}"),
+                    "--id",
+                    "am_1",
+                    "--revision",
+                    "2",
+                ],
+                "",
+            );
+            assert_eq!(draft["method"], "POST");
+            assert_eq!(draft["path"], format!("/assistant/mcp/am_1/oauth/{verb}"));
+            assert_eq!(draft["body"], json!({"expected_revision": 2}));
+        }
+        let show = run(&["budget-show", "--id", "ac_1"], "");
+        assert_eq!(show["method"], "GET");
+        assert_eq!(show["path"], "/assistant/configs/ac_1/budget");
+        assert!(show.get("body").is_none());
+        for limit in [0, 1_000_000_000] {
+            let set = run(
+                &[
+                    "budget-set",
+                    "--id",
+                    "ac_1",
+                    "--limit",
+                    &limit.to_string(),
+                    "--revision",
+                    "7",
+                ],
+                "",
+            );
+            assert_eq!(set["method"], "PUT");
+            assert_eq!(set["path"], show["path"]);
+            assert_eq!(set["body"], json!({"expected_revision":7,"limit":limit}));
+        }
+    }
+}
+
+#[test]
+fn ai_review_requires_both_features_for_tracking_and_keeps_legacy_bearer_local() {
+    for (args, input) in [
+        (vec!["ai", "mcp-create", "--file", "-"], MCP_PUBLIC),
+        (
+            vec!["ai", "mcp-oauth-start", "--id", "am_1", "--revision", "2"],
+            "",
+        ),
+        (vec!["ai", "budget-show", "--id", "ac_1"], ""),
+        (
+            vec![
+                "ai",
+                "budget-set",
+                "--id",
+                "ac_1",
+                "--limit",
+                "2",
+                "--revision",
+                "7",
+            ],
+            "",
+        ),
+    ] {
+        let home = TempDir::new().unwrap();
+        error(
+            invoke(&home, "http://127.0.0.1:1", &args, false, input),
+            6,
+            "BROWSER_CONFIRMATION_REQUIRED",
+        );
+        for mode in ["--prepare", "--submit"] {
+            let mut words = args.clone();
+            words.push(mode);
+            let old = ai_review(&words, input, &["cli-requests-v1"], false);
+            assert!(String::from_utf8_lossy(&old.stderr).contains("ai-review-v1"));
+            error(old, 1, "CAPABILITY_UNAVAILABLE");
+            let local = ai_review(&words, input, &["ai-review-v1"], false);
+            if mode == "--prepare" {
+                assert!(value(local).get("request_id").is_none());
+            } else {
+                assert!(String::from_utf8_lossy(&local.stderr).contains("cli-requests-v1"));
+                error(local, 1, "CAPABILITY_UNAVAILABLE");
+            }
+        }
+    }
+    let bearer = r#"{"name":"Docs","url":"https://mcp.example.test/mcp","scope":"personal","token":"private-test"}"#;
+    let draft = value(ai_review(
+        &["ai", "mcp-create", "--file", "-", "--prepare"],
+        bearer,
+        &[],
+        false,
+    ));
+    assert_eq!(draft["body"]["token"], "private-test");
+    let blocked = ai_review(
+        &["ai", "mcp-create", "--file", "-", "--submit"],
+        bearer,
+        AI_CAPS,
+        false,
+    );
+    assert!(!String::from_utf8_lossy(&blocked.stderr).contains("private-test"));
+    error(blocked, 2, "INVALID_PAYLOAD");
+}
+
+#[test]
+fn ai_review_preserves_workspace_and_route_boundaries() {
+    let home = TempDir::new().unwrap();
+    let (server, worker) = serve(4, |req| match req.path.as_str() {
+        "/api/v1/health" => (200, json!({"mode":"team"})),
+        "/api/v1/meta" => {
+            auth(&req);
+            let mut identity = meta();
+            identity["agent_capabilities"] = json!(AI_CAPS);
+            identity["project_id"] = json!("project-1");
+            (200, identity)
+        }
+        _ => panic!("Scoped login attempted {}", req.path),
+    });
+    for mode in ["--prepare", "--submit"] {
+        let args = ["ai", "budget-show", "--id", "ac_1", mode];
+        error(invoke(&home, &server, &args, true, ""), 4, "FORBIDDEN");
+    }
+    worker.join().unwrap();
+    let traversal = ["ai", "budget-show", "--id", "../configs", "--submit"];
+    error(ai_review(&traversal, "", AI_CAPS, false), 2, "INVALID_ID");
+}
+
+#[test]
+fn ai_review_rejects_credentials_and_out_of_range_values_before_registration() {
+    for (field, data) in [
+        ("token", json!("private-test")),
+        ("refresh_token", json!("private-test")),
+        ("client_secret", json!("private-test")),
+        ("api_key", json!("private-test")),
+        ("oauth_client_id", json!("")),
+        ("oauth_scope", json!({"token":"private-test"})),
+        ("url", json!("https://private-test@mcp.example.test/")),
+        (
+            "oauth_issuer",
+            json!("https://auth.example.test/?code=private-test"),
+        ),
+    ] {
+        let mut body = serde_json::from_str::<Value>(MCP_PUBLIC).unwrap();
+        body[field] = data;
+        for mode in ["--prepare", "--submit"] {
+            let out = ai_review(
+                &["ai", "mcp-create", "--file", "-", mode],
+                &body.to_string(),
+                AI_CAPS,
+                false,
+            );
+            assert!(!String::from_utf8_lossy(&out.stderr).contains("private-test"));
+            error(out, 2, "INVALID_PAYLOAD");
+        }
+    }
+    for command in ["config-create", "web-config-verify", "models"] {
+        error(
+            ai_review(
+                &["ai", command, "--file", "-", "--submit"],
+                r#"{"api_key":"private-test"}"#,
+                AI_CAPS,
+                false,
+            ),
+            2,
+            "INVALID_PAYLOAD",
+        );
+    }
+    for limit in ["-1", "1.0", "1e3", "1000000001", "99999999999999999999"] {
+        error(
+            ai_review(
+                &[
+                    "ai",
+                    "budget-set",
+                    "--id",
+                    "ac_1",
+                    "--revision",
+                    "7",
+                    "--limit",
+                    limit,
+                    "--submit",
+                ],
+                "",
+                AI_CAPS,
+                false,
+            ),
+            2,
+            "INVALID_FLAG",
+        );
+    }
+    for rev in ["0", "9007199254740992", "-1"] {
+        error(
+            ai_review(
+                &[
+                    "ai",
+                    "mcp-oauth-revoke",
+                    "--id",
+                    "am_1",
+                    "--revision",
+                    rev,
+                    "--prepare",
+                ],
+                "",
+                AI_CAPS,
+                false,
+            ),
+            2,
+            "INVALID_FLAG",
+        );
+    }
+    let home = TempDir::new().unwrap();
+    for args in [
+        vec![
+            "ai",
+            "budget-set",
+            "--id",
+            "ac_1",
+            "--limit",
+            "0",
+            "--submit",
+        ],
+        vec![
+            "ai",
+            "budget-set",
+            "--id",
+            "ac_1",
+            "--revision",
+            "7",
+            "--submit",
+        ],
+        vec!["ai", "mcp-oauth-start", "--id", "am_1", "--prepare"],
+    ] {
+        error(
+            invoke(&home, "http://127.0.0.1:1", &args, false, ""),
+            2,
+            "MISSING_FLAG",
+        );
+    }
 }
 
 #[test]

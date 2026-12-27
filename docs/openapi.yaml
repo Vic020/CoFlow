@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.8.5
+  version: 0.9.0
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -116,6 +116,10 @@ paths:
         The server verifies the session, original grant, command, method, path and body.
         A single claim precedes normal route authorization and execution. Conflicting,
         mismatched and expired confirmations return 409. Limit 100 registrations per token per hour.
+        Check ai-review-v1 for shared model budget and MCP OAuth reviews. Authorization
+        starts in the reviewing browser. A successful start receipt only confirms the
+        handoff to the browser. Check the connection after consent. Receipts never
+        contain authorization URLs, grants, or the private browser response.
       requestBody:
         required: true
         content:
@@ -1196,6 +1200,48 @@ paths:
         '200': {description: Deleted}
         '403': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+  /assistant/configs/{id}/budget:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    get:
+      operationId: getAssistantTeamBudget
+      security: [{sessionCookie: []}]
+      summary: Read one shared model's current UTC month usage and budget revision
+      description: Team members can view the aggregate in a signed-in browser. No model call is made. Personal and out-of-team configurations return 404.
+      responses:
+        '200':
+          description: Aggregate counters and independent revision for the next budget change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TeamModelBudget'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+    put:
+      operationId: setAssistantTeamBudget
+      security: [{sessionCookie: []}]
+      summary: Set the monthly request cap for one shared model
+      description: Team admins only. Uses the independent budget revision from GET /assistant/configs. Changing the cap preserves this month's counters, model verification and scheduled work. Lowering it below usage prevents new requests. Personal models are excluded.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [limit, expected_revision]
+              properties:
+                limit: {type: integer, minimum: 0, maximum: 1000000000, description: Set zero to remove the cap without clearing usage.}
+                expected_revision: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Updated policy and current usage for this team and model.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TeamModelBudget'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
   /assistant/configs/{id}/verify:
     parameters: [{name: id, in: path, required: true, schema: {type: string}}]
     post:
@@ -1561,11 +1607,18 @@ paths:
       operationId: assistantMCPConnections
       security: [{sessionCookie: []}]
       responses:
-        '200': {description: Accessible personal/team connections and reviewed tool manifests. Never returns credentials.}
+        '200':
+          description: Accessible personal and shared connections with reviewed tool manifests.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/MCPConnection'}}
     post:
       operationId: saveAssistantMCPConnection
       security: [{sessionCookie: []}]
-      description: Owner or team admin saves a public HTTPS Streamable HTTP endpoint. Optional service-issued Bearer token is encrypted separately from model credentials. ID/revision updates preserve an omitted/empty token, invalidate verification and clear tool approvals. No stdio process, OAuth flow, arbitrary redirects or external write tools.
+      description: Owner or team admin saves a public HTTPS Streamable HTTP endpoint. Bearer credentials are retained on edit only for the same endpoint and auth type. Disconnect or revoke OAuth before editing a grant. All edits clear tool approvals and verification. Only reviewed read-only MCP tools can run.
       requestBody:
         required: true
         content:
@@ -1579,11 +1632,138 @@ paths:
                 name: {type: string, maxLength: 120}
                 scope: {type: string, enum: [personal, team]}
                 url: {type: string, format: uri}
+                auth_type: {type: string, enum: [bearer, oauth], default: bearer}
+                oauth_client_id: {type: string, maxLength: 512, description: Required for OAuth. A pre-registered public client ID. Do not supply a token or client secret.}
+                oauth_scope: {type: string, maxLength: 512, description: Optional space-delimited OAuth scopes.}
+                oauth_issuer: {type: string, description: Optional HTTPS issuer URL. Omit for discovery via MCP protected resource metadata.}
                 token: {type: string, writeOnly: true, maxLength: 6000}
       responses:
-        '200': {description: Saved connection without token.}
+        '200':
+          description: Saved connection without token.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MCPConnection'}
+        '400': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+  /assistant/mcp/{id}/oauth/start:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    post:
+      operationId: startAssistantMCPOAuth
+      security: [{sessionCookie: []}]
+      description: Connection owner or shared connection admin only. Get a one-time browser authorization URL for a pre-registered public client. PKCE S256, the MCP resource, the originating team, user, session and connection revision are bound to a ten-minute flow. A new start replaces the previous pending flow.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MCPOAuthRevision'}
+      responses:
+        '200':
+          description: Open this URL in the originating browser session.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorization_url]
+                properties:
+                  authorization_url: {type: string, format: uri}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+  /assistant/mcp/{id}/oauth/refresh:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    post:
+      operationId: refreshAssistantMCPOAuth
+      security: [{sessionCookie: []}]
+      description: Connection owner or shared connection admin only. Refresh a grant using its encrypted refresh token. A valid refresh retains tool approvals. An expired grant without a successful renewal cannot be used.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MCPOAuthRevision'}
+      responses:
+        '200':
+          description: Current connection state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MCPConnection'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+  /assistant/mcp/{id}/oauth/disconnect:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    post:
+      operationId: disconnectAssistantMCPOAuth
+      security: [{sessionCookie: []}]
+      description: Connection owner or shared connection admin only. Forget local credentials, pending flow and all tool approvals. Leaves any issuer grant intact.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MCPOAuthRevision'}
+      responses:
+        '200':
+          description: Current connection state.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - {$ref: '#/components/schemas/MCPConnection'}
+                - type: object
+                  properties:
+                    revocation_confirmed: {type: boolean, description: True only when remote revocation was requested and acknowledged.}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /assistant/mcp/{id}/oauth/revoke:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    post:
+      operationId: revokeAssistantMCPOAuth
+      security: [{sessionCookie: []}]
+      description: Connection owner or shared connection admin only. Clear access locally before requesting issuer revocation. If remote revocation is not confirmed, finish revoking access at the provider.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MCPOAuthRevision'}
+      responses:
+        '200':
+          description: Current connection state.
+          content:
+            application/json:
+              schema:
+                allOf:
+                - {$ref: '#/components/schemas/MCPConnection'}
+                - type: object
+                  properties:
+                    revocation_confirmed: {type: boolean, description: True only when remote revocation was requested and acknowledged.}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+  /assistant/mcp/oauth/callback:
+    get:
+      operationId: finishAssistantMCPOAuth
+      security: [{sessionCookie: []}]
+      description: Browser return from the issuer in the originating session. Consumes a single pending state. A successful exchange clears prior verification and approvals. Never pass an Agent token.
+      parameters:
+      - {name: state, in: query, required: true, schema: {type: string}}
+      - {name: code, in: query, schema: {type: string}}
+      - {name: iss, in: query, schema: {type: string}}
+      - {name: error, in: query, schema: {type: string}}
+      responses:
+        '303':
+          description: Return to the assistant with a result only.
+          headers:
+            Location:
+              schema: {type: string, enum: ['/assistant?mcp_oauth=connected', '/assistant?mcp_oauth=cancelled', '/assistant?mcp_oauth=failed']}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
   /assistant/mcp/{id}/verify:
     parameters: [{name: id, in: path, required: true, schema: {type: string}}]
     post:
@@ -2080,7 +2260,7 @@ paths:
       operationId: getMetadata
       responses:
         '200':
-          description: Current authenticated member and team, members, projects, domains, role, mode and timezone. Requires reports:read, todos:read, calendar:read, milestones:read or context:read. Check agent_capabilities for milestones-v1, activity-v1 and cli-requests-v1.
+          description: Current authenticated member and team, members, projects, domains, role, mode and timezone. Requires reports:read, todos:read, calendar:read, milestones:read or context:read. Check agent_capabilities for milestones-v1, activity-v1, cli-requests-v1 and ai-review-v1. The latter advertises browser review of shared model budgets and MCP OAuth operations without granting session privileges.
           content:
             application/json:
               schema:
@@ -3860,6 +4040,46 @@ components:
         expected_revision: {type: integer, minimum: 1}
         is_default: {type: boolean}
         verification_token: {type: string, writeOnly: true, description: Matching transient proof; required for new or changed connections.}
+    TeamModelBudget:
+      type: object
+      readOnly: true
+      description: Shared model only. Counts outbound model attempts for the current UTC month, including retries, verification of saved models and calls without a response. Replaying an already completed request does not use another slot. No balance or billing estimate.
+      required: [limit, used, tokens, unreported, resets_at, revision, exhausted]
+      properties:
+        limit: {type: integer, minimum: 0, maximum: 1000000000, description: Zero means unlimited.}
+        used: {type: integer, minimum: 0, description: Attempts admitted before dispatch.}
+        tokens: {type: integer, minimum: 0, description: Token usage reported by the model provider.}
+        unreported: {type: integer, minimum: 0, description: 'Attempts with no reported usage yet, including in-flight calls.'}
+        resets_at: {type: string, format: date-time}
+        revision: {type: integer, minimum: 1, description: Changes when an admin sets the cap.}
+        exhausted: {type: boolean}
+    MCPConnection:
+      type: object
+      description: Metadata for a personal connection in this team or a shared team connection. Secrets and OAuth grants are never returned.
+      required: [id, name, scope, url, auth_type, revision, editable, tools, approved_tools]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        scope: {type: string, enum: [personal, team]}
+        url: {type: string, format: uri}
+        revision: {type: integer}
+        auth_type: {type: string, enum: [bearer, oauth]}
+        editable: {type: boolean}
+        tools: {type: array, items: {type: object}}
+        approved_tools: {type: array, items: {type: object}}
+        verified_at: {type: [string, 'null'], format: date-time}
+        oauth_client_id: {type: string}
+        oauth_scope: {type: string}
+        oauth_issuer: {type: string, format: uri}
+        oauth_status: {type: string, enum: [disconnected, connected, expired, revoked], description: Local grant state. A revoked connection does not guarantee the issuer confirmed revocation.}
+        oauth_expires_at: {type: string, format: date-time}
+        oauth_refreshable: {type: boolean, default: false}
+        oauth_revocable: {type: boolean, default: false}
+    MCPOAuthRevision:
+      type: object
+      required: [expected_revision]
+      properties:
+        expected_revision: {type: integer, minimum: 1, description: Current MCP connection revision.}
     AIConfig:
       type: object
       properties:
@@ -3874,6 +4094,7 @@ components:
         is_default: {type: boolean}
         verified_at: {type: [string, 'null'], format: date-time}
         editable: {type: boolean}
+        budget: {$ref: '#/components/schemas/TeamModelBudget'}
     AIConfigWrite:
       type: object
       required: [name, scope, provider, protocol, base_url, model]

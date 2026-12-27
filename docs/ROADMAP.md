@@ -1,6 +1,8 @@
 # CoFlow 版本工作计划
 
-当前版本为 **0.8.5**。[本版](releases/v0.8.5.md) 为简报上报增加并发保护，改进上线进度、恢复和验收。0.9 的远程 MCP OAuth 与团队 AI 用量预算仍在计划中。
+当前版本为 **0.9.0**。[本版](releases/v0.9.0.md) 支持[远程 MCP OAuth 与团队 AI 用量预算](ASSISTANT_NEXT_STEPS.md)。CLI 0.9.0 和 Skill 1.9.0 可以准备这两类网页审批请求并回查结果。
+
+[0.8.5](releases/v0.8.5.md) 为简报上报增加并发保护，改进上线进度、恢复和验收。
 
 [0.8.4](releases/v0.8.4.md) 支持在里程碑中收集近期简报、合并重复的 Context 文档和追踪 AI 失败任务。UI/UX 2.0 和 CLI、Skill 自动更新见 [0.8.3 发布说明](releases/v0.8.3.md)。Rust CLI、设备授权、Activity 和助手新增能力见 [0.7.0 发布说明](releases/v0.7.0.md)。后续开发变化记录到 CHANGELOG 的 Unreleased。
 
@@ -26,16 +28,16 @@
 | 0.6 | 数据统计 | 按团队、项目、领域、成员与 Agent 来源查看进展、任务流转及交付趋势，回溯原始记录 |
 | 0.7 | CLI 与 Activity | 通过 Rust CLI 接入团队，关注项目、成员、简报和任务，分享只读助手会话 |
 | 0.8 | CLI 协作与审批回查 | 查询动态、管理关注、指派与排期、讨论与交付验收、回查网页审批结果 |
+| 0.9 | MCP 授权与团队 AI 预算 | 浏览器授权、续期、断开与撤销，按团队共用配置设置每月调用上限 |
 
 0.7.4 增加 Activity 个人 AI 总结和 Timeline 分栏阅读。0.7.5 增加 Context 提取预览、跨页任务进度和 AI 对话中断恢复。0.7.6 支持 AI 后台任务与断点继续，改进排期确认、Context 阅读和跨页提取。个人任务用量设置与团队用量预算分开管理。0.7.7 支持分批生成和恢复 AI 总结，统一助手回答排版，修复同一回复多任务确认冲突。0.8.0 支持 CLI 查询动态、管理关注和回查网页审批，并补充了任务指派、排期、交流和验收命令。发布状态见 [更新日志](../CHANGELOG.md)。
 
 ## 后续双周计划
 
-2026-12-15 复核。每个功能版本两周，每周安排一项尚未交付的功能。日期按上海时间计算，含首尾两天。两项均通过验收后再决定是否发布。
+2026-12-27 复核。[0.9](https://github.com/Vic020/CoFlow/milestone/6) 的 [MCP 授权](https://github.com/Vic020/CoFlow/issues/10)与[团队预算](https://github.com/Vic020/CoFlow/issues/11)已完成开发和隔离验收，0.10 保留原计划。每个功能版本两周，每周安排一项尚未交付的功能。日期按上海时间计算，含首尾两天。两项均通过验收后再决定是否发布。
 
 | 里程碑 | 第一周 | 第二周 | 计划验收日 |
 | --- | --- | --- | --- |
-| [0.9 · MCP 授权与团队 AI 预算](https://github.com/Vic020/CoFlow/milestone/6) | 12/28–01/03 [远程 MCP OAuth 连接与撤销](https://github.com/Vic020/CoFlow/issues/10) | 01/04–01/10 [团队 AI 共用配置用量预算](https://github.com/Vic020/CoFlow/issues/11) | 2027-01-10 |
 | [0.10 · Data 知识指标与导出](https://github.com/Vic020/CoFlow/milestone/7) | 01/11–01/17 [Context 复核和有效性指标](https://github.com/Vic020/CoFlow/issues/12) | 01/18–01/24 [按当前筛选导出 CSV](https://github.com/Vic020/CoFlow/issues/13) | 2027-01-24 |
 
 [跨版本专项验收](https://github.com/Vic020/CoFlow/milestone/1)保留两项开放工作。[跨工具、跨成员交接和远程 MCP](https://github.com/Vic020/CoFlow/issues/2)与[异地网络、跨设备和容量恢复](https://github.com/Vic020/CoFlow/issues/3)待环境就绪后分别安排。已交付版本不重复占用开发甘特。
@@ -174,7 +176,7 @@
 
 首版纳入 0.4.0，发布与部署结果独立记录，详见 [AI 助手使用与实现边界](ASSISTANT_V0.4.md)。包含独立页／侧面板、三个常见任务、团队／个人配置、DeepSeek／GLM 的 Chat Completions 与 OpenAI／Codex 的 Responses 协议适配，以及查询和待确认的任务创建／排期／简报操作。已支持 SSE 正文流式及完整回复切换。真实服务商的测试范围见下方协作闭环。
 
-0.4.0 已纳入历史搜索／分页／归档恢复、版本化任务模板、默认草稿的持久定时执行，以及经过清单授权的远程只读 MCP Client，范围见 [助手工作流](ASSISTANT_NEXT_STEPS.md)。远程 MCP 的 OAuth 授权、外部写入和对外 MCP Server 仍未开通。
+0.4.0 已纳入历史搜索／分页／归档恢复、版本化任务模板、默认草稿的持久定时执行，以及经过清单授权的远程只读 MCP Client，范围见 [助手工作流](ASSISTANT_NEXT_STEPS.md)。0.9.0 补充远程 MCP 的 OAuth 授权。外部写入和对外 MCP Server 仍未开通。
 
 ### 目标与入口
 
@@ -258,7 +260,7 @@ AI 使用与网页相同的业务接口，支持增删改查（CRUD），实际�
 | P1 | 轻量阻塞依赖 | 0.5.0：前置任务、等待成员、解除条件、循环检测及完成保护，不自动排程，见 [Context 与协作](CONTEXT.md) |
 | P1 | 持续委托记录 | 0.5.0：任务／项目、成员、编辑／推进／评论／排期、有效期和撤销；逐次复核原权限，不含提醒／分配／外部 Agent 执行，见 [Context 与协作](CONTEXT.md) |
 
-阻塞依赖和持续委托已随 [0.5](https://github.com/Vic020/CoFlow/milestone/2) 交付。远程 MCP OAuth 和团队共用配置的用量预算排在 0.9。
+阻塞依赖和持续委托已随 [0.5](https://github.com/Vic020/CoFlow/milestone/2) 交付。远程 MCP OAuth 和团队共用配置的用量预算已纳入 0.9.0。
 
 ## 0.5 · Context 团队上下文
 

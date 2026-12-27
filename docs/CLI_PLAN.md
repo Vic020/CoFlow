@@ -64,6 +64,25 @@ Go 对每次操作取用户现有权限、授权范围和对象规则的交集�
 
 在仓库根目录运行 `cargo install --path apps/cli --locked --root "$HOME/.coflow"` 安装。构建需要 Rust，运行只需要安装后的 `coflow` 二进制。用 `coflow help --json` 获取此版本的完整命令和确认要求。
 
+## 团队 AI 预算与 MCP OAuth
+
+在 CLI 0.9.0 及以上版本用 `coflow help ai --json` 查看命令，用 `coflow whoami --json` 核对账号、空间和 `ai-review-v1`。以下命令均通过[网页确认](#网页确认)执行。示例使用 `--prepare`，需要跟踪时可在同时支持 `cli-requests-v1` 的实例改用 `--submit`。仅限单个项目或 Todo 的凭证不可用。
+
+| 操作 | 命令 |
+| --- | --- |
+| 查看本月用量、上限与重置时间 | `coflow ai budget-show --id CONFIG_ID --prepare` |
+| 申请设置每月 500 次调用上限 | `coflow ai budget-set --id CONFIG_ID --limit 500 --revision BUDGET_REV --prepare` |
+| 在浏览器发起授权 | `coflow ai mcp-oauth-start --id CONNECTION_ID --revision REV --prepare` |
+| 使用已保存的刷新令牌续期 | `coflow ai mcp-oauth-refresh --id CONNECTION_ID --revision REV --prepare` |
+| 断开本地连接并清除工具审批 | `coflow ai mcp-oauth-disconnect --id CONNECTION_ID --revision REV --prepare` |
+| 清除本地授权并请求服务商撤销 | `coflow ai mcp-oauth-revoke --id CONNECTION_ID --revision REV --prepare` |
+
+预算查询无需调用模型。用 `ai config-list --prepare` 查共用配置 ID，设限时使用 `budget-show` 返回的预算修订号，仅管理员能修改。上限填 0 可恢复不限次数，当月用量保留。额度按 UTC 自然月重置，耗尽后查看重置时间或联系管理员。
+
+先用 `ai mcp-list --prepare` 检查已有连接和修订号。新连接通过 `ai mcp-create` 保存公开客户端配置，再发起授权。核对服务商域名，在原浏览器会话内完成授权，随后用 `ai mcp-verify` 和 `ai mcp-approve` 逐项核准只读工具。团队连接由管理员处理。需要服务商撤销时直接选撤销，先断开会清除撤销需要的令牌。
+
+授权请求的成功回执仅表示已生成授权地址。最终连接状态、工具清单和远端撤销结果需在网页核实。切勿将密钥、令牌或授权回调地址中的参数放入审批请求。完整示例见 [Skill CLI 指南](../skills/coflow/references/cli.md#team-model-budgets-and-mcp-oauth)。
+
 ## 执行约定
 
 - 统一提供 `--json`、`--help` 和 `--non-interactive`。JSON 标准输出只有结果，诊断走标准错误，退出码区分输入错误、身份失效、权限不足、修订冲突、等待确认和网络故障。

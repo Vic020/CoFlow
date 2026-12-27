@@ -2,7 +2,7 @@
 
 <!-- Generated from apps/cli/commands.json. Run node scripts/sync-cli-reference.mjs. -->
 
-This table lists all 146 registered commands. See the [CLI guide](cli.md) for workflows and `coflow help COMMAND --json` for flags and examples in your installed version.
+This table lists all 152 registered commands. See the [CLI guide](cli.md) for workflows and `coflow help COMMAND --json` for flags and examples in your installed version.
 
 Commands marked Browser accept `--submit` for a tracked request or `--prepare` for a local draft. Review either in **Agent credentials → Review CLI request**. Device login and grant instead use a browser pairing code. Scope cells show the scopes declared for the command. Identity, workspace and object permissions still apply.
 
@@ -18,11 +18,13 @@ Commands marked Browser accept `--submit` for a tracked request or `--prepare` f
 | `coflow activity unfollow --kind KIND --id ID` | Unfollow one project, member, report or task. | write | `activity:read`, `activity:write` |
 | `coflow ai action-confirm --id ID --file input.json` | Confirm a reviewed assistant proposal. | write · Browser | — |
 | `coflow ai action-edit --id ID --file input.json` | Edit a pending assistant proposal. | write · Browser | — |
+| `coflow ai budget-set --id ID --limit N --revision REV` | Set the monthly request limit of a shared team model configuration. | write · Browser | — |
+| `coflow ai budget-show --id ID` | Review monthly usage and the budget revision of a shared team model configuration. | read · Browser | — |
 | `coflow ai chat --file input.json` | Send a message to the assistant. | write · Browser | — |
 | `coflow ai config-change --id ID --file input.json` | Update a model configuration. | write · Browser | — |
 | `coflow ai config-create --file input.json` | Save a model configuration. | write · Browser | — |
 | `coflow ai config-delete --id ID --file input.json` | Remove a model configuration. | write · Browser | — |
-| `coflow ai config-list` | List model configurations. | read · Browser | — |
+| `coflow ai config-list` | List model configurations and available team budget status. | read · Browser | — |
 | `coflow ai config-verify --file input.json` | Check a draft model configuration before saving. | write · Browser | — |
 | `coflow ai config-verify-saved --id ID` | Check a saved model configuration. | write · Browser | — |
 | `coflow ai context-organize --file input.json` | Run the assistant's Context organization flow. | write · Browser | — |
@@ -37,7 +39,11 @@ Commands marked Browser accept `--submit` for a tracked request or `--prepare` f
 | `coflow ai job-runs --id ID` | Read scheduled job runs. | read · Browser | — |
 | `coflow ai mcp-approve --id ID --file input.json` | Approve reviewed MCP tools. | write · Browser | — |
 | `coflow ai mcp-create --file input.json` | Add an MCP connection for review. | write · Browser | — |
-| `coflow ai mcp-list` | List configured MCP connections. | read · Browser | — |
+| `coflow ai mcp-list` | List MCP connections, revisions and available OAuth status. | read · Browser | — |
+| `coflow ai mcp-oauth-disconnect --id ID --revision REV` | Disconnect an OAuth MCP connection locally. | write · Browser | — |
+| `coflow ai mcp-oauth-refresh --id ID --revision REV` | Refresh an OAuth MCP connection. | write · Browser | — |
+| `coflow ai mcp-oauth-revoke --id ID --revision REV` | Revoke local OAuth access and request revocation at the MCP provider. | write · Browser | — |
+| `coflow ai mcp-oauth-start --id ID --revision REV` | Start browser authorization for an OAuth MCP connection. | write · Browser | — |
 | `coflow ai mcp-verify --id ID` | Verify an MCP connection. | write · Browser | — |
 | `coflow ai models --file input.json` | Read model IDs offered by a provider. | write · Browser | — |
 | `coflow ai preference --file input.json` | Choose your default assistant configuration. | write · Browser | — |

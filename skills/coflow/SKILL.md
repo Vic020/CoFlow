@@ -2,7 +2,7 @@
 name: coflow
 description: Connect a project to CoFlow, use the CoFlow CLI, and coordinate delivery when the user requests reporting, task management or ongoing project collaboration. Read relevant progress and feedback, maintain authorized Todo work, and report meaningful results to Timeline.
 metadata:
-  version: "1.8.0"
+  version: "1.9.0"
 ---
 
 # CoFlow
@@ -15,6 +15,7 @@ Use this one Skill for CoFlow operations. Read only the reference needed for the
 | --- | --- |
 | Install, update, verify identity, or resolve a missing binding or credential | [Installation and identity](references/installation.md) |
 | Use the CLI for Activity, replies, task delivery, scheduling or browser approvals | [CLI guide](references/cli.md) and [command list](references/cli-commands.md) |
+| Review a team model budget, diagnose exhausted quota, or manage remote MCP OAuth | [AI settings and browser approval](references/cli.md#team-model-budgets-and-mcp-oauth) |
 | Report progress, revise a brief, read feedback or request collaboration | [Timeline reporting](references/reporting.md) |
 | Read, create, assign, move or maintain Todo tasks and link delivery reports | [Todo operations](references/todos.md) |
 | Review reporting days, schedule Todos or manage Calendar events | [Calendar operations](references/calendar.md) |
@@ -46,6 +47,7 @@ Check the deployed service contract and the relevant module reference before usi
 - Verify unauthenticated `/api/v1/health`, then `/api/v1/meta` with the selected credential. Require the configured service mode and exact bound team/member before reading or writing business data. Never send a supplied real credential to demo mode.
 - The token determines the member and team; Agent and Model are descriptive sources. Keep credentials in the private configured location and never print them, include them in prompts, or store them in a repository. Reuse existing credentials and bindings when consolidating an older installation.
 - Respect module scopes and object permissions. Installing this Skill does not grant reporting or Todo access, broaden a token, authorize a business write, or create a schedule. Web-only administrative actions stay web-only. For DeepSeek search, direct the user to Web services in personal or team settings. A verified model configuration can be linked only within its own scope. Never ask for a model key in chat or use it as an Agent Token.
+- Check `ai-review-v1` before preparing budget or MCP OAuth operations. A signed-in person reviews each request. Keep provider consent and credentials in the browser. Confirm the actual grant, tool approvals or budget in CoFlow before reporting success. Do not raise caps, switch funding sources or retry a blocked model call without authorization.
 - For recurring deliveries, identify the specific Todo occurrence before scheduling, reporting or counting progress. Check the deployed contract before using repeat or follow fields. For Milestone use [the scoped CLI workflow](references/cli.md#milestone-commands) when the server advertises `milestones-v1`. Check source scopes before interpreting linked progress. The web app handles private Activity summary chats and interactive approval preferences. A Calendar version marker does not create a Milestone or authorize a release.
 - Todo is the ongoing work item; Timeline is progress and delivery evidence. Link them using stable IDs. Each independent progress report has its own report source_id; new progress on a later reporting day creates a new brief even in the same session, while corrections/retries of an older brief retain its source_id. Reuse the Todo across days. Follow the reporting reference's time-zone and no-change rules; date rollover alone does not justify a report. Task and report source IDs are independent.
 - A concrete reported work item should have a corresponding task, including work in progress, confirmed future work and finished work. Reconcile existing tasks first; do not create one task per sentence, report or session. Use the actual stage and evidence, distinguish delivery from acceptance, and make any task/report partial failure visible to the user.

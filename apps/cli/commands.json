@@ -1925,13 +1925,13 @@
     "method": "GET",
     "path": "/assistant/configs",
     "usage": "coflow ai config-list",
-    "description": "List model configurations.",
+    "description": "List model configurations and available team budget status.",
     "scopes": [],
     "effect": "read",
     "flags": [],
     "required": [],
     "browser": true,
-    "details": "Print a review request with --prepare. Open Agent credentials in CoFlow, paste the request and confirm it with your browser login."
+    "details": "Use ai budget-show with a team configuration ID for its usage and budget revision. Print a review request with --prepare. Open Agent credentials in CoFlow, paste the request and confirm it with your browser login."
   },
   "ai config-create": {
     "method": "POST",
@@ -1984,6 +1984,42 @@
     ],
     "browser": true,
     "details": "Use --file - to read the JSON object from stdin. Example JSON: {\"expected_revision\":1} Print a review request with --prepare. Open Agent credentials in CoFlow, paste the request and confirm it with your browser login."
+  },
+  "ai budget-show": {
+    "method": "GET",
+    "path": "/assistant/configs/{id}/budget",
+    "usage": "coflow ai budget-show --id ID",
+    "description": "Review monthly usage and the budget revision of a shared team model configuration.",
+    "scopes": [],
+    "effect": "read",
+    "flags": [
+      "--id"
+    ],
+    "required": [
+      "--id"
+    ],
+    "browser": true,
+    "details": "Use the configuration ID from ai config-list. Each model request, including retries and tool rounds, counts toward the UTC monthly limit. Requires ai-review-v1. Use --prepare for a draft or --submit for tracked review. Confirm in the browser."
+  },
+  "ai budget-set": {
+    "method": "PUT",
+    "path": "/assistant/configs/{id}/budget",
+    "usage": "coflow ai budget-set --id ID --limit N --revision REV",
+    "description": "Set the monthly request limit of a shared team model configuration.",
+    "scopes": [],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--limit",
+      "--revision"
+    ],
+    "required": [
+      "--id",
+      "--limit",
+      "--revision"
+    ],
+    "browser": true,
+    "details": "Team admins only. Use an integer from 0 to 1000000000. Zero means unlimited. Supply the budget revision from ai budget-show, distinct from the model configuration revision. Requires ai-review-v1. Use --prepare for a draft or --submit for tracked review. Confirm in the browser."
   },
   "ai web-config-list": {
     "method": "GET",
@@ -2053,13 +2089,13 @@
     "method": "GET",
     "path": "/assistant/mcp",
     "usage": "coflow ai mcp-list",
-    "description": "List configured MCP connections.",
+    "description": "List MCP connections, revisions and available OAuth status.",
     "scopes": [],
     "effect": "read",
     "flags": [],
     "required": [],
     "browser": true,
-    "details": "Print a review request with --prepare. Open Agent credentials in CoFlow, paste the request and confirm it with your browser login."
+    "details": "Check oauth_status before using the connection. Print a review request with --prepare. Open Agent credentials in CoFlow, paste the request and confirm it with your browser login."
   },
   "ai mcp-create": {
     "method": "POST",
@@ -2075,7 +2111,79 @@
       "--file"
     ],
     "browser": true,
-    "details": "Use --file - to read the JSON object from stdin. Print a review request with --prepare. Open Agent credentials in CoFlow, paste the request and confirm it with your browser login."
+    "details": "Use --file - for stdin. OAuth example: {\"name\":\"Docs\",\"scope\":\"personal\",\"url\":\"https://mcp.example.com/mcp\",\"auth_type\":\"oauth\",\"oauth_client_id\":\"public-client\",\"oauth_scope\":\"read\"} OAuth requires ai-review-v1 and accepts no tokens or secrets. Use ai mcp-oauth-start after creation. For bearer authentication, omit auth_type or set it to bearer. Never submit credentials for tracked review. Print a review request with --prepare. Open Agent credentials in CoFlow, paste the request and confirm it with your browser login."
+  },
+  "ai mcp-oauth-start": {
+    "method": "POST",
+    "path": "/assistant/mcp/{id}/oauth/start",
+    "usage": "coflow ai mcp-oauth-start --id ID --revision REV",
+    "description": "Start browser authorization for an OAuth MCP connection.",
+    "scopes": [],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision"
+    ],
+    "required": [
+      "--id",
+      "--revision"
+    ],
+    "browser": true,
+    "details": "Use the connection revision from ai mcp-list. A successful receipt only confirms initiation. Finish authorization in the browser and check oauth_status with ai mcp-list. Requires ai-review-v1. Use --prepare for a draft or --submit for tracked review. Confirm in the browser."
+  },
+  "ai mcp-oauth-refresh": {
+    "method": "POST",
+    "path": "/assistant/mcp/{id}/oauth/refresh",
+    "usage": "coflow ai mcp-oauth-refresh --id ID --revision REV",
+    "description": "Refresh an OAuth MCP connection.",
+    "scopes": [],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision"
+    ],
+    "required": [
+      "--id",
+      "--revision"
+    ],
+    "browser": true,
+    "details": "Use the connection revision from ai mcp-list. Check oauth_refreshable before requesting a refresh. Requires ai-review-v1. Use --prepare for a draft or --submit for tracked review. Confirm in the browser."
+  },
+  "ai mcp-oauth-disconnect": {
+    "method": "POST",
+    "path": "/assistant/mcp/{id}/oauth/disconnect",
+    "usage": "coflow ai mcp-oauth-disconnect --id ID --revision REV",
+    "description": "Disconnect an OAuth MCP connection locally.",
+    "scopes": [],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision"
+    ],
+    "required": [
+      "--id",
+      "--revision"
+    ],
+    "browser": true,
+    "details": "Use the connection revision from ai mcp-list. Local disconnection does not revoke access at the provider. Requires ai-review-v1. Use --prepare for a draft or --submit for tracked review. Confirm in the browser."
+  },
+  "ai mcp-oauth-revoke": {
+    "method": "POST",
+    "path": "/assistant/mcp/{id}/oauth/revoke",
+    "usage": "coflow ai mcp-oauth-revoke --id ID --revision REV",
+    "description": "Revoke local OAuth access and request revocation at the MCP provider.",
+    "scopes": [],
+    "effect": "write",
+    "flags": [
+      "--id",
+      "--revision"
+    ],
+    "required": [
+      "--id",
+      "--revision"
+    ],
+    "browser": true,
+    "details": "Use the connection revision from ai mcp-list. A successful receipt confirms local revocation only. Check the browser for the provider result. Requires ai-review-v1. Use --prepare for a draft or --submit for tracked review. Confirm in the browser."
   },
   "ai mcp-verify": {
     "method": "POST",

@@ -397,7 +397,7 @@ func (s *Service) runOne(ctx context.Context) bool {
 		if errors.As(e, &ie) {
 			message = ie.Message
 		}
-		if r.Attempts < 3 {
+		if r.Attempts < 3 && message != teamBudgetMessage {
 			state = "retry"
 		} else {
 			state = "failed"

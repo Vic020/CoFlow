@@ -55,7 +55,7 @@ func (s *Service) VerifyConfigDraft(ctx context.Context, p identity.Principal, i
 	if p.Kind != "session" {
 		return ConfigVerification{}, identity.Denied("仅网页登录可管理 AI 配置")
 	}
-	in, _, key, e := s.prepareConfig(ctx, p, in.ID, in)
+	in, old, key, e := s.prepareConfig(ctx, p, in.ID, in)
 	if e != nil {
 		return ConfigVerification{}, e
 	}
@@ -66,6 +66,9 @@ func (s *Service) VerifyConfigDraft(ctx context.Context, p identity.Principal, i
 	defer leave()
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
+	// Meter a saved team connection using the authenticated row, never a
+	// client-provided revision or budget.
+	in.teamID, in.Revision = old.teamID, old.Revision
 	text, _, _, e := s.call(ctx, in.Config, key, []map[string]any{{"role": "user", "content": "Reply with OK."}}, nil)
 	if e != nil {
 		return ConfigVerification{}, e

@@ -98,12 +98,60 @@ func (d cliDraft) fingerprint() (string, error) {
 		if dec.Decode(&obj) != nil || obj == nil || dec.Decode(new(any)) != io.EOF {
 			return "", identity.Invalid("无效的 CLI 请求")
 		}
+		if !publicAIReview(d.Command, obj) {
+			return "", identity.Invalid("无效的 CLI 请求")
+		}
 	}
 	raw, err := json.Marshal([]any{d.Command, d.Method, d.Path, obj})
 	if err != nil {
 		return "", err
 	}
 	return identity.Hash(string(raw)), nil
+}
+
+// Tracked drafts can be copied between the terminal and the browser. Only
+// public connection metadata may travel this way, even from older clients.
+// Secret-bearing local drafts use the signed-in settings handler directly.
+func publicAIReview(command string, fields map[string]any) bool {
+	if !strings.HasPrefix(command, "ai ") {
+		return true
+	}
+	for key, value := range fields {
+		switch {
+		case strings.HasPrefix(command, "ai mcp-oauth-"):
+			if key != "expected_revision" {
+				return false
+			}
+		case command == "ai budget-set":
+			if key != "limit" && key != "expected_revision" {
+				return false
+			}
+		case command == "ai mcp-create":
+			switch key {
+			case "name", "scope", "id", "revision", "auth_type", "url", "oauth_client_id", "oauth_scope", "oauth_issuer":
+			default:
+				return false
+			}
+		case command == "ai models", strings.HasPrefix(command, "ai config-"), strings.HasPrefix(command, "ai web-config-"):
+			switch strings.ToLower(key) {
+			case "api_key", "verification_token", "token", "client_secret":
+				return false
+			}
+		default:
+			continue
+		}
+		switch strings.ToLower(key) {
+		case "url", "oauth_issuer", "base_url":
+			if value != "" {
+				raw, _ := value.(string)
+				u, err := url.Parse(raw)
+				if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // Pending expiry is a projection. Reading status must never execute a command,

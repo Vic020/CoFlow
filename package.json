@@ -18,7 +18,7 @@
     "test:activity": "node --test scripts/activity.test.mjs",
     "test:calendar": "node --test scripts/calendar.test.mjs scripts/calendar-week.test.mjs",
     "test:cache": "node --test scripts/read-cache.test.mjs",
-    "test:assistant": "node --test scripts/assistant.test.mjs",
+    "test:assistant": "node --test scripts/assistant.test.mjs scripts/mcp-callback.test.mjs",
     "test:knowledge": "node --test scripts/knowledge.test.mjs",
     "test:todo-review": "node --test scripts/todo-review.test.mjs",
     "release": "node scripts/release/run.mjs",
@@ -33,6 +33,6 @@
   "workspaces": [
     "apps/web"
   ],
-  "version": "0.8.5",
+  "version": "0.9.0",
   "license": "MIT"
 }

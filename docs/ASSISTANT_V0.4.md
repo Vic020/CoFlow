@@ -96,7 +96,7 @@ Codex 这里指账户通过 OpenAI API 可调用的相关模型；应用／CLI �
 
 ## 工作流扩展
 
-历史管理、任务模板／Skills、定时任务和 MCP 的顺序与边界见 [AI 助手后续计划](ASSISTANT_NEXT_STEPS.md)。本地已补齐历史搜索／分页／归档恢复、版本化模板、默认草稿的定时任务与经授权的远程只读 MCP Client，使用与边界见链接；OAuth、外部写入和对外 MCP Server 仍未开通。
+历史管理、任务模板／Skills、定时任务和 MCP 的顺序与边界见 [AI 助手后续计划](ASSISTANT_NEXT_STEPS.md)。本地已补齐历史搜索／分页／归档恢复、版本化模板、默认草稿的定时任务与经授权的远程只读 MCP Client，使用与边界见链接。0.9.0 新增远程 MCP OAuth 和团队共用配置的每月调用上限。外部写工具和对外 MCP Server 仍未开放。
 
 ## 0.4.1 · 协作闭环增量
 

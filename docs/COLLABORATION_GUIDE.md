@@ -192,7 +192,7 @@ Cloud Agent／远程 SSH 的 Skill 和凭证可见性需单独检查。若使用
 
 使用网页复制的完整 Agent 指令，让工具读取真实实例的 Skill 和参考文件，校验身份后通过 HTTP 操作。不支持跨会话发现时，每次提供完整指令；如果缺少网络、文件或 HTTP 工具，应明确说明尚未接入，不能只输出一段拟上报文本就宣称已同步。
 
-CLI 0.8.3 起，官方安装脚本托管的 CLI 和已登记的原版 Skill 会在使用时每天自动检查并更新。旧版 CLI 需先用新版安装脚本重装一次。Skill 1.8.0 首次使用时会尝试登记当前用户的安装目录。运行 `coflow update check` 查看两个版本，`coflow update apply` 立即更新。设置 `COFLOW_AUTO_UPDATE=0` 可关闭自动更新。源码构建、本地定制和凭证保持原样。详见 [Skill 更新说明](../skills/coflow/references/installation.md#updating-an-existing-installation)。
+CLI 0.8.3 起，官方安装脚本托管的 CLI 和已登记的原版 Skill 会在使用时每天自动检查并更新。旧版 CLI 需先用新版安装脚本重装一次。Skill 1.8.0 起，首次使用时会尝试登记当前用户的安装目录。运行 `coflow update check` 查看两个版本，`coflow update apply` 立即更新。设置 `COFLOW_AUTO_UPDATE=0` 可关闭自动更新。源码构建、本地定制和凭证保持原样。详见 [Skill 更新说明](../skills/coflow/references/installation.md#updating-an-existing-installation)。
 
 CoFlow 的 Rust CLI 可从仓库源码安装。从文档顶部切换到 CLI，查看安装、OAuth 登录和命令示例。完整步骤见 [CLI 指南](../skills/coflow/references/cli.md)。预编译附件以具体 GitHub Release 为准。各 Coding Agent 的启动、子 Agent 和云端执行由对应工具管理。对外 MCP Server 仍在规划。
 
@@ -260,6 +260,8 @@ Agent 继续使用唯一 CoFlow Skill 的 [Calendar 参考文件](../skills/cofl
 从 0.8.1 起，可以在对话框底部选择[审批模式](ASSISTANT_V0.4.md#动作授权)。要逐项检查 AI 生成的计划，选择「逐次审批」。在[联网服务](WEB_SERVICES.md)中可复用同一范围已验证的 DeepSeek 配置，另行验证搜索与抓取后保存。
 
 助手顶部的历史入口管理私有会话；“任务与工具”选择有版本的进度／排期／简报模板，管理个人或团队模板、定时任务和经授权的远程只读 MCP。定时任务固定配置、模板版本与工作范围，默认生成草稿；自动发布需另外授权。Calendar 显示未来运行计划，实际简报仍从 Timeline 投影。完整操作、权限和当前限制见[助手工作流手册](ASSISTANT_NEXT_STEPS.md)。
+
+在「AI → MCP 连接」选择浏览器 OAuth 或 Bearer。返回后点「验证与授权」，仅勾选需要的只读工具。团队连接由管理员授权，断开后成员无法继续使用。管理员在「团队设置 → AI 服务」为各共用配置设置每月调用上限，成员可查看剩余情况。每轮模型请求与重试各计一次，按 UTC 自然月重置，个人模型不占团队额度。
 
 ### 4.5 Agent 接续与任务验收
 

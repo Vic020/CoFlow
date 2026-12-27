@@ -16,6 +16,7 @@ export function SelectMenu({
   autoFocus,
   required,
   onCloseAutoFocus,
+  onOpen,
   disabled = false,
 }: {
   label: string;
@@ -32,6 +33,7 @@ export function SelectMenu({
   id?: string;
   autoFocus?: boolean;
   required?: boolean;
+  onOpen?: () => void;
   onCloseAutoFocus?: (event: Event) => void;
   disabled?: boolean;
 }) {
@@ -44,6 +46,7 @@ export function SelectMenu({
   return (
     <Select.Root
       value={empty ? "" : `v:${value}`}
+      onOpenChange={(open) => { if (open) onOpen?.(); }}
       onValueChange={(key) => {
         const option = options.find((item) => `v:${item.value}` === key);
         if (option && !option.disabled) onChange(option.value);

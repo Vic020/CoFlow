@@ -193,6 +193,16 @@ export function CLIGuide() {
                 </div>
                 <div>
                   <Terminal size={16} />
+                  <code>coflow ai budget-show --id CONFIG_ID --prepare</code>
+                  <span>{t("在网页查看团队模型的月度用量")}</span>
+                </div>
+                <div>
+                  <Terminal size={16} />
+                  <code>coflow help ai mcp-oauth-start</code>
+                  <span>{t("查看 MCP 浏览器授权步骤")}</span>
+                </div>
+                <div>
+                  <Terminal size={16} />
                   <code>coflow request status --id REQUEST_ID</code>
                   <span>{t("查询网页审批结果")}</span>
                 </div>

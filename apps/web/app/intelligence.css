@@ -590,3 +590,119 @@
   .ai-prompt-arrow { transition: transform 160ms ease; }
   .ai-quick-tasks button:hover .ai-prompt-arrow { transform: translate(2px, -2px); }
 }
+
+/* Monthly allowance belongs to a single shared model configuration. */
+.ai-config-row:has(.ai-team-budget) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 14px;
+}
+.ai-config-row:has(.ai-team-budget) .ai-row-actions { display: flex; align-items: center; }
+.ai-team-budget {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: grid;
+  gap: 9px;
+  border-top: 1px solid var(--ui-line);
+  padding-top: 10px;
+  color: var(--ui-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ai-budget-heading, .ai-budget-heading > span, .ai-budget-meta, .ai-budget-meta span,
+.ai-budget-editor, .ai-budget-warning, .ai-mcp-meta, .ai-mcp-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.ai-budget-heading > span, .ai-budget-meta span { gap: 6px; }
+.ai-budget-heading b { color: var(--ui-ink); font-size: 13px; }
+.ai-budget-heading button { margin-inline-start: auto; height: 28px; padding-inline: 8px; color: var(--ui-accent); }
+.ai-budget-meta { font-size: 11px; }
+.ai-team-budget progress {
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border: none;
+  color: var(--ui-accent);
+  background: var(--ui-line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.ai-team-budget progress::-webkit-progress-bar { background: var(--ui-line); }
+.ai-team-budget progress::-webkit-progress-value { background: currentColor; border-radius: inherit; }
+.ai-team-budget progress::-moz-progress-bar { background: currentColor; border-radius: inherit; }
+.ai-team-budget[data-exhausted=true] :is(progress, [role=status]) { color: #ad432e; }
+.ai-budget-editor { background: var(--ui-canvas); padding: 12px; border-radius: 8px; gap: 8px; }
+.ai-budget-editor label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ai-budget-editor input {
+  width: 138px;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  border: 1px solid var(--ui-line);
+  border-radius: 7px;
+  background: var(--ui-surface);
+  padding-inline: 8px;
+  color: var(--ui-ink);
+}
+.ai-config-row .ai-budget-editor small { flex-basis: 100%; color: var(--ui-muted); margin: 0; }
+.ai-budget-warning {
+  margin-block: 8px;
+  padding: 6px 10px;
+  background: #fff3e1;
+  color: #86440e;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.ai-budget-warning > span { flex: 1 1 120px; }
+.ai-budget-warning button { padding-inline: 6px; color: inherit; }
+
+/* Remote connections and provider authorization. */
+.ai-mcp-manager .ai-manager-row > button[aria-label] { height: 32px; width: 32px; }
+.ai-mcp-manager .muted { font-size: 12px; color: var(--ui-muted); }
+.ai-mcp-manager .ai-mcp-connection {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-line);
+  grid-template-columns: minmax(0, 1fr);
+}
+.ai-mcp-connection:has(input:checked) { border-color: #89cbb8; }
+.ai-mcp-connection .ai-check { align-items: flex-start; font-size: 14px; overflow-wrap: anywhere; }
+.ai-mcp-connection .ai-check input { margin-top: 3px; }
+.ai-mcp-connection .ai-check strong { font-weight: 600; }
+.ai-mcp-connection .ai-check small { margin-top: 4px; color: var(--ui-muted); }
+.ai-mcp-meta, .ai-mcp-actions { padding-inline-start: 22px; font-size: 11px; color: var(--ui-muted); }
+.ai-mcp-meta > [data-state] { border-radius: 5px; background: var(--ui-canvas); padding: 3px 6px; }
+.ai-mcp-meta > [data-state=connected] { color: var(--ui-accent); background: var(--ui-tint); }
+.ai-mcp-meta > [data-state=expired] { color: #86440e; background: #fff3e1; }
+.ai-mcp-actions { gap: 5px; }
+.ai-mcp-actions button { padding-inline: 9px; }
+.ai-mcp-manager .ai-mcp-form { max-width: 660px; }
+.ai-mcp-manager .ai-mcp-form fieldset { flex-wrap: nowrap; gap: 14px; }
+.ai-mcp-form .ai-form-grid > label { min-width: 0; }
+.ai-mcp-manager .ai-oauth-callback, .ai-mcp-notice {
+  border-radius: 8px;
+  background: var(--ui-canvas);
+  color: var(--ui-muted);
+  font-size: 12px;
+  padding: 12px;
+}
+.ai-mcp-manager .ai-oauth-callback {
+  display: grid;
+  gap: 4px 8px;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.ai-oauth-callback code { grid-column: 1; overflow-wrap: anywhere; color: var(--ui-ink); }
+.ai-oauth-callback button { grid-column: 2; grid-row: 1 / 3; }
+@media (max-width: 540px) {
+  .ai-mcp-meta, .ai-mcp-actions { padding-inline-start: 0; }
+  .ai-mcp-manager .ai-oauth-callback { grid-template-columns: minmax(0, 1fr); }
+  .ai-oauth-callback button { grid-column: 1; grid-row: auto; justify-self: start; margin-top: 5px; }
+}

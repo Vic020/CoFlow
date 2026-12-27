@@ -9,12 +9,19 @@ const root = path.resolve(
 );
 const demo = process.env.NEXT_PUBLIC_COFLOW_PUBLIC_DEMO === "true";
 const config: NextConfig = {
+  // The MCP authorization response carries a short-lived code and state.
+  logging: {
+    incomingRequests: { ignore: [/^\/api\/v1\/assistant\/mcp\/oauth\/callback\b/] },
+  },
   outputFileTracingRoot: root,
   turbopack: { root },
   output: demo ? "export" : "standalone",
   distDir: demo ? ".next-pages" : process.env.COFLOW_WEB_DIST_DIR || ".next",
   ...(demo
     ? {
+        // All static pages use TSX. Exclude the server-only OAuth route.ts
+        // so an offline Pages export never handles authorization responses.
+        pageExtensions: ["tsx", "jsx", "js"],
         basePath: process.env.NEXT_PUBLIC_COFLOW_BASE_PATH || "",
         trailingSlash: true,
         images: { unoptimized: true },

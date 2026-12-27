@@ -32,15 +32,19 @@ import type {
 import { TemplateParameters } from "./template-parameters";
 import { operationActive, unreadFailureConversationIDs } from "@/lib/ai-operations";
 import { AssistantOperations, OperationBadge } from "./assistant-operations";
-import { CircleAlert, Plus, Search } from "lucide-react";
+import { assistantHeaders, budgetLabel, canUseMCP, mcpAuthorizationURL, mcpDraft, mcpOAuthState } from "@/lib/assistant-access";
+import { MCPForm } from "./assistant-mcp-form";
+import { ArrowUpRight, CircleAlert, Plus, RefreshCw, Search } from "lucide-react";
 
 type Page = "history" | "templates" | "jobs" | "mcp" | "operations";
 export type AssistantToolsPage = Exclude<Page, "history" | "operations">;
 export function AssistantTools({
   page,
+  mcpReturn,
   onClose,
 }: {
   page: AssistantToolsPage;
+  mcpReturn?: string;
   onClose: () => void;
 }) {
   return page === "templates" ? (
@@ -48,7 +52,7 @@ export function AssistantTools({
   ) : page === "jobs" ? (
     <JobsManager onClose={onClose} />
   ) : (
-    <MCPManager />
+    <MCPManager oauthReturn={mcpReturn} />
   );
 }
 const tools = [
@@ -904,9 +908,10 @@ function JobsManager({ onClose }: { onClose: () => void }) {
           <SelectMenu
             label={tr("AI 配置与模型")}
             value={edit.config_id}
+            onOpen={() => { if (ai.ready && !publicDemo) void ai.refresh(true); }}
             options={ai.configs
               .filter((c) => c.verified_at)
-              .map((c) => ({ value: c.id, label: `${c.name} · ${c.model}` }))}
+              .map((c) => ({ value: c.id, label: `${c.name} · ${c.model}`, description: budgetLabel(c, tr) }))}
             onChange={(v) => setEdit({ ...edit, config_id: v })}
           />
           <SelectMenu
@@ -1036,184 +1041,411 @@ function JobsManager({ onClose }: { onClose: () => void }) {
     </div>
   );
 }
-function MCPManager() {
+function MCPManager({ oauthReturn }: { oauthReturn?: string }) {
   const ai = useAssistant(),
     auth = useAuth(),
-    { t: tr } = useI18n(),
+    { t: tr, date } = useI18n(),
     op = useOperation();
   const [items, setItems] = useState<AIMCP[]>([]),
     [edit, setEdit] = useState<AIMCP | null>(null),
     [approval, setApproval] = useState<AIMCP | null>(null),
-    [names, setNames] = useState<string[]>([]);
+    [names, setNames] = useState<string[]>([]),
+    [removing, setRemoving] = useState<{
+      item: AIMCP;
+      action: "disconnect" | "revoke";
+    }>(),
+    [notice, setNotice] = useState(
+      oauthReturn === "failed"
+        ? "授权失败或已过期。请核对回调地址和客户端 ID，重新发起浏览器授权。"
+        : oauthReturn === "cancelled"
+          ? "已取消授权"
+          : "",
+    ),
+    [now, setNow] = useState(() => Date.now());
   const admin = auth.me?.role === "admin";
-  async function load() {
-    const v = await request<{ items: AIMCP[] }>("/assistant/mcp");
-    setItems(v.items);
+  const headers = assistantHeaders(auth.me);
+  const demo = publicDemo || auth.mode !== "team" || !headers;
+  const mounted = useRef(true);
+  const current = useRef(ai);
+  current.current = ai;
+  function reconcile(next: AIMCP[]) {
+    if (!mounted.current) return;
+    setItems(next);
+    setNow(Date.now());
+    const active = current.current.mcpIDs.filter((id) =>
+      next.some((c) => c.id === id && canUseMCP(c)),
+    );
+    if (active.length < current.current.mcpIDs.length)
+      current.current.setMCPIDs(active);
+  }
+  async function load(signal?: AbortSignal) {
+    const v = await request<{ items: AIMCP[] }>("/assistant/mcp", {
+      headers,
+      signal,
+      cache: "no-store",
+    });
+    if (!signal?.aborted) reconcile(v.items);
   }
   useEffect(() => {
-    void op.run(load);
-  }, []);
-  return (
-    <div className="ai-manager-body" aria-busy={op.busy}>
-      <Feedback
-        {...op}
-        showProgress={items.length > 0 || !!edit || !!approval}
-      />
-      <p className="muted">
-        {tr("远程 HTTPS 只读工具；先验证，再选择授权工具。外部结果仅作参考。")}
-      </p>
-      {publicDemo && (
+    mounted.current = true;
+    const controller = new AbortController();
+    if (!demo)
+      void op.run(async () => {
+        try {
+          await load(controller.signal);
+        } catch (e) {
+          if (!controller.signal.aborted) throw e;
+        }
+      });
+    return () => {
+      mounted.current = false;
+      controller.abort();
+    };
+  }, [demo]);
+  useEffect(() => {
+    const next = Math.min(
+      ...items
+        .map((c) =>
+          c.oauth_status === "connected" && c.oauth_expires_at
+            ? Date.parse(c.oauth_expires_at)
+            : Infinity,
+        )
+        .filter((at) => at > now),
+    );
+    if (Number.isFinite(next)) {
+      const timer = window.setTimeout(
+        () => reconcile(items),
+        Math.min(2147483647, next - Date.now() + 1),
+      );
+      return () => window.clearTimeout(timer);
+    }
+  }, [items, now]);
+  if (demo)
+    return (
+      <div className="ai-manager-body">
         <p className="muted">{tr("离线演示不连接外部 MCP 或保存令牌")}</p>
+      </div>
+    );
+
+  const post = <T,>(path: string, body: unknown) =>
+    request<T>("/assistant/mcp" + path, {
+      headers,
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  async function authorize(c: AIMCP) {
+    const result = await post<{ authorization_url: string }>(
+      `/${c.id}/oauth/start`,
+      { expected_revision: c.revision },
+    );
+    if (mounted.current)
+      window.location.assign(mcpAuthorizationURL(result.authorization_url));
+  }
+  function run(fn: () => Promise<void>) {
+    if (op.busy) return;
+    setNotice("");
+    void op.run(fn);
+  }
+  function manage(c: AIMCP, action: "disconnect" | "revoke" | "refresh") {
+    run(async () => {
+      setRemoving(undefined);
+      try {
+        const saved = await post<AIMCP & { revocation_confirmed?: boolean }>(
+          `/${c.id}/oauth/${action}`,
+          { expected_revision: c.revision },
+        );
+        if (!mounted.current) return;
+        reconcile(items.map((item) => (item.id === c.id ? saved : item)));
+        if (action === "revoke" && !saved.revocation_confirmed)
+          setNotice("已断开本地连接。请前往服务商确认撤销。");
+        else if (action === "revoke") setNotice("服务商已确认撤销请求。");
+        else if (action === "refresh") setNotice("授权已续期");
+      } catch (e) {
+        await load().catch(() => {});
+        throw e;
+      }
+    });
+  }
+  return (
+    <div className="ai-manager-body ai-mcp-manager" aria-busy={op.busy}>
+      <Feedback {...op} showProgress={op.settled || !!edit || !!approval} />
+      {notice && (
+        <p role="status" className="ai-mcp-notice">
+          {tr(notice)}
+        </p>
       )}
       {!edit && !approval && (
         <>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={publicDemo}
-            onClick={() =>
-              setEdit({
-                id: "",
-                name: "",
-                scope: "personal",
-                url: "",
-                revision: 0,
-                tools: [],
-                approved_tools: [],
-                verified_at: null,
-                editable: true,
-                token: "",
-              })
-            }
-          >
-            <Plus size={14} />
-            {tr("新建连接")}
-          </Button>
-          {!items.length && (!op.settled || op.busy) && !op.error && (
-            <ContentSkeleton />
-          )}
-          {items.map((c) => (
-            <div className="ai-management-item" key={c.id}>
-              <label className="ai-check">
-                <input
-                  type="checkbox"
-                  disabled={
-                    !c.verified_at || !c.approved_tools.length || ai.busy
-                  }
-                  checked={ai.mcpIDs.includes(c.id)}
-                  onChange={(e) =>
-                    ai.setMCPIDs(
-                      e.target.checked
-                        ? [...ai.mcpIDs, c.id]
-                        : ai.mcpIDs.filter((id) => id !== c.id),
-                    )
-                  }
-                />
-                <span>
-                  <strong>{c.name}</strong>
-                  <small>
-                    {c.url} · {c.approved_tools.length} {tr("已授权工具")}
-                  </small>
-                </span>
-              </label>
-              {c.editable && (
-                <div className="ai-item-actions">
-                  <button
-                    type="button"
-                    onClick={() => setEdit({ ...c, token: "" })}
-                  >
-                    {tr("编辑")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={op.busy}
-                    onClick={() =>
-                      void op.run(async () => {
-                        const v = await request<AIMCP>(
-                          `/assistant/mcp/${c.id}/verify`,
-                          { method: "POST", body: "{}" },
-                        );
-                        setApproval(v);
-                        setNames(v.approved_tools.map((t) => t.name));
-                        await load();
-                      })
-                    }
-                  >
-                    {tr("验证与授权")}
-                  </button>
-                </div>
-              )}
-            </div>
-          ))}
-        </>
-      )}
-      {edit && (
-        <form
-          className="ai-manager-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void op.run(async () => {
-              await request("/assistant/mcp", {
-                method: "POST",
-                body: JSON.stringify(edit),
-              });
-              setEdit(null);
-              await load();
-            });
-          }}
-        >
-          <label>
-            {tr("名称")}
-            <input
-              required
-              maxLength={120}
-              value={edit.name}
-              onChange={(e) => setEdit({ ...edit, name: e.target.value })}
-            />
-          </label>
-          <SelectMenu
-            label={tr("范围")}
-            disabled={!!edit.id}
-            value={edit.scope}
-            options={[
-              { value: "personal", label: tr("个人") },
-              ...(admin ? [{ value: "team", label: tr("团队共用") }] : []),
-            ]}
-            onChange={(v) =>
-              setEdit({ ...edit, scope: v as "personal" | "team" })
-            }
-          />
-          <label>
-            {tr("MCP 服务地址")}
-            <input
-              required
-              type="url"
-              value={edit.url}
-              placeholder="https://example.com/mcp"
-              onChange={(e) => setEdit({ ...edit, url: e.target.value })}
-            />
-          </label>
-          <label>
-            {tr("访问令牌（可选）")}
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={edit.token || ""}
-              onChange={(e) => setEdit({ ...edit, token: e.target.value })}
-            />
-          </label>
-          <small>
-            {tr("使用服务商签发的 Bearer Token。修改连接会清除原工具授权。")}
-          </small>
           <div className="ai-manager-row">
-            <Button size="sm" disabled={op.busy} type="submit">
-              {tr("保存")}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={op.busy}
+              onClick={() => {
+                setNotice("");
+                setEdit({
+                  id: "",
+                  name: "",
+                  scope: "personal",
+                  auth_type: "oauth",
+                  url: "",
+                  revision: 0,
+                  tools: [],
+                  approved_tools: [],
+                  verified_at: null,
+                  editable: true,
+                });
+              }}
+            >
+              <Plus size={14} />
+              {tr("新建连接")}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setEdit(null)}>
-              {tr("取消")}
+            <Button
+              size="icon"
+              variant="ghost"
+              disabled={op.busy}
+              aria-label={tr("刷新")}
+              onClick={() => run(() => load())}
+            >
+              <RefreshCw size={14} />
             </Button>
           </div>
-        </form>
+          <p className="muted">
+            {tr("验证后选择只读工具，勾选连接即可在对话中使用。")}
+          </p>
+          {ai.mcpIDs.length >= 3 && (
+            <p role="status" className="muted">
+              {tr("最多选择三个 MCP 连接")}
+            </p>
+          )}
+          {!items.length && !op.settled && !op.error && <ContentSkeleton />}
+          {items.map((c) => {
+            const status = mcpOAuthState(c, now);
+            const active = status === "connected" || status === "expired";
+            const editable = c.editable && (admin || c.scope === "personal");
+            const selectable = canUseMCP(c, now);
+            const atLimit = ai.mcpIDs.length >= 3 && !ai.mcpIDs.includes(c.id);
+            const canVerify = !status || status === "connected";
+            const canConnect = !!status && status !== "connected";
+            return (
+              <article className="ai-mcp-connection" key={c.id}>
+                <label className="ai-check">
+                  <input
+                    type="checkbox"
+                    disabled={!selectable || atLimit || ai.busy || op.busy}
+                    checked={selectable && ai.mcpIDs.includes(c.id)}
+                    onChange={(e) =>
+                      ai.setMCPIDs(
+                        e.target.checked
+                          ? [...ai.mcpIDs, c.id]
+                          : ai.mcpIDs.filter((id) => id !== c.id),
+                      )
+                    }
+                  />
+                  <span>
+                    <strong>{c.name}</strong>
+                    <small>{c.url}</small>
+                  </span>
+                </label>
+                <div className="ai-mcp-meta">
+                  <span>
+                    {tr(c.scope === "personal" ? "个人" : "团队共用")}
+                  </span>
+                  {status && (
+                    <span data-state={status}>
+                      OAuth ·{" "}
+                      {tr(
+                        {
+                          disconnected: "未连接",
+                          expired: "已过期",
+                          connected: "已连接",
+                          revoked: "已在 CoFlow 撤销",
+                        }[status],
+                      )}
+                    </span>
+                  )}
+                  {status === "connected" && c.oauth_expires_at && (
+                    <span>
+                      {tr("{date} 到期", {
+                        date: date(c.oauth_expires_at, {
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        }),
+                      })}
+                    </span>
+                  )}
+                  {active && c.oauth_refreshable && (
+                    <span>{tr("使用时自动续期")}</span>
+                  )}
+                  {c.verified_at && (
+                    <span>
+                      {tr("已授权 {count} 个工具", {
+                        count: c.approved_tools.length,
+                      })}
+                    </span>
+                  )}
+                  {canVerify && !c.verified_at && <span>{tr("待验证")}</span>}
+                </div>
+                {editable && (
+                  <div className="ai-mcp-actions">
+                    {canConnect && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={c.oauth_refreshable ? "outline" : "default"}
+                        disabled={op.busy}
+                        onClick={() => run(() => authorize(c))}
+                      >
+                        {tr(status === "expired" ? "重新授权" : "浏览器授权")}
+                        <ArrowUpRight />
+                      </Button>
+                    )}
+                    {canVerify && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={c.verified_at ? "outline" : "default"}
+                        disabled={op.busy}
+                        onClick={() =>
+                          run(async () => {
+                            const saved = await post<AIMCP>(
+                              `/${c.id}/verify`,
+                              {},
+                            ).catch(async (e) => {
+                              await load().catch(() => {});
+                              throw e;
+                            });
+                            if (!mounted.current) return;
+                            reconcile(
+                              items.map((item) =>
+                                item.id === c.id ? saved : item,
+                              ),
+                            );
+                            setApproval(saved);
+                            setNames(saved.approved_tools.map((t) => t.name));
+                          })
+                        }
+                      >
+                        {tr("验证与授权")}
+                      </Button>
+                    )}
+                    {active ? (
+                      <>
+                        {c.oauth_refreshable && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={status === "expired" ? "default" : "ghost"}
+                            disabled={op.busy}
+                            onClick={() => manage(c, "refresh")}
+                          >
+                            {tr("续期")}
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={op.busy}
+                          onClick={() =>
+                            setRemoving({ item: c, action: "disconnect" })
+                          }
+                        >
+                          {tr("断开")}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={op.busy}
+                          onClick={() =>
+                            setRemoving({ item: c, action: "revoke" })
+                          }
+                        >
+                          {tr("撤销")}
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={op.busy}
+                        onClick={() => {
+                          setNotice("");
+                          setEdit({ ...c, token: "" });
+                        }}
+                      >
+                        {tr("编辑")}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </>
+      )}
+      {removing && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setRemoving(undefined);
+          }}
+        >
+          <DialogContent className="ai-confirm-dialog">
+            <DialogTitle>
+              {tr(
+                removing.action === "revoke"
+                  ? "撤销 OAuth 授权？"
+                  : "断开 OAuth 连接？",
+              )}
+            </DialogTitle>
+            <DialogDescription>
+              {removing.item.name} ·{" "}
+              {tr(removing.item.scope === "team" ? "团队共用" : "个人")}
+              <br />
+              {tr(
+                removing.action === "disconnect"
+                  ? "仅清除本地令牌和工具授权，不向服务商请求撤销。"
+                  : removing.item.oauth_revocable
+                    ? "请求服务商撤销授权，并清除本地令牌和工具授权。"
+                    : "服务商未提供撤销地址。将清除本地令牌和工具授权，请前往服务商撤销。",
+              )}
+            </DialogDescription>
+            <div className="ai-form-actions">
+              <Button variant="outline" onClick={() => setRemoving(undefined)}>
+                {tr("取消")}
+              </Button>
+              <Button onClick={() => manage(removing.item, removing.action)}>
+                {tr(
+                  removing.action === "revoke" && removing.item.oauth_revocable
+                    ? "撤销"
+                    : "断开",
+                )}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+      {edit && (
+        <MCPForm
+          initial={edit}
+          admin={admin}
+          busy={op.busy}
+          onCancel={() => setEdit(null)}
+          onSave={(draft) =>
+            run(async () => {
+              const saved = await post<AIMCP>("", mcpDraft(draft));
+              if (!mounted.current) return;
+              reconcile([saved, ...items.filter((c) => c.id !== saved.id)]);
+              setEdit(null);
+              if (saved.auth_type === "oauth") await authorize(saved);
+            })
+          }
+        />
       )}
       {approval && (
         <>
@@ -1225,6 +1457,7 @@ function MCPManager() {
             <label className="ai-check" key={t.name}>
               <input
                 type="checkbox"
+                disabled={op.busy}
                 checked={names.includes(t.name)}
                 onChange={(e) =>
                   setNames(
@@ -1246,12 +1479,9 @@ function MCPManager() {
               disabled={op.busy}
               onClick={() =>
                 void op.run(async () => {
-                  await request(`/assistant/mcp/${approval.id}/approve`, {
-                    method: "POST",
-                    body: JSON.stringify({
-                      expected_revision: approval.revision,
-                      tools: names,
-                    }),
+                  await post(`/${approval.id}/approve`, {
+                    expected_revision: approval.revision,
+                    tools: names,
                   });
                   setApproval(null);
                   await load();
@@ -1260,7 +1490,12 @@ function MCPManager() {
             >
               {tr("确认授权")}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setApproval(null)}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={op.busy}
+              onClick={() => setApproval(null)}
+            >
               {tr("取消")}
             </Button>
           </div>

@@ -162,6 +162,10 @@ func (s *Service) call(ctx context.Context, c Config, key string, messages []map
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
+	month, e := s.reserveTeamCall(ctx, c)
+	if e != nil {
+		return "", nil, nil, e
+	}
 	resp, e := s.client().Do(req)
 	if e != nil {
 		if ctx.Err() != nil {
@@ -232,20 +236,24 @@ func (s *Service) call(ctx context.Context, c Config, key string, messages []map
 	if json.Unmarshal(raw, &v) != nil {
 		return "", nil, nil, invalid("模型返回格式无效")
 	}
-	if u, ok := ctx.Value(usageContext{}).(*Usage); ok {
-		if raw, ok := v["usage"].(map[string]any); ok {
+	if raw, ok := v["usage"].(map[string]any); ok {
+		input := usageCount(raw["input_tokens"])
+		if input == 0 {
+			input = usageCount(raw["prompt_tokens"])
+		}
+		output := usageCount(raw["output_tokens"])
+		if output == 0 {
+			output = usageCount(raw["completion_tokens"])
+		}
+		total := max(input+output, usageCount(raw["total_tokens"]))
+		if u, ok := ctx.Value(usageContext{}).(*Usage); ok {
 			u.Known = true
-			input := usageCount(raw["input_tokens"])
-			if input == 0 {
-				input = usageCount(raw["prompt_tokens"])
-			}
-			output := usageCount(raw["output_tokens"])
-			if output == 0 {
-				output = usageCount(raw["completion_tokens"])
-			}
 			u.Input += input
 			u.Output += output
-			u.Total += max(input+output, usageCount(raw["total_tokens"]))
+			u.Total += total
+		}
+		if total > 0 {
+			s.recordTeamUsage(ctx, c, month, total)
 		}
 	}
 	text := ""

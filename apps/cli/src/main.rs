@@ -424,6 +424,27 @@ fn identity(meta: &Value, team: Option<&str>, user: Option<&str>) -> Result<()> 
     Ok(())
 }
 
+fn require_capability(meta: &Value, capability: &str) -> Result<()> {
+    if meta["agent_capabilities"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|item| item == capability))
+    {
+        return Ok(());
+    }
+    let hint = match capability {
+        "milestones-v1" => "Use a team server supporting milestones-v1 and request explicit milestone scopes.",
+        "activity-v1" => "Use Activity in the browser or upgrade the server. Older inbox commands support --prepare.",
+        "ai-review-v1" => "Upgrade the team server before preparing a budget or MCP OAuth request.",
+        "cli-requests-v1" => "Use --prepare for a local draft. Tracked requests require a server with cli-requests-v1.",
+        _ => "Read the task directly with coflow todo show --id TODO_ID.",
+    };
+    Err(Failure::new(
+        "CAPABILITY_UNAVAILABLE",
+        format!("This server does not offer {capability}."),
+    )
+    .hint(hint))
+}
+
 fn route(template: &str, args: &Args) -> Result<(String, Vec<String>)> {
     let mut flags = Vec::new();
     let mut path = Vec::new();
@@ -494,8 +515,7 @@ fn business(
         {
             Some("milestones-v1")
         }
-        _ if submit => Some("cli-requests-v1"),
-        _ if !prepare && (name.starts_with("activity ") || name.starts_with("inbox ")) => {
+        _ if !review && (name.starts_with("activity ") || name.starts_with("inbox ")) => {
             Some("activity-v1")
         }
         _ => None,
@@ -652,27 +672,17 @@ fn business(
             _ => {}
         }
     }
-    if capability.is_some() && limited(&meta) {
+    if (review || capability.is_some()) && limited(&meta) {
         return Err(Failure::new(
             "FORBIDDEN",
             "This command is outside a task-scoped login.",
         ));
     }
-    if capability.is_some_and(|capability| {
-        !meta["agent_capabilities"]
-            .as_array()
-            .is_some_and(|items| items.iter().any(|item| item == capability))
-    }) {
-        return Err(Failure::new(
-            "CAPABILITY_UNAVAILABLE",
-            format!("This server does not offer {}.",capability.unwrap_or_default()),
-        )
-        .hint(match capability {
-            Some("milestones-v1")=>"Use a team server supporting milestones-v1 and request explicit milestone scopes.",
-            Some("activity-v1")=>"Use Activity in the browser or upgrade the server. Older inbox commands support --prepare.",
-            Some("cli-requests-v1")=>"Use --prepare for a local draft. Tracked requests require a server with cli-requests-v1.",
-            _=>"Read the task directly with coflow todo show --id TODO_ID.",
-        }));
+    if let Some(capability) = capability {
+        require_capability(&meta, capability)?;
+    }
+    if submit {
+        require_capability(&meta, "cli-requests-v1")?;
     }
     let (mut path, route_params) = route(command.path.as_deref().expect("command path"), args)?;
     let mut query = url::form_urlencoded::Serializer::new(String::new());
@@ -747,12 +757,6 @@ fn business(
     }
     let method = command.method.as_deref().unwrap_or("GET");
     if review {
-        if limited(&meta) {
-            return Err(Failure::new(
-                "FORBIDDEN",
-                "A task-scoped login cannot prepare this workspace operation.",
-            ));
-        }
         if meta["mode"] != "team"
             || meta["team"]["id"].as_str().is_none()
             || meta["current_user"].as_str().is_none()
@@ -761,6 +765,9 @@ fn business(
                 "WRONG_SERVER_MODE",
                 "This action needs a CoFlow team.",
             ));
+        }
+        if let Some(feature) = actions::review_capability(name, body.as_ref(), submit)? {
+            require_capability(&meta, feature)?;
         }
         let mut draft = json!({"command":name,"server":server,"team_id":meta["team"]["id"],
             "user_id":meta["current_user"],"path":path,"method":method});

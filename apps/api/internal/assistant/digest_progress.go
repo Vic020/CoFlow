@@ -178,12 +178,17 @@ func (s *Service) digestModuleBatches(ctx context.Context, p identity.Principal,
 		if err != nil {
 			step.State = "failed"
 			step.Error = digestFailure(err)
+			if step.Error == "team_budget" && step.Attempts > 0 {
+				// Admission was denied after the preflight checkpoint.
+				// Only earlier attempts actually reached the HTTP client.
+				step.Attempts--
+			}
 			log.Printf("activity digest module=%s batch=%d reason=%s elapsed_ms=%d attempts=%d", module, step.Index, step.Error, step.ElapsedMS, step.Attempts)
-			// Authentication, exhausted personal budgets, and provider-wide rate
+			// Authentication, exhausted budgets, and provider-wide rate
 			// limits cannot be fixed by trying another batch. Keep the current
 			// module in the unfinished suffix for an explicit resume.
 			switch step.Error {
-			case "config_changed", "task_tokens", "usage_missing", "http_401", "http_403", "http_429":
+			case "config_changed", "team_budget", "task_tokens", "usage_missing", "http_401", "http_403", "http_429":
 				run.Error = step.Error
 				return s.saveDigest(ctx, p, run, module, nil)
 			}

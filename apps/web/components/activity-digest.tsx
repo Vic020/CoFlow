@@ -22,6 +22,7 @@ import {
   type Module,
 } from "@/lib/activity-digest";
 import { ApiError, request, type Meta } from "@/lib/types";
+import { budgetLabel } from "@/lib/assistant-access";
 import { useAssistant } from "./assistant-provider";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
@@ -355,6 +356,7 @@ export function ActivityDigest({
                 variant="field"
                 label={t("AI 模型")}
                 value={model?.id || ""}
+                onOpen={() => { if (!demo && ai.ready) void ai.refresh(true); }}
                 onChange={setChoice}
                 disabled={!verified.length}
                 options={[
@@ -367,6 +369,7 @@ export function ActivityDigest({
                   ...verified.map((c) => ({
                     value: c.id,
                     label: `${c.name} · ${c.model}`,
+                    description: budgetLabel(c, t),
                   })),
                 ]}
               />
@@ -558,6 +561,9 @@ export function ActivityDigest({
                     <DigestWarning run={run} />
                   ) : (
                     t("部分来源已变化，相关卡片已隐藏，请更新对应模块。")
+                  )}
+                  {enabled && !invalidConfig && run?.error === "team_budget" && (
+                    <button onClick={openSettings}>{t("总结设置")}</button>
                   )}
                   {enabled &&
                     !invalidConfig &&

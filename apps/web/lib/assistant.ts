@@ -1,4 +1,14 @@
+export type TeamAIBudget = {
+  limit: number;
+  used: number;
+  tokens: number;
+  unreported: number;
+  resets_at: string;
+  revision: number;
+  exhausted: boolean;
+};
 export type AIConfig = {
+  budget?: TeamAIBudget;
   id: string;
   name: string;
   scope: "team" | "personal";
@@ -87,6 +97,8 @@ export function chatFailureMessage(code?: string): string {
       return "模型输出达到长度上限，请减少单次内容后重试";
     case "timeout":
       return "本轮处理超时，请缩小范围或重试同一请求";
+    case "team_budget":
+      return "团队 AI 配置本月调用次数已用尽，请切换配置或联系管理员";
     case "task_tokens":
       return "已达到个人任务 Token 预算，请调整预算后继续";
     case "tool_budget":
@@ -334,6 +346,14 @@ export type AIMCP = {
   verified_at: string | null;
   editable: boolean;
   token?: string;
+  auth_type?: "oauth" | "bearer";
+  oauth_client_id?: string;
+  oauth_issuer?: string;
+  oauth_scope?: string;
+  oauth_status?: "disconnected" | "connected" | "revoked" | "expired";
+  oauth_expires_at?: string | null;
+  oauth_refreshable?: boolean;
+  oauth_revocable?: boolean;
 };
 export function templateTitle(
   t: AITemplate,

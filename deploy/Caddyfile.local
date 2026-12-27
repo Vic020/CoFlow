@@ -1,6 +1,19 @@
 {
     auto_https off
     admin off
+    # A failed proxy request must not put an OAuth response in the error log.
+    log default {
+        format filter {
+            wrap json
+            fields {
+                request>uri query {
+                    delete code
+                    delete state
+                    delete error_description
+                }
+            }
+        }
+    }
 }
 :8080 {
     encode gzip

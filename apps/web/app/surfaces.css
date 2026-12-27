@@ -241,3 +241,25 @@
   .context-merge-toolbar .loading-status { width: 24px; flex-basis: 24px; }
   .context-merge-option { padding: 0 8px; }
 }
+
+/* Browser-reviewed CLI actions stay in the current account and team. */
+.credentials-review-panel .token-form textarea {
+  width: 100%; min-width: 0; padding: 10px 12px; resize: vertical;
+  border: 1px solid var(--ui-line); border-radius: var(--ui-control);
+  color: var(--ui-ink); font: 12px/1.6 ui-monospace, monospace;
+}
+.credentials-review-panel .token-form { grid-template-columns: minmax(0, 1fr); }
+.cli-request-preview, .cli-ai-summary {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  gap: 8px; margin-top: 16px; overflow-wrap: anywhere;
+  font-size: 13px; line-height: 1.55;
+}
+.cli-request-preview pre { background: var(--ui-canvas); border-radius: 8px; padding: 10px 12px; font-size: 12px; }
+.cli-ai-summary {
+  gap: 4px; border-radius: 9px; background: var(--ui-tint);
+  padding: 12px 14px; color: var(--ui-ink); font-variant-numeric: tabular-nums;
+}
+.cli-request-preview .cli-ai-summary { margin-top: 0; }
+.cli-ai-summary > strong { font-weight: 600; color: var(--ui-accent); }
+.cli-ai-summary bdi { font-weight: 600; }
+.cli-ai-summary > button { justify-self: start; margin-top: 6px; }

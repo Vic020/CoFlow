@@ -26,6 +26,7 @@ import {
   type ChatProgress,
   type ChatResult,
 } from "@/lib/assistant-stream";
+import { assistantHeaders } from "@/lib/assistant-access";
 import { publicDemo } from "@/lib/runtime";
 import {
   defaultAIConfig,
@@ -33,6 +34,7 @@ import {
   defaultWebConfig,
   type WebConfig,
   type AIConfig,
+  type TeamAIBudget,
   type AITurn,
   type AIAction,
   type AIActionDecision,
@@ -97,7 +99,8 @@ type State = ReturnType<typeof useAIOperations> & {
   retryPending: () => Promise<void>;
   failureCode?: string;
   cancel: () => void;
-  refresh: () => Promise<void>;
+  refresh: (silent?: boolean) => Promise<void>;
+  applyTeamBudget: (id: string, budget: TeamAIBudget) => void;
   saveDraft: (action: AIAction, title: string, body: string) => Promise<void>;
   act: (action: AIAction, decision: AIActionDecision) => Promise<void>;
   conversations: AIConversation[];
@@ -234,14 +237,20 @@ function AssistantScope({ children }: { children: ReactNode }) {
       controller.current?.abort();
     };
   }, []);
-  const refresh = useCallback(async () => {
+  const refreshID = useRef(0);
+  const configHeaders = useRef(assistantHeaders(auth.me));
+  const refresh = useCallback(async (silent = false) => {
+    const generation = ++refreshID.current;
     try {
       const v = await request<{
         items: AIConfig[];
         configured: boolean;
         selected_config_id?: string;
-      }>("/assistant/configs");
-      if (!alive.current) return;
+      }>("/assistant/configs", {
+        headers: configHeaders.current,
+        cache: "no-store",
+      });
+      if (!alive.current || generation !== refreshID.current) return;
       setConfigs(v.items);
       setConfigured(v.configured);
       if (!selected.current) {
@@ -250,9 +259,9 @@ function AssistantScope({ children }: { children: ReactNode }) {
         updateConfig(next);
       }
       setReady(true);
-      setError("");
+      if (!silent) setError("");
     } catch (e) {
-      if (alive.current) {
+      if (!silent && alive.current && generation === refreshID.current) {
         setError((e as Error).message);
         setReady(true);
       }
@@ -261,6 +270,35 @@ function AssistantScope({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  function applyTeamBudget(id: string, budget: TeamAIBudget) {
+    if (!alive.current) return;
+    // A read started before this save may still contain the previous limit.
+    refreshID.current++;
+    setConfigs((items) =>
+      items.map((config) =>
+        config.id === id && config.scope === "team" &&
+        (!config.budget || config.budget.revision < budget.revision)
+          ? { ...config, budget }
+          : config,
+      ),
+    );
+  }
+  const resetAt = Math.min(...configs.map((config) =>
+    config.scope === "team" && config.budget?.exhausted
+      ? Date.parse(config.budget.resets_at) : Infinity,
+  ));
+  useEffect(() => {
+    if (!background || !Number.isFinite(resetAt) || resetAt <= Date.now()) return;
+    // A UTC month can exceed the browser's maximum timeout.
+    let timer: number;
+    function wait() {
+      const delay = resetAt - Date.now() + 1000;
+      if (delay <= 0) void refresh(true);
+      else timer = window.setTimeout(wait, Math.min(delay, 2147483647));
+    }
+    wait();
+    return () => window.clearTimeout(timer);
+  }, [background, refresh, resetAt]);
   const refreshWeb = useCallback(async () => {
     try {
       const v = await request<{ items: WebConfig[]; configured: boolean }>(
@@ -740,6 +778,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
         setBusy(false);
         setProgress(null);
         if (success) setPending("");
+        if (chosen.scope === "team" && background) void refresh(true);
       }
     }
   }
@@ -869,6 +908,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
     },
     cancel,
     refresh,
+    applyTeamBudget,
     act,
     saveDraft,
     conversations,
