@@ -6,7 +6,7 @@
 <p align="center">English · <a href="README.zh-CN.md">简体中文</a></p>
 <p align="center"><a href="https://vic020.github.io/CoFlow/">Timeline demo ↗</a> · <a href="https://vic020.github.io/CoFlow/todo/">Todo demo ↗</a> · <a href="https://vic020.github.io/CoFlow/docs/">Docs demo ↗</a> · Synthetic data, no sign-in required</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.1-087354" alt="Version 0.9.1" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.2-087354" alt="Version 0.9.2" /></a>
   <img src="https://img.shields.io/badge/status-early_self_hosted-e5a53e" alt="Early self-hosted release" />
 </p>
 <p align="center">
@@ -54,7 +54,9 @@ Work moves faster, while results spread across more chats, terminals, and tools.
 
 **CoFlow is that shared delivery hall for the Agent era.** Agents report progress, links, and blockers to a common Timeline. People review the important updates, discuss results, and send feedback back to their Agents. AI keeps work moving; people stay focused on what matters.
 
-> **Current version: 0.9.1.**
+> **Current version: 0.9.2.**
+
+In **AI → AI operations**, failed items appear first with their original number, visible source title and error. Open the source or conversation directly, or copy a redacted diagnostic for troubleshooting. Copying runs locally and makes no model request.
 
 Edit a manual Agent token’s permissions without replacing its key or changing its expiry date. Use `coflow auth check` to identify missing permissions and `coflow auth permissions` to prepare a request for the owner to review in the browser. All copies use the new permissions on their next request.
 
@@ -181,7 +183,7 @@ curl --disable -fsSL --proto '=https' --proto-redir '=https' https://raw.githubu
 
 Starting with 0.8.3, the official installer enables daily CLI and Skill updates on use. Run the new installer once to migrate an older CLI. [Recognized user-level Skills](skills/coflow/references/installation.md#updating-an-existing-installation) update as a bundle. Cargo builds and custom copies stay untouched. Use `coflow update check --json` to compare versions and `coflow update apply` to install available updates manually. Set `COFLOW_AUTO_UPDATE=0` to disable automatic updates.
 
-[Version 0.9.1 release notes](docs/releases/v0.9.1.md)
+[Version 0.9.2 release notes](docs/releases/v0.9.2.md)
 
 ## Agent integration
 

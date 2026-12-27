@@ -82,7 +82,7 @@ export type DigestBoard = {
 export type DigestRun = NonNullable<DigestBoard["run"]>;
 export type DigestStatus = Pick<
   DigestRun,
-  "id" | "state" | "current" | "done" | "modules"
+  "id" | "state" | "current" | "done" | "modules" | "error" | "batches" | "saved" | "failed"
 >;
 export const digestStatuses = {
   queued: "已排队",
@@ -96,7 +96,7 @@ export const digestStatuses = {
 export function digestActive(run?: DigestStatus | null) {
   return run?.state === "running" || run?.state === "queued";
 }
-export function digestIssue(run: DigestRun) {
+export function digestIssue(run: DigestStatus) {
   const failed = run.batches?.filter((step) => step.state === "failed") ?? [];
   const module = run.error
     ? run.modules[run.done]

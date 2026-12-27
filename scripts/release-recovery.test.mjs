@@ -174,6 +174,66 @@ test("a live parallel failure is visible while another stage waits, with separat
   );
 });
 
+test("GitHub query failures expose only allowlisted reasons and guidance in status and brief", (t) => {
+  const { plan } = setup(t);
+  for (const reason of [
+    "GH_NETWORK",
+    "GH_TIMEOUT",
+    "GH_SERVER",
+    "GH_RATE_LIMIT",
+    "GH_AUTH",
+    "GH_FORBIDDEN",
+    "GH_NOT_FOUND",
+    "GH_INVALID_RESPONSE",
+    "GH_UNAVAILABLE",
+    "GH_QUERY_FAILED",
+  ]) {
+    const error = Object.assign(Error("sensitive"), {
+      reason,
+      stderr: "sensitive",
+    });
+    const job = {
+      ...plan,
+      status: "failed",
+      stage: "ci",
+      runs: { ci: 123 },
+      issues: { ci: issueFor(error) },
+    };
+    const info = summary(job);
+    const output = brief(job, info);
+    assert.equal(info.reason, reason);
+    assert.match(info.next_step, /\p{Script=Han}/u);
+    assert.ok(output.includes(info.next_step));
+    assert.ok(output.includes(reason + " #123"));
+    assert.doesNotMatch(JSON.stringify(info) + output, /sensitive/);
+    assert.equal(issueFor(deliveryFailure({ reason })).reason, "STAGE_FAILED");
+  }
+  for (const reason of ["GH_TIMEOUT: private", "__proto__", ["GH_TIMEOUT"]]) {
+    const error = Object.assign(Error("GH_TIMEOUT"), { reason });
+    assert.equal(issueFor(error).reason, "STAGE_FAILED");
+  }
+});
+
+test("query retries and runner reruns remain distinct during recovery and after success", (t) => {
+  const { plan } = setup(t);
+  const job = {
+    ...plan,
+    status: "running",
+    stage: "ci",
+    github_retries: { ci: 2 },
+    runner_retries: { ci: 1 },
+    issues: { ci: issueFor(Object.assign(new Waiting(), { reason: "GH_TIMEOUT" })) },
+  };
+  const info = summary(job);
+  assert.equal(info.recovery, "automatic");
+  assert.match(info.next_step, /重试 GitHub 查询/);
+  assert.match(brief(job, info), /查询重试 2 次，作业重跑 1 次/);
+  job.issues = {};
+  job.done = ["ci"];
+  assert.equal(summary(job).reason, undefined);
+  assert.match(brief(job, summary(job)), /查询重试 2 次，作业重跑 1 次/);
+});
+
 test("compact progress distinguishes a queued job from a running job without any extra queries", (t) => {
   const { plan } = setup(t);
   const job = {

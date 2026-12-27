@@ -8,6 +8,7 @@ import {
   requireReleaseSource,
   validateBuildPaths,
 } from "../prepare-image-release.mjs";
+import { githubClient } from "./github.mjs";
 import { retryUnassignedJob } from "./runner-retry.mjs";
 import { brief, deliveryFailure } from "./progress.mjs";
 import {
@@ -417,13 +418,15 @@ try {
     throw Error("Checkpoint changed while obtaining lock. Inspect --status.");
   save();
   job?.ready(rolloverSpaces);
-  const gh = async (a, json = true) => {
-    const v = command("gh", a, {
-      cwd: root,
-      timeout: a[1] === "download" ? 300000 : 60000,
-    });
-    return json ? parseJSON(v) : v;
-  };
+  let activeStage;
+  const gh = githubClient({
+    cwd: root,
+    repository: config.repository,
+    onRetry(reason) {
+      if (job) job.retryQuery(activeStage, reason);
+      else console.log("Retrying GitHub query (" + reason + ").");
+    },
+  });
   const remoteSHA = () =>
     git("ls-remote", "origin", "refs/heads/main").split(/\s/)[0];
   async function releaseExists() {
@@ -504,6 +507,7 @@ try {
       });
   }
   async function step(stage) {
+    activeStage = stage;
     let result;
     if (profile && !["ci", "docs_ci", "checks"].includes(stage))
       checkSettings();
@@ -644,10 +648,6 @@ try {
       result = publishEvidence({ ...context, images: state.images });
     } else if (["images", "pages"].includes(stage)) {
       await releaseExists();
-      if (!state.workflows[stage] && remoteSHA() !== sha)
-        throw Error(
-          "Dispatch requires remote main to equal the pinned source.",
-        );
       result = await workflow({
         root,
         name: stage,
@@ -656,6 +656,10 @@ try {
         state,
         save,
         gh,
+        beforeDispatch() {
+          if (remoteSHA() !== sha)
+            throw Error("Dispatch requires remote main to equal the pinned source.");
+        },
         inputs: stage === "images" ? { tag } : {},
       });
       if (stage === "images")

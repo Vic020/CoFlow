@@ -13,6 +13,7 @@ import {
   digestIssue,
   modules,
   type DigestRun,
+  type DigestStatus,
 } from "@/lib/activity-digest";
 import { useI18n } from "./i18n-provider";
 import {
@@ -45,7 +46,7 @@ function reason(code: string, t: ReturnType<typeof useI18n>["t"]) {
     return t(reasons[code] || "模型服务返回错误") + " · HTTP " + code.slice(5);
   return t(reasons[code] || reasons.unknown);
 }
-export function DigestWarning({ run }: { run: DigestRun }) {
+export function DigestWarning({ run }: { run: DigestStatus }) {
   const { t } = useI18n();
   const issue = digestIssue(run);
   return (

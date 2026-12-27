@@ -366,6 +366,7 @@ export class AIOperationStore {
   background: boolean;
   private remote = new Set<string>();
   private syncing = false;
+  listState: "loading" | "ready" | "error";
   constructor(
     client: Client,
     changed: () => void,
@@ -378,6 +379,7 @@ export class AIOperationStore {
     this.notify = notify;
     this.demo = demo;
     this.background = background && !demo;
+    this.listState = this.background ? "loading" : "ready";
   }
   canRetry(id: string) {
     if (!this.remote.has(id)) return this.runtimes.has(id);
@@ -462,6 +464,10 @@ export class AIOperationStore {
         );
         return;
       }
+      if (this.listState === "error") {
+        this.listState = "loading";
+        this.changed();
+      }
       const { items } = await this.client<{ items: AssistantTask[] }>(
         "/assistant/runs",
         { cache: "no-store" },
@@ -470,6 +476,16 @@ export class AIOperationStore {
         if (task.kind === "context") this.accept(task);
         else this.observeChat(task);
       }
+      if (this.alive && this.listState !== "ready") {
+        this.listState = "ready";
+        this.changed();
+      }
+    } catch (error) {
+      if (this.alive && !activeOnly && this.listState !== "ready") {
+        this.listState = "error";
+        this.changed();
+      }
+      throw error;
     } finally {
       this.syncing = false;
     }
@@ -478,19 +494,24 @@ export class AIOperationStore {
     if (!this.alive) return;
     const id = task.id,
       prev = this.records.find((v) => v.id === id);
-    if (
-      this.remote.has(id) &&
-      prev &&
-      (prev.updated_at === task.updated_at ||
-        Date.parse(prev.updated_at) > Date.parse(task.updated_at))
-    )
+    const remote = this.remote.has(id);
+    if (remote && prev && Date.parse(prev.updated_at) > Date.parse(task.updated_at))
       return;
+    // A source can change its name or visibility without changing the run.
+    // Never borrow a title from a different item at the same position.
+    const steps = (task.steps || []).map((step, i) => {
+      const before = prev?.steps[i];
+      const kind = step.source_kind || "scope";
+      const sameSource = before?.source_kind === kind && before.source_id === step.source_id;
+      const localTitle = sameSource && step.state !== "failed" && before.state !== "failed"
+        ? before.title : "";
+      return { ...step, source_kind: kind, title: step.title || localTitle };
+    });
+    if (
+      remote && prev?.updated_at === task.updated_at &&
+      steps.every((s, i) => s.title === prev.steps[i]?.title)
+    ) return;
     this.remote.add(id);
-    const steps = (task.steps || []).map((step, i) => ({
-      ...step,
-      source_kind: step.source_kind || "scope",
-      title: prev?.steps[i]?.title || "",
-    }));
     const results = [...new Set(steps.flatMap((v) => v.results))];
     const next: AIOperation = {
       id,
@@ -820,6 +841,7 @@ export class AIOperationStore {
         });
         this.step(id, r.index, {
           reply: result.reply.slice(0, 2000),
+          conversation_id: result.conversation_id,
           results: [
             ...new Set([
               ...(v.steps[r.index]?.results || []),

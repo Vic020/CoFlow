@@ -170,6 +170,19 @@ export type AIConversation = {
   config_id: string;
   turns?: AITurn[];
 };
+export function contextTaskMessage(c: AIConversation) {
+  if (
+    c.context_task?.step_status === "running" &&
+    c.context_task.status === "running"
+  )
+    return "该来源正在后台处理。";
+  const code = c.last_failure?.code;
+  if (code && code !== "unknown")
+    return chatErrorLabel(chatFailureMessage(code));
+  if (c.context_task?.status === "stopped") return "任务已暂停，可继续";
+  return "这次提取没有保存回复或具体失败原因。";
+}
+
 // Older one-click requests pin the template server-side. Replaying their
 // internal prompt as ordinary chat cannot resume the source-scoped job.
 export function pendingContextTask(c: AIConversation) {

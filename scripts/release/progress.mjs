@@ -47,6 +47,16 @@ const guidance = {
   RETRY_LIMIT: "构建机重试次数已用完，检查原作业",
   DISPATCH_UNCONFIRMED: "核对触发回执和原工作流身份",
   WORKFLOW_FAILED: "检查失败作业及步骤",
+  GH_NETWORK: "检查到 GitHub 的网络和代理，恢复后续跑",
+  GH_TIMEOUT: "GitHub 查询超时，核对原工作流后续跑",
+  GH_SERVER: "GitHub 服务异常，恢复后续跑",
+  GH_RATE_LIMIT: "等待 GitHub API 限流解除后续跑",
+  GH_AUTH: "用 gh auth status 核对 GitHub 登录状态",
+  GH_FORBIDDEN: "核对当前账号的仓库和 Actions 访问权限",
+  GH_NOT_FOUND: "核对仓库、工作流和运行编号是否可见",
+  GH_INVALID_RESPONSE: "核对 GitHub CLI 版本和查询返回格式",
+  GH_UNAVAILABLE: "检查后台环境中的 gh 安装和 PATH",
+  GH_QUERY_FAILED: "核对 GitHub 查询参数和原工作流状态",
   REMOTE_PENDING: "查看原工作流，按原计划续跑",
   REMOTE_QUEUED: "工作流仍在排队，跟踪原运行",
   REMOTE_RUNNING: "工作流仍在执行，跟踪原运行",
@@ -138,7 +148,11 @@ export function progressInfo(job) {
     reason,
     recovery,
     next_step:
-      recovery === "automatic" ? "后台继续跟踪原工作流" : guidance[reason],
+      recovery === "automatic"
+        ? reason?.startsWith("GH_")
+          ? "后台正在重试 GitHub 查询"
+          : "后台继续跟踪原工作流"
+        : guidance[reason],
     elapsed_seconds: Object.keys(seconds).length ? seconds : undefined,
     delivery: job.delivery,
     ...(job.local_sync === false && {
@@ -173,8 +187,13 @@ export function brief(job, summary) {
     const done = [],
       pending = [];
     for (const stage of group) {
-      const count = job.runner_retries?.[stage];
-      const label = stages[stage] + (count ? "（重试 " + count + " 次）" : "");
+      const runner = job.runner_retries?.[stage];
+      const query = job.github_retries?.[stage];
+      const retries = [
+        query && "查询重试 " + query + " 次",
+        runner && "作业重跑 " + runner + " 次",
+      ].filter(Boolean);
+      const label = stages[stage] + (retries.length ? "（" + retries.join("，") + "）" : "");
       const issue = summary.issues?.[stage];
       if (issue) {
         const id = summary.runs?.[stage === "cli" ? "cli-release" : stage];

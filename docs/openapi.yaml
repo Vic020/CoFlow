@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.9.1
+  version: 0.9.2
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -1804,7 +1804,7 @@ paths:
       security: [{sessionCookie: []}]
       summary: List recent private chat and Context tasks for the originating login and team
       responses:
-        '200': {description: Items with progress and usage. Active runs first.}
+        '200': {description: "Items with progress and usage. Active runs first. Failed Context steps may include steps[].title for a source currently visible to this session. Titles are resolved at read time and omitted when unavailable."}
     post:
       security: [{sessionCookie: []}]
       summary: Submit one background chat turn or an ordered Context batch
@@ -1837,7 +1837,7 @@ paths:
       - {in: path, name: id, required: true, schema: {type: string}}
       - {in: query, name: pending, schema: {type: string, enum: ['1']}, description: Include own unanswered chat input on reconnect.}
       responses:
-        '200': {description: Status queued/running/stopping/stopped/failed/completed with tokens and safe events. Read the final answer from the conversation. Context steps carry source and saved identifiers.}
+        '200': {description: "Status queued/running/stopping/stopped/failed/completed with tokens and safe events. Read the final answer from the conversation. Context steps carry source and saved identifiers. Failed steps may also include the current visible source title in steps[].title. It is not stored in the run."}
         '404': {description: Task unavailable for this login.}
   /assistant/runs/{id}/stop:
     post:

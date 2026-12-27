@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  operationDiagnostic,
+  chatTaskDiagnostic,
+  digestTaskDiagnostic,
+} from "../apps/web/lib/operation-diagnostic.ts";
+import {
   pendingContextTask,
   chatFailureMessage,
 } from "../apps/web/lib/assistant.ts";
@@ -710,6 +715,49 @@ test("local pre-admission throttling waits once with the original ID and can be 
   }
 });
 
+test("the current failed source title follows visibility without persisting or changing run time", async () => {
+  const step = {
+    source_kind: "context", source_id: "doc", title: "Private label",
+    state: "failed", results: [], error: "Context 或来源已更新，请重新读取",
+  };
+  const task = {
+    id: "job", kind: "context", status: "failed",
+    started_at: "2026-01-02", updated_at: "2026-01-02", steps: [step],
+  };
+  let online = false;
+  const store = new AIOperationStore(async () => {
+    if (!online) throw Error("offline");
+    return { items: [task] };
+  }, () => {}, () => {}, false, true);
+  assert.equal(store.listState, "loading");
+  await assert.rejects(store.syncTasks(), /offline/);
+  assert.equal(store.listState, "error");
+  online = true;
+  await store.syncTasks();
+  assert.equal(store.listState, "ready");
+  assert.equal(store.records[0].steps[0].title, step.title);
+  assert(!JSON.stringify(store.snapshot()).includes(step.title));
+  step.title = "Updated label";
+  await store.syncTasks();
+  assert.equal(store.records[0].steps[0].title, step.title);
+  delete step.title;
+  await store.syncTasks();
+  assert.equal(store.records[0].steps[0].title, "");
+  store.dispose();
+});
+
+test("brief diagnostics report only the affected module and safe failure code", () => {
+  const run = {
+    id: "sensitive", modules: ["context","todo"], state: "partial", done: 2,
+    failed: ["todo"], batches: [{ module: "todo", state: "failed", error: "timeout" }],
+  };
+  const diagnostic = JSON.parse(digestTaskDiagnostic(run));
+  assert.equal(diagnostic.failure, "timeout");
+  assert.equal(diagnostic.module, "todo");
+  run.batches[0].module = run.batches[0].error = "sensitive";
+  assert(!digestTaskDiagnostic(run).includes("sensitive"));
+});
+
 test("background extraction submits once and resumes unfinished server work after reload", async () => {
   let task,
     posts = 0;
@@ -780,4 +828,121 @@ test("background extraction submits once and resumes unfinished server work afte
   assert.equal(next.records[0].status, "running");
   assert.equal(posts, 1);
   next.dispose();
+});
+
+test("Context diagnostics keep original step numbers, partial saves and batch tool failures", () => {
+  const job = {
+    kind: "extract",
+    origin: "/context/?project=private",
+    status: "failed",
+    error: "来源已更新，请刷新原页面并重新选择",
+    total: 3,
+    completed: 1,
+    saved: 2,
+    review: 1,
+    tokens: 300,
+    steps: [
+      { state: "completed", source_kind: "context", results: ["private"] },
+      {
+        state: "failed",
+        source_kind: "report",
+        error: chatFailureMessage("output_length"),
+        results: ["private"],
+        review: 1,
+      },
+      {
+        state: "failed",
+        source_kind: "todo",
+        error: "来源已更新，请刷新原页面并重新选择",
+        results: [],
+        replan: true,
+      },
+    ],
+    events: [
+      { phase: "tool", tool: "read_todo", state: "read" },
+      { phase: "tool", tool: "read_report", state: "failed", reason: "forbidden" },
+    ],
+  };
+  const batch = JSON.parse(operationDiagnostic(job));
+  assert.equal(batch.schema, "coflow.operation.v1");
+  assert.equal(batch.origin, "context");
+  assert.equal(batch.failure, "source_changed");
+  assert.equal(batch.total, 3);
+  assert.equal(batch.completed, 1);
+  assert.equal(batch.failed, 2);
+  assert.equal(batch.saved, 2);
+  assert.equal(batch.review, 1);
+  assert.equal(batch.toolFailures, 1);
+  assert.deepEqual(batch.tools, [{ tool: "read_report", reason: "forbidden" }]);
+  assert.deepEqual(batch.steps, [
+    { number: 2, source: "report", state: "failed", failure: "output_length", replan: false, saved: 1, review: 1 },
+    { number: 3, source: "todo", state: "failed", failure: "source_changed", replan: true, saved: 0 },
+  ]);
+  const single = JSON.parse(operationDiagnostic(job, 1));
+  assert.deepEqual(single.steps, [batch.steps[0]]);
+  assert.equal(single.failure, undefined);
+  assert.deepEqual(JSON.parse(operationDiagnostic(job, 0)).steps, []);
+  const noReason = { ...job.steps[1], error: undefined };
+  const sole = { ...job, steps: [noReason], total: 1 };
+  assert.equal(JSON.parse(operationDiagnostic(sole, 0)).steps[0].failure, "source_changed");
+  const mixed = { ...job, steps: [noReason, ...job.steps.slice(1)] };
+  assert.equal(JSON.parse(operationDiagnostic(mixed, 0)).steps[0].failure, "unknown");
+});
+
+test("diagnostic copies allow only known categories and counts, even with untrusted fields", () => {
+  const secret = "private";
+  const job = {
+    id: secret, title: secret, kind: secret, status: secret, reply: secret,
+    started_at: secret, fingerprint: secret, conversations: [secret],
+    origin: "/todo/?project=private#private", error: secret,
+    total: secret, completed: -1, saved: 1.5, review: {}, tokens: secret,
+    steps: [{
+      title: secret, source_id: secret, source_kind: secret, state: "failed",
+      conversation_id: secret, reply: secret, replan: secret, review: secret,
+      results: [secret], error: "模型服务返回 HTTP 429，private",
+    }],
+    events: [
+      { state: "failed", tool: secret, reason: secret, arguments: secret },
+      { state: "failed", tool: "constructor", reason: "__proto__" },
+    ],
+  };
+  for (const raw of [operationDiagnostic(job), operationDiagnostic(job, 0)]) {
+    assert.doesNotMatch(raw, /private|constructor|__proto__|模型/);
+    const report = JSON.parse(raw);
+    assert.equal(report.origin, "todo");
+    assert.equal(report.kind, "unknown");
+    assert.equal(report.status, "unknown");
+    assert.equal(report.steps[0].failure, "http_429");
+    assert.equal(report.steps[0].source, "unknown");
+    assert.equal(report.steps[0].replan, false);
+    assert.equal(report.steps[0].review, undefined);
+    assert.equal(report.toolFailures, 2);
+    assert(report.tools.every((v) => v.tool === "unknown" && v.reason === "unknown"));
+    for (const k of ["total", "completed", "saved", "review", "tokens"])
+      assert.equal(report[k], undefined);
+  }
+  const chat = { ...job, updated_at: secret, conversation_id: secret };
+  assert.deepEqual(JSON.parse(chatTaskDiagnostic(chat)), {
+    schema: "coflow.operation.v1", kind: "chat", origin: "assistant",
+    status: "failed", failure: "unknown",
+  });
+  for (const error of ["team_budget", chatFailureMessage("team_budget")])
+    assert.equal(JSON.parse(chatTaskDiagnostic({ ...chat, error })).failure, "team_budget");
+});
+
+test("large failure summaries stay bounded without renumbering a later selection", () => {
+  const job = {
+    origin: "/?report=private",
+    steps: Array.from({ length: 80 }, () => ({ state: "failed", source_kind: "calendar" })),
+    events: Array.from({ length: 8 }, () => ({ state: "failed", tool: "read_calendar" })),
+  };
+  const report = JSON.parse(operationDiagnostic(job));
+  assert.equal(report.origin, "timeline");
+  assert.equal(report.steps.length + report.omitted, 80);
+  assert.equal(report.toolFailures, 8);
+  assert.equal(report.tools.length, 5);
+  const selected = JSON.parse(operationDiagnostic(job, 79));
+  assert.equal(selected.steps.length, 1);
+  assert.equal(selected.steps[0].number, 80);
+  assert.equal(selected.omitted, undefined);
 });

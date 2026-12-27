@@ -1,6 +1,6 @@
 # 版本管理
 
-当前版本为 **0.9.1**。CLI 与应用同号，CoFlow Skill 独立计版为 **1.10.0**。
+当前版本为 **0.9.2**。CLI 与应用同号，CoFlow Skill 独立计版为 **1.10.0**。
 
 ## 规则
 
@@ -60,7 +60,7 @@ npm run version:check
 5. 需要发布 CLI 附件时，按 [CLI 打包与发布](CLI_RELEASE.md) 构建同一标签的二进制并核对校验文件。
 6. 需要更新运行实例时，单独按[部署指南](DEPLOYMENT.md)备份、升级和验收；需要更新公开演示时，单独手动运行 [Pages 工作流](GITHUB_PAGES.md)。
 
-本次版本的变化见 [0.9.1 发布说明](releases/v0.9.1.md)。[0.8.5 发布说明](releases/v0.8.5.md)及其他历史记录保留当时的版本与事实，不随当前版本批量替换。
+本次版本的变化见 [0.9.2 发布说明](releases/v0.9.2.md)。[0.8.5 发布说明](releases/v0.8.5.md)及其他历史记录保留当时的版本与事实，不随当前版本批量替换。
 
 README、Wiki、Projects 与发布说明的同步职责、页面映射和交付状态见[文档与 GitHub 维护流程](MAINTENANCE.md)。
 

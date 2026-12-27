@@ -461,6 +461,9 @@ func TestAssistantTaskBatchResume(t *testing.T) {
 	if n != 6 || v["status"] != "failed" || v["steps"].([]any)[0].(map[string]any)["state"] != "completed" || v["steps"].([]any)[2].(map[string]any)["state"] != "completed" {
 		t.Fatal(n, v)
 	}
+	if v["steps"].([]any)[0].(map[string]any)["title"] != nil || v["steps"].([]any)[1].(map[string]any)["title"] != "Fixture 1" {
+		t.Fatal("expected only failed steps to carry source titles")
+	}
 	conversation := v["steps"].([]any)[1].(map[string]any)["conversation_id"].(string)
 	doc := owner.call("GET", "/api/v1/assistant/conversations/"+conversation, nil, 200)
 	failure := doc["last_failure"].(map[string]any)
@@ -471,8 +474,63 @@ func TestAssistantTaskBatchResume(t *testing.T) {
 	owner.call("POST", path+"/resume", nil, 200)
 	svc.RunNextTask(t.Context())
 	v = owner.call("GET", path, nil, 200)
-	if n != 8 || v["status"] != "completed" || v["steps"].([]any)[1].(map[string]any)["conversation_id"] != conversation {
+	if n != 8 || v["status"] != "completed" || v["steps"].([]any)[1].(map[string]any)["conversation_id"] != conversation || v["steps"].([]any)[1].(map[string]any)["title"] != nil {
 		t.Fatal(n, v)
+	}
+}
+
+func TestAssistantTaskFailureTitlesAreLiveAndPrivate(t *testing.T) {
+	owner, guest, repo := assistantFixture(t, "read_workspace", nil)
+	config := configureAI(owner, "personal")
+	svc := taskService(repo, func(*http.Request) (*http.Response, error) {
+		t.Fatal("stale sources should not invoke a model")
+		return nil, nil
+	})
+	brief := owner.call("POST", "/api/v1/reports", map[string]any{"title": "Review notes", "source_id": store.ID(), "body": "Body only"}, 200)
+	event := owner.call("POST", "/api/v1/calendar/events", map[string]any{"title": "Review meeting", "kind": "big_day", "source_id": store.ID(), "operation_id": store.ID(), "schedule": map[string]any{"kind": "date-range", "start_date": "2026-04-01", "end_date": "2026-04-01"}}, 200)
+	doc := knowledgeInput("Review decisions")
+	doc["sources"] = []any{map[string]any{"kind": "report", "id": brief["id"], "quote": "Body only"}}
+	entry := owner.call("POST", "/api/v1/context", doc, 200)
+	derived := knowledgeInput("Review summary")
+	derived["sources"] = []any{map[string]any{"kind": "context", "id": entry["id"]}}
+	summary := owner.call("POST", "/api/v1/context", derived, 200)
+	private := knowledgeInput("Guest only")
+	private["visibility"] = "personal"
+	hidden := guest.call("POST", "/api/v1/context", private, 200)
+	source := func(kind string, item map[string]any) map[string]any {
+		return map[string]any{"config_id": config, "source_kind": kind, "source_id": item["id"], "source_revision": "stale"}
+	}
+	id := store.ID()
+	const base = "/api/v1/assistant/runs"
+	path := base + "/" + id
+	owner.call("POST", base, map[string]any{"id": id, "sources": []any{source("report", brief), source("calendar", event), source("context", summary), source("context", hidden)}}, 202)
+	svc.RunNextTask(t.Context())
+	guest.call("GET", path, nil, 404)
+	if len(guest.call("GET", base, nil, 200)["items"].([]any)) != 0 {
+		t.Fatal("another user saw private task metadata")
+	}
+	check := func(run map[string]any, want ...any) {
+		t.Helper()
+		raw, _ := json.Marshal(run)
+		if bytes.Contains(raw, []byte("Body only")) || bytes.Contains(raw, []byte("Guest only")) || run["title"] != nil {
+			t.Fatal("run leaked metadata")
+		}
+		for i, title := range want {
+			step := run["steps"].([]any)[i].(map[string]any)
+			if step["state"] != "failed" || step["title"] != title {
+				t.Fatalf("unexpected step %d state or title: %v", i, step)
+			}
+		}
+	}
+	check(owner.call("GET", path, nil, 200), "Review notes", "Review meeting", "Review summary", nil)
+	rid := brief["id"].(string)
+	brief = owner.call("PUT", "/api/v1/reports/"+rid, map[string]any{"title": "Updated review", "expected_updated_at": brief["updated_at"]}, 200)
+	check(owner.call("GET", base, nil, 200)["items"].([]any)[0].(map[string]any), "Updated review", "Review meeting", "Review summary", nil)
+	owner.call("DELETE", "/api/v1/reports/"+rid, map[string]any{"expected_updated_at": brief["updated_at"]}, 200)
+	check(owner.call("GET", path, nil, 200), nil, "Review meeting", nil, nil)
+	var stored bool
+	if err := repo.Pool().QueryRow(t.Context(), `SELECT jsonb_path_exists(progress,'$.steps[*].title') FROM assistant_tasks WHERE progress->>'id'=$1`, id).Scan(&stored); err != nil || stored {
+		t.Fatal("source title persisted", err)
 	}
 }
 

@@ -2,12 +2,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { AlertCircle, ChevronRight, LoaderCircle, X } from "lucide-react";
+import { AlertCircle, CheckCheck, ChevronRight, LoaderCircle, X } from "lucide-react";
 import { usePathname } from "next/navigation";
 import type { AssistantTask } from "@/lib/assistant-tasks";
 import {
-  chatErrorLabel,
-  chatFailureMessage,
+  contextTaskMessage,
   pendingContextTask,
   type AIConversation,
 } from "@/lib/assistant";
@@ -31,11 +30,12 @@ import {
   modules,
   type DigestStatus,
 } from "@/lib/activity-digest";
-import { RunDetails, TurnDetails } from "./assistant-run";
+import { TurnDetails } from "./assistant-run";
 import { useAssistant } from "./assistant-provider";
-import { AssistantAnswer } from "./markdown";
+import { OperationCard, ChatFailure, DigestFailure } from "./assistant-operation-card";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
+import { ContentSkeleton } from "./ui/loading-status";
 
 // A different tab can change the login between rendering and fetching.
 function taskHeaders(identity: string) {
@@ -62,14 +62,15 @@ function useDigestStatus(identity: string) {
       setDigest(null);
       return;
     }
-    const { id, state, current, done, modules } = run;
+    const { id, state, current, done, modules, error, failed, batches, saved } = run;
     setDigest((prev) =>
       prev?.id === id &&
       prev.state === state &&
       prev.current === current &&
       prev.done === done
         ? prev
-        : { id, state, current, done, modules },
+        : { id, state, current, done, modules, error, failed, saved,
+            batches: batches?.filter((batch) => batch.state === "failed") },
     );
   }, []);
   const active = digestActive(digest);
@@ -225,6 +226,7 @@ export function useAIOperations(identity: string) {
   return {
     ...status,
     operations: current.records,
+    operationListState: current.listState,
     failedChats,
     failures,
     unreadFailures,
@@ -388,76 +390,6 @@ export function OperationProgress() {
   );
   return dialog?.isConnected ? createPortal(control, dialog) : control;
 }
-const statuses = {
-  running: "运行中",
-  stopping: "正在停止",
-  completed: "已完成",
-  failed: "失败",
-  stopped: "已停止",
-  unconfirmed: "状态待确认",
-} as const;
-// Only read the saved explanation on demand. Polling and browser storage
-// never receive the text of every source conversation.
-function SourceConversation({
-  id,
-  onOpen,
-}: {
-  id: string;
-  onOpen: () => void;
-}) {
-  const ai = useAssistant();
-  const { t } = useI18n();
-  const [reply, setReply] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  return (
-    <details
-      onToggle={async (e) => {
-        if (!e.currentTarget.open || loading || reply) return;
-        setLoading(true);
-        setError("");
-        try {
-          const conversation = await request<AIConversation>(
-            "/assistant/conversations/" + encodeURIComponent(id),
-            { cache: "no-store" },
-          );
-          setReply(conversation.turns?.[0]?.reply || "");
-          if (pendingContextTask(conversation))
-            setError(contextTaskMessage(conversation));
-        } catch (e) {
-          setError((e as Error).message);
-        } finally {
-          setLoading(false);
-        }
-      }}
-    >
-      <summary>{t("处理说明")}</summary>
-      {reply && <AssistantAnswer mode="operation">{reply}</AssistantAnswer>}
-      {error && <p role="alert">{t(error)}</p>}
-      <Button
-        size="sm"
-        variant="ghost"
-        disabled={ai.busy || loading}
-        onClick={() => void ai.openConversation(id).then(onOpen)}
-      >
-        {t("查看助手记录")}
-      </Button>
-    </details>
-  );
-}
-function contextTaskMessage(c: AIConversation) {
-  if (
-    c.context_task?.step_status === "running" &&
-    c.context_task.status === "running"
-  )
-    return "该来源正在后台处理。";
-  const code = c.last_failure?.code;
-  if (code && code !== "unknown")
-    return chatErrorLabel(chatFailureMessage(code));
-  if (c.context_task?.status === "stopped") return "任务已暂停，可继续";
-  return "这次提取没有保存回复或具体失败原因。";
-}
-
 export function ContextTaskNotice({
   conversation: c,
 }: {
@@ -518,7 +450,7 @@ export function ContextTaskNotice({
             ? t("该来源正在后台处理。")
             : state === "completed"
               ? t("该来源已处理，请刷新会话查看结果。")
-              : t(contextTaskMessage(c))}
+              : step?.error ? t(step.error) : t(contextTaskMessage(c))}
         </p>
         {error && <p role="alert">{t(error)}</p>}
         <div>
@@ -555,8 +487,28 @@ export function ContextTaskNotice({
 }
 
 export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
+  const ai = useAssistant();
+  const { t } = useI18n();
+  const refresh = () => window.dispatchEvent(new Event("coflow:operations-open"));
+  useEffect(() => { refresh(); }, []);
+  if (!ai.operations.length && !ai.failedChats.length && !ai.digest && ai.operationListState !== "ready") {
+    return (
+      <section className="ai-manager-body ai-operations" aria-label={t("运行任务")}>
+        {ai.operationListState === "loading" ? <ContentSkeleton rows={2} /> : (
+          <div className="operation-batch-error">
+            <p role="alert" className="operation-reason">{t("无法加载运行任务")}</p>
+            <Button type="button" variant="outline" size="sm" onClick={refresh}>{t("重试")}</Button>
+          </div>
+        )}
+      </section>
+    );
+  }
+  return <OperationList onOpen={onOpen} />;
+}
+
+function OperationList({ onOpen }: { onOpen: () => void }) {
   const ai = useAssistant(),
-    { t: tr, date } = useI18n();
+    { t: tr } = useI18n();
   const target = useRef<HTMLDetailsElement>(null);
   const focused =
     ai.current && pendingContextTask(ai.current) ? ai.current : null;
@@ -585,7 +537,6 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
       : (initialFailure?.steps.findIndex((step) => step.state === "failed") ??
         -1);
   useEffect(() => {
-    window.dispatchEvent(new Event("coflow:operations-open"));
     const task = target.current;
     if (task) {
       task.open = true;
@@ -602,22 +553,26 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
     >
       {!!ai.failures.length && (
         <div className="ai-failure-tools">
-          <button
-            type="button"
-            aria-pressed={failedOnly}
-            onClick={() => setFilter(!failedOnly)}
-          >
-            <AlertCircle size={14} aria-hidden />
-            {tr("只看失败")} · {ai.failures.length}
-          </button>
+          <div role="group" aria-label={tr("任务筛选")}>
+            <button type="button" aria-pressed={!failedOnly} onClick={() => setFilter(false)}>
+              {tr("全部")} <span>{ai.operations.length + ai.failedChats.length + (ai.digest ? 1 : 0)}</span>
+            </button>
+            <button type="button" aria-pressed={failedOnly} onClick={() => setFilter(true)}>
+              <AlertCircle size={14} aria-hidden />
+              {tr("只看失败")} <span>{ai.failures.length}</span>
+            </button>
+          </div>
           {count > 0 && (
             <button type="button" onClick={ai.markFailuresRead}>
+              <CheckCheck size={15} aria-hidden />
               {tr("全部标为已读")}
             </button>
           )}
         </div>
       )}
-      {ai.digest && (!failedOnly || digestFailed(ai.digest)) && (
+      {ai.digest && (digestFailed(ai.digest) ? (
+        <DigestFailure run={ai.digest} onOpen={onOpen} />
+      ) : !failedOnly && (
         <Link
           href="/inbox?view=summary"
           className="digest-task-link"
@@ -631,28 +586,9 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
           </span>
           <ChevronRight size={15} />
         </Link>
-      )}
-      {(records.length > 0 || ai.failedChats.length > 0) && (
-        <p className="muted">{tr("本次会话 · 点击任务查看详情")}</p>
-      )}
+      ))}
       {ai.failedChats.map((chat) => (
-        <button
-          key={chat.id}
-          type="button"
-          className="ai-failed-chat"
-          data-unread={ai.unreadFailures.includes(taskFailureKey(chat, "chat"))}
-          disabled={ai.busy}
-          onClick={() =>
-            void ai.openConversation(chat.conversation_id).then(onOpen)
-          }
-        >
-          <ChevronRight size={14} aria-hidden />
-          <strong>{tr("AI 对话")}</strong>
-          <span>{tr(chatErrorLabel(chat.error || "失败"))}</span>
-          <time dateTime={chat.updated_at}>
-            {date(chat.updated_at, { hour: "2-digit", minute: "2-digit" })}
-          </time>
-        </button>
+        <ChatFailure key={chat.id} chat={chat} onOpen={onOpen} />
       ))}
       {!ai.digest && !ai.operations.length && !ai.failedChats.length && (
         <p className="empty-state">
@@ -662,304 +598,13 @@ export function AssistantOperations({ onOpen }: { onOpen: () => void }) {
         </p>
       )}
       {records.map((v) => (
-        <details
+        <OperationCard
           key={v.id}
-          className="ai-operation"
-          data-state={v.status}
-          data-unread={ai.unreadFailures.includes(taskFailureKey(v))}
-          ref={v.id === taskID ? target : undefined}
-        >
-          <summary className="ai-operation-summary">
-            <span className="ai-operation-heading">
-              <ChevronRight size={14} className="ai-operation-chevron" />
-              <strong>
-                {tr(v.kind === "organize" ? "AI 整理" : "AI 提取")}
-              </strong>
-              <small className="ai-operation-source">
-                {tr("来自 {module}", {
-                  module: v.origin.split("?")[0].includes("/todo")
-                    ? "Todo"
-                    : v.origin.split("?")[0].includes("/calendar")
-                      ? "Calendar"
-                      : v.origin.split("?")[0].includes("/context")
-                        ? "Context"
-                        : "Timeline",
-                })}
-              </small>
-              <span className="ai-operation-state" role="status">
-                {tr(
-                  v.rateLimited
-                    ? "限流中，稍后自动继续"
-                    : v.queued
-                      ? "正在排队"
-                      : statuses[v.status],
-                )}
-              </span>
-              <time dateTime={v.started_at}>
-                {date(v.started_at, { hour: "2-digit", minute: "2-digit" })}
-              </time>
-            </span>
-            <span className="ai-operation-progress">
-              <span>
-                {v.total
-                  ? tr("已处理 {done}/{total}", {
-                      done: v.completed + failureCount(v),
-                      total: v.total,
-                    })
-                  : tr(
-                      v.queued
-                        ? "未开始"
-                        : v.status === "running"
-                          ? "正在读取范围"
-                          : "未处理文档",
-                    )}
-              </span>
-              <span>
-                {failureCount(v) > 0 &&
-                  tr("{count} 项失败", { count: failureCount(v) }) + " · "}
-                {tr("已保存 {count} 条", { count: v.saved })}
-                {v.review > 0 &&
-                  ` · ${tr("待复核 {count} 条", { count: v.review })}`}
-              </span>
-            </span>
-            <span className="ai-operation-meter">
-              {operationActive(v) && !!v.total && (
-                <progress
-                  aria-label={tr("任务进度")}
-                  value={v.completed + failureCount(v)}
-                  max={v.total}
-                />
-              )}
-            </span>
-          </summary>
-          <div className="ai-operation-body">
-            {v.status === "completed" && v.total === 0 && (
-              <p>{tr("当前范围没有可处理的文档。")}</p>
-            )}
-            {v.status === "unconfirmed" && (
-              <p>
-                {tr(
-                  "页面刷新或身份切换后无法确认在途请求；已发出的请求可能仍保存结果。先查看助手记录和原页面，再决定是否重新发起。",
-                )}
-              </p>
-            )}
-            {v.status === "stopping" && (
-              <p>{tr("停止后不再处理后续文档；当前请求可能继续保存。")}</p>
-            )}
-            {v.error && !v.steps.some((step) => step.error === v.error) && (
-              <p role="alert">{tr(v.error)}</p>
-            )}
-            {v.demo && (
-              <p className="muted">{tr("离线演示：未调用真实 AI。")}</p>
-            )}
-            {v.status === "failed" &&
-              v.saved > 0 &&
-              ai.canRetryOperation(v.id) && (
-                <p>
-                  {tr("已保留 {count} 条保存结果，可单独重试失败项。", {
-                    count: v.saved,
-                  })}
-                </p>
-              )}
-            {!!v.tokens && (
-              <small>{tr("累计 {count} Token", { count: v.tokens })}</small>
-            )}
-            <RunDetails events={v.events} />
-            <div className="ai-operation-steps">
-              <h4>{tr("任务明细（{count} 项）", { count: v.steps.length })}</h4>
-              {!v.steps.length ? (
-                <p className="muted">
-                  {tr("此任务暂无逐项记录，可查看已保存内容或助手历史。")}
-                </p>
-              ) : (
-                <ol>
-                  {v.steps.map((step, index) => {
-                    const type =
-                      (
-                        {
-                          context: "Context",
-                          todo: "Todo",
-                          report: "Timeline",
-                          calendar: "Calendar",
-                        } as Record<string, string>
-                      )[step.source_kind] || tr("当前范围");
-                    const path = (
-                      {
-                        context: "/context/?context=",
-                        todo: "/todo/?todo=",
-                        report: "/?report=",
-                        calendar: "/calendar/?event=",
-                      } as Record<string, string>
-                    )[step.source_kind];
-                    const label =
-                      step.title ||
-                      tr("{type} · 第 {index} 项", { type, index: index + 1 });
-                    const status = {
-                      pending: "未开始",
-                      running: "处理中，等待模型返回",
-                      completed: step.results.length
-                        ? "已处理"
-                        : "未生成保存操作",
-                      failed: "失败",
-                      unconfirmed: "状态待确认",
-                    }[step.state];
-                    return (
-                      <li
-                        key={index}
-                        data-state={step.state}
-                        data-current-step={
-                          v.id === taskID && stepIndex === index
-                            ? ""
-                            : undefined
-                        }
-                      >
-                        <div className="ai-operation-step-heading">
-                          {path && step.source_id ? (
-                            <Link
-                              href={path + encodeURIComponent(step.source_id)}
-                              onClick={onOpen}
-                            >
-                              {label}
-                            </Link>
-                          ) : (
-                            <strong>{label}</strong>
-                          )}
-                          <span>{tr(status)}</span>
-                        </div>
-                        {step.error && (
-                          <p className="error-text">
-                            {step.error
-                              .split(" · ")
-                              .map((e) => tr(e))
-                              .join(" · ")}
-                          </p>
-                        )}
-                        {step.state === "failed" &&
-                          !step.error &&
-                          !step.results.length && (
-                            <p className="muted">
-                              {tr("未收到保存结果，可到原页面核对。")}
-                            </p>
-                          )}
-                        {step.replan && (
-                          <p className="muted">
-                            {tr("请返回来源页面，核对已保存的内容后重新选择。")}
-                          </p>
-                        )}
-                        {step.conversation_id && (
-                          <SourceConversation
-                            id={step.conversation_id}
-                            key={step.conversation_id}
-                            onOpen={onOpen}
-                          />
-                        )}
-                        {v.total > 1 && step.reply && (
-                          <details>
-                            <summary>{tr("处理说明")}</summary>
-                            <AssistantAnswer mode="operation">
-                              {step.reply}
-                            </AssistantAnswer>
-                          </details>
-                        )}
-                        {!!step.results.length && (
-                          <div className="ai-operation-results">
-                            <span>
-                              {tr("已保存 {count} 条", {
-                                count: step.results.length,
-                              })}
-                            </span>
-                            {step.results.map((id, i) => (
-                              <Link
-                                key={id}
-                                href={
-                                  "/context/?context=" + encodeURIComponent(id)
-                                }
-                                onClick={onOpen}
-                              >
-                                {tr("Context {index}", { index: i + 1 })}
-                              </Link>
-                            ))}
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-            </div>
-            {v.total <= 1 && v.reply && (
-              <details>
-                <summary>{tr("处理说明")}</summary>
-                <AssistantAnswer mode="operation">{v.reply}</AssistantAnswer>
-              </details>
-            )}
-            <div className="ai-operation-actions">
-              {operationActive(v) && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={v.status === "stopping"}
-                  onClick={() => ai.stopOperation(v.id)}
-                >
-                  {tr("停止")}
-                </Button>
-              )}
-              {["failed", "stopped"].includes(v.status) &&
-                ai.canRetryOperation(v.id) && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => ai.retryOperation(v.id)}
-                  >
-                    {tr("继续未完成部分")}
-                  </Button>
-                )}
-              <Link href={v.origin} onClick={onOpen}>
-                {tr("返回原页面")}
-              </Link>
-              {v.status === "unconfirmed" && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => ai.setManager("history")}
-                >
-                  {tr("查看历史对话")}
-                </Button>
-              )}
-              {v.conversations.map((id, i) => (
-                <Button
-                  key={id}
-                  size="sm"
-                  variant="ghost"
-                  disabled={ai.busy}
-                  onClick={() => {
-                    void ai.openConversation(id).then(onOpen);
-                  }}
-                >
-                  {tr("助手记录 {index}", { index: i + 1 })}
-                </Button>
-              ))}
-            </div>
-            {!!v.results.length && (
-              <details>
-                <summary>
-                  {tr("查看已保存内容（{count}）", { count: v.saved })}
-                </summary>
-                <div className="ai-operation-results">
-                  {v.results.map((id, i) => (
-                    <Link
-                      key={id}
-                      href={"/context/?context=" + encodeURIComponent(id)}
-                      onClick={onOpen}
-                    >
-                      {tr("Context {index}", { index: i + 1 })}
-                    </Link>
-                  ))}
-                </div>
-              </details>
-            )}
-          </div>
-        </details>
+          task={v}
+          target={v.id === taskID ? target : undefined}
+          currentIndex={v.id === taskID ? stepIndex : -1}
+          onOpen={onOpen}
+        />
       ))}
     </section>
   );

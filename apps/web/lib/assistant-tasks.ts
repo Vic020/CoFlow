@@ -20,6 +20,7 @@ export type AssistantTask = {
   events?: ChatProgress[];
   tokens: number;
   steps?: (Omit<AIOperationStep, "title"> & {
+    title?: string;
     review: number;
     conversation_id?: string;
   })[];

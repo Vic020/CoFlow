@@ -43,6 +43,8 @@ async function github() {
       if (target !== sha && cloud.docs)
         throw Error("Pinned docs CI must use the exact run");
       const ci = run("ci", target === sha ? 1 : 5, target);
+      if (target === sha && process.env.QA_PINNED_CI === "auth")
+        Object.assign(ci, { status: "in_progress", conclusion: null });
       if (target !== sha && process.env.QA_WAIT_DOCS)
         Object.assign(ci, { status: "in_progress", conclusion: null });
       if (target !== sha && process.env.QA_DOCS_CAPACITY) {
@@ -55,7 +57,22 @@ async function github() {
       }
       return { workflow_runs: [ci] };
     }
-    if (sub.endsWith("/actions/runs/1")) return run("ci", 1);
+    if (sub.endsWith("/actions/runs/1")) {
+      const fault = process.env.QA_PINNED_CI;
+      if (fault) {
+        cloud.pinnedCIReads = (cloud.pinnedCIReads ?? 0) + 1;
+        writeFileSync(file, JSON.stringify(cloud));
+        if (fault === "auth" || cloud.pinnedCIReads === 1) {
+          const reason =
+            fault === "auth"
+              ? "Bad credentials (HTTP 401)"
+              : "error connecting to api.github.com: connection reset by peer";
+          writeFileSync(2, "gh: " + reason + "\nsensitive-gh-response\n");
+          process.exit(1);
+        }
+      }
+      return run("ci", 1);
+    }
     if (sub.endsWith("/actions/runs/5") && cloud.docs) {
       const current = { ...cloud.docs };
       if (
@@ -513,8 +530,41 @@ test("detached full release publishes isolated evidence, reports once and remain
   assert.equal(readFileSync(lock, "utf8"), String(process.pid));
 });
 
-test("resuming a pending docs CI preserves staged edits, never republishes and reports only after success", (t) => {
-  const { root, dir, env, git, remote, sha, start, expectExit, invoke } =
+test("a pinned CI query stops on HTTP 401 without retrying or exposing GitHub output", (t) => {
+  const { dir, env, read, checkpoint, start, expectExit, invoke } = fixture(t);
+  env.QA_PINNED_CI = "auth";
+  const wait = ["--wait", "--wait-seconds", "1"];
+  const pending = expectExit(2, ...start, ...wait);
+  assert.equal(pending.runs.ci, 1);
+  const failed = expectExit(1, "--resume", "--execute", ...wait);
+  assert.equal(failed.status, "failed");
+  assert.equal(failed.stage, "ci");
+  assert.equal(failed.reason, "GH_AUTH");
+  assert.equal(failed.runs.ci, 1);
+  assert.equal(failed.github_retries?.ci, undefined);
+  assert.equal(failed.runner_retries, undefined);
+  assert.deepEqual(invoke("--status"), failed);
+  const cloud = read(join(dir, "cloud.json"));
+  assert.equal(cloud.pinnedCIReads, 1);
+  assert.equal(cloud.release, undefined);
+  for (const file of [
+    "state.json",
+    "pipeline.json",
+    "events.jsonl",
+    "notification.json",
+  ])
+    assert.doesNotMatch(
+      readFileSync(join(checkpoint, file), "utf8"),
+      /Bad credentials|sensitive-gh-response/,
+    );
+  assert.doesNotMatch(
+    JSON.stringify(failed),
+    /Bad credentials|sensitive-gh-response/,
+  );
+});
+
+test("resuming a pending docs CI retries a transient pinned CI read, preserves staged edits and never republishes", (t) => {
+  const { root, dir, env, git, remote, read, sha, start, expectExit, invoke } =
     fixture(t);
   env.QA_WAIT_DOCS = "1";
   const waiting = expectExit(2, ...start, "--wait", "--wait-seconds", "1");
@@ -535,8 +585,14 @@ test("resuming a pending docs CI preserves staged edits, never republishes and r
   writeFileSync(join(root, "follow-up.md"), "New staged work\n");
   git("add", "follow-up.md");
   delete env.QA_WAIT_DOCS;
+  env.QA_PINNED_CI = "transient";
   const result = invoke("--resume", "--execute", "--wait");
   assert.equal(result.status, "completed");
+  assert.equal(result.runs.ci, 1);
+  assert.equal(read(join(dir, "cloud.json")).pinnedCIReads, 2);
+  assert.deepEqual(result.github_retries, { ci: 1 });
+  assert.equal(result.runner_retries, undefined);
+  assert.doesNotMatch(JSON.stringify(result), /sensitive-gh-response/);
   assert.equal(result.progress, "12/12");
   assert.equal(result.sha, sha);
   assert.equal(result.docs_sha, docs);

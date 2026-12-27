@@ -104,7 +104,7 @@ type State = ReturnType<typeof useAIOperations> & {
   saveDraft: (action: AIAction, title: string, body: string) => Promise<void>;
   act: (action: AIAction, decision: AIActionDecision) => Promise<void>;
   conversations: AIConversation[];
-  openConversation: (id: string) => Promise<void>;
+  openConversation: (id: string) => Promise<boolean>;
   newConversation: () => void;
   digestChat: DigestChat | null;
   openDigestChat: (chat: DigestChat) => void;
@@ -383,10 +383,12 @@ function AssistantScope({ children }: { children: ReactNode }) {
     );
     if (alive.current) setConversations(v.items);
   }
+  const showThreads = panel || pathname.replace(/\/$/, "") === "/assistant" ||
+    (manager === "operations" && operations.failedChats.length > 0);
   useEffect(() => {
-    if (ready && (panel || pathname.replace(/\/$/, "") === "/assistant"))
+    if (ready && showThreads)
       void loadConversations().catch(() => {});
-  }, [ready, panel, pathname]);
+  }, [ready, showThreads, pathname]);
   useEffect(() => {
     if (!ready || !background || observed.current) return;
     let active = true;
@@ -415,7 +417,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
     };
   }, [ready, background, input]);
   async function openConversation(next: string, live?: AssistantTask, review?: DigestChat) {
-    if (sending.current || (live && activeDigest.current)) return;
+    if (sending.current || (live && activeDigest.current)) return false;
     const ticket = ++opening.current;
     setError("");
     try {
@@ -425,7 +427,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
           { cache: "no-store" },
         );
       let c = await read();
-      if (ticket !== opening.current || !alive.current || sending.current || (live && id.current)) return;
+      if (ticket !== opening.current || !alive.current || sending.current || (live && id.current)) return false;
       let run = live;
       if (background && !run && !pendingContextTask(c)) {
         const data = await request<{ items: AssistantTask[] }>(
@@ -450,14 +452,14 @@ function AssistantScope({ children }: { children: ReactNode }) {
         )
           c.unanswered = run.pending;
       }
-      if (ticket !== opening.current || !alive.current || sending.current || (live && id.current)) return;
+      if (ticket !== opening.current || !alive.current || sending.current || (live && id.current)) return false;
       if (
         run?.status === "completed" &&
         !c.turns?.some((turn) => turn.request_id === run?.id)
       ) {
         // The worker may have committed between the two reads.
         c = await read();
-        if (ticket !== opening.current || !alive.current || sending.current || (live && id.current)) return;
+        if (ticket !== opening.current || !alive.current || sending.current || (live && id.current)) return false;
       }
       drafts.current[draftKey()] = input;
       setInput(drafts.current[c.id] || "");
@@ -496,8 +498,9 @@ function AssistantScope({ children }: { children: ReactNode }) {
           void send(retry.current.message, undefined, run);
         else setError(run.error || "任务已暂停，可继续");
       }
+      return true;
     } catch (e) {
-      if (ticket !== opening.current) return;
+      if (ticket !== opening.current) return false;
       if (review) {
         digestThreads.current.delete(review.card.id);
         newConversation();
@@ -506,6 +509,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
         setInput(drafts.current["digest:" + review.card.id] || "");
       }
       setError((e as Error).message);
+      return false;
     }
   }
   function startMilestone(message: string, scope: MilestoneScope) {

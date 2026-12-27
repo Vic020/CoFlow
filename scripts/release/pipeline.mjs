@@ -2,6 +2,7 @@ import { fork, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, unlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { GitHubReadError } from "./github.mjs";
 import { headline, issueFor, progressInfo } from "./progress.mjs";
 import {
   acquireLock,
@@ -248,6 +249,7 @@ export function summary(job) {
     updated_at,
     runs,
     runner_retries,
+    github_retries,
     docs_sha,
     local_sync,
   } = job;
@@ -269,6 +271,7 @@ export function summary(job) {
     ...progressInfo(job),
     repair_pending: job.repair_pending,
     runner_retries,
+    github_retries,
     docs_sha,
     local_sync,
     log:
@@ -569,6 +572,12 @@ export function beginPipeline({
         process.disconnect();
       }
     },
+    retryQuery(stage, reason) {
+      job.github_retries ??= {};
+      job.github_retries[stage] = (job.github_retries[stage] ?? 0) + 1;
+      job.issues[stage] = issueFor(Object.assign(new Waiting(), { reason }));
+      save();
+    },
     update(stage, state, done = false, error) {
       const before = JSON.stringify([job.active, job.issues, job.delivery]);
       if (done || (error && !(error instanceof Waiting))) stopTimer(stage);
@@ -651,6 +660,7 @@ export function beginPipeline({
 }
 
 export function safeFailure(error) {
+  if (error instanceof GitHubReadError) return error.message;
   if (error.reason === "SERVER_UNCONFIRMED")
     return "Server outcome unconfirmed. Inspect the deployment receipt before retrying.";
   if (

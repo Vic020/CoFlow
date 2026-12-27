@@ -154,6 +154,8 @@ export async function cliRelease({
           throw Error(
             "Partial CLI assets or prior dispatch. Check existing artifacts before retrying.",
           );
+      },
+      beforeDispatch() {
         if (remoteSHA() !== sha)
           throw Error(
             "CLI dispatch requires remote main to equal the pinned source.",

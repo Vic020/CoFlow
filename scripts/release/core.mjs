@@ -129,7 +129,7 @@ export function acquireLock(root, file) {
 export function command(
   bin,
   args,
-  { input, cwd, timeout = 60000, allowNoMatch = false } = {},
+  { input, cwd, timeout = 60000, allowNoMatch = false, classifyFailure } = {},
 ) {
   try {
     return execFileSync(bin, args, {
@@ -142,6 +142,7 @@ export function command(
     });
   } catch (error) {
     if (allowNoMatch && error.status === 1) return "";
+    if (classifyFailure) throw classifyFailure(error);
     throw Error(
       `${path.basename(bin)} failed; check authentication, permissions or the named stage. Command output is suppressed to protect private data.`,
     );
@@ -246,6 +247,7 @@ export async function workflow({
   now = () => new Date().toISOString(),
   inputs = {},
   adopt,
+  beforeDispatch,
   retryRunner,
 }) {
   const workflowName = name + ".yml";
@@ -260,6 +262,8 @@ export async function workflow({
       save();
       throw new Waiting(name + ": existing workflow identified.");
     }
+    // Check after the list query and any retries, immediately before recording intent.
+    await beforeDispatch?.();
     const marker = dispatchMarker(root, sha, name, inputs);
     record = {
       after_id: Math.max(0, ...list.workflow_runs.map((r) => r.id)),

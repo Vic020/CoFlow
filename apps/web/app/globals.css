@@ -6289,35 +6289,11 @@ input[type="checkbox"] {
 
 /* AI operations stay visible without adding loading rows to module layouts. */
 .ai-operation-count { display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:18px; padding:0 4px; border-radius:9px; background:var(--primary); color:white; font-size:11px; line-height:1; }
-.ai-operations { min-width:0; display:flex; flex-direction:column; gap:12px; }
-.ai-operations > .muted { font-size:12px; line-height:1.6; }
-.ai-operation { border:1px solid var(--color-border); border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:8px; min-width:0; }
-.ai-operation header { display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-size:12px; }
-.ai-operation header strong { margin-right:auto; font-size:13px; }
-.ai-operation header time { color:var(--color-muted-foreground); }
-.ai-operation[data-state="running"], .ai-operation[data-state="stopping"] { border-left:3px solid var(--primary); }
-.ai-operation[data-state="failed"] { border-left:3px solid #b43d3d; }
-.ai-operation p:not(.markdown p) { font-size:12px; line-height:1.6; margin:0; overflow-wrap:anywhere; }
-.ai-operation-progress { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px; font-size:12px; color:var(--color-muted-foreground); }
-.ai-operation progress { width:100%; height:4px; accent-color:var(--primary); }
-.ai-operation-actions,.ai-operation-results { display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:12px; }
-.ai-operation-actions > button { height:28px; padding:4px 8px; font-size:12px; }
-.ai-operation a,.ai-operation summary { color:var(--primary); cursor:pointer; font-size:12px; }
-.ai-operation-results { margin-top:8px; }
 .ai-operation-reply { max-height:260px; overflow:auto; margin-top:8px; overscroll-behavior:contain; }
-@media(max-width:600px) { .ai-operation { padding:10px; } }
 .ai-edge-trigger .ai-operation-count { writing-mode:horizontal-tb; letter-spacing:0; font-size:11px; }
 
 .ai-toolbar-end .ai-operations-toggle { width:auto; min-width:max-content; flex-shrink:0; white-space:nowrap; gap:5px; padding:4px 6px; font-size:11px; }
 .ai-operations-toggle > svg, .ai-operations-toggle > .ai-operation-count { flex-shrink:0; }
-
-.ai-operation-steps > ol { list-style:none; margin:8px 0 0; padding:0; max-height:260px; overflow:auto; }
-.ai-operation-steps > ol > li { padding:8px 0; border-top:1px solid var(--color-border); }
-.ai-operation-step-heading { display:flex; align-items:baseline; justify-content:space-between; gap:10px; font-size:12px; }
-.ai-operation-step-heading > :first-child { min-width:0; overflow-wrap:anywhere; }
-.ai-operation-step-heading > span { flex-shrink:0; color:var(--color-muted-foreground); font-size:11px; }
-.ai-operation-steps li[data-state="running"] { border-left:2px solid var(--primary); padding-left:8px; }
-.ai-operation-steps li[data-state="failed"] { border-left:2px solid #b43d3d; padding-left:8px; }
 
 /* One stable running control: spinner by default, stop on hover/focus. */
 .context-ai-action > .context-ai-stop { display:grid; place-items:center; background:transparent; box-shadow:none; }
@@ -6361,33 +6337,6 @@ input[type="checkbox"] {
 .action-feedback p { margin:0; overflow-wrap:anywhere; white-space:normal; max-height:180px; overflow:auto; }
 .action-feedback button { display:block; margin-top:6px; border-radius:4px; padding:2px 0; color:var(--primary); font-size:12px; }
 .action-feedback button:hover { text-decoration:underline; }
-
-/* Running tasks are a compact disclosure list; no automatic expansion. */
-.ai-operations { gap:0; }
-.ai-operations > .muted { margin:0 0 10px; font-size:11px; }
-.ai-operations > .ai-operation { display:block; padding:0; border:0; border-bottom:1px solid var(--color-border); border-radius:0; min-width:0; }
-.ai-operation > .ai-operation-summary { display:block; list-style:none; padding:10px 8px 8px; color:var(--color-foreground); border-radius:5px; }
-.ai-operation-summary::-webkit-details-marker { display:none; }
-.ai-operation-summary:hover { background:var(--color-muted); }
-.ai-operation-summary:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; }
-.ai-operation-heading { display:flex; align-items:center; gap:8px; min-width:0; font-size:12px; }
-.ai-operation-heading strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
-.ai-operation-chevron { flex-shrink:0; color:var(--color-muted-foreground); }
-.ai-operation[open] > summary .ai-operation-chevron { transform:rotate(90deg); }
-.ai-operation-source { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-muted-foreground); font-size:11px; }
-.ai-operation-heading time { flex-shrink:0; font-size:11px; color:var(--color-muted-foreground); }
-.ai-operation-state { flex-shrink:0; padding:1px 5px; border-radius:4px; color:var(--color-muted-foreground); background:var(--color-muted); font-size:11px; }
-.ai-operation[data-state="failed"] .ai-operation-state { color:#a33b3b; background:#fdf0f0; }
-.ai-operation[data-state="running"] .ai-operation-state,.ai-operation[data-state="stopping"] .ai-operation-state { color:var(--primary); background:#e8f5ef; }
-.ai-operation[data-state="unconfirmed"] .ai-operation-state { color:#946820; background:#fff7e7; }
-.ai-operation-summary .ai-operation-progress { display:flex; margin:5px 0 0 22px; font-size:11px; }
-.ai-operation-meter { display:block; height:2px; margin:5px 0 0 22px; }
-.ai-operation-meter progress { display:block; height:2px; margin:0; }
-.ai-operation-body { display:flex; flex-direction:column; gap:10px; padding:4px 10px 14px 30px; min-width:0; }
-.ai-operation-steps > h4 { margin:0; font-size:12px; font-weight:500; color:var(--color-muted-foreground); }
-@media(max-width:600px) { .ai-operation-heading { gap:6px; } .ai-operation-body { padding-left:24px; } }
-
-.ai-operation:not([open]) > .ai-operation-body { display:none; }
 
 .ai-manager-body label > .choice-trigger { width:100%; min-width:0; }
 

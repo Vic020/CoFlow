@@ -110,13 +110,20 @@ type TaskProgress struct {
 	Steps        []TaskStep `json:"steps,omitempty"`
 	Organize     bool       `json:"organize,omitempty"`
 }
+
+// Source titles belong only to the response, never to the worker's persisted TaskProgress.
+type taskStepView struct {
+	TaskStep
+	Title string `json:"title,omitempty"`
+}
 type Task struct {
 	TaskProgress
-	Status  string     `json:"status"`
-	Started time.Time  `json:"started_at"`
-	Updated time.Time  `json:"updated_at"`
-	Pending *ChatInput `json:"pending,omitempty"`
-	Preview string     `json:"preview,omitempty"`
+	Steps   []taskStepView `json:"steps,omitempty"`
+	Status  string         `json:"status"`
+	Started time.Time      `json:"started_at"`
+	Updated time.Time      `json:"updated_at"`
+	Pending *ChatInput     `json:"pending,omitempty"`
+	Preview string         `json:"preview,omitempty"`
 }
 type taskKey struct{}
 type execution struct {
@@ -217,6 +224,7 @@ func (s *Service) Tasks(ctx context.Context, p identity.Principal, session, key 
 	}
 	defer rows.Close()
 	out := []Task{}
+	var failed []*taskStepView
 	for rows.Next() {
 		var v Task
 		var id string
@@ -228,9 +236,31 @@ func (s *Service) Tasks(ctx context.Context, p identity.Principal, session, key 
 				v.Preview = preview.(string)
 			}
 		}
+		v.Steps = make([]taskStepView, len(v.TaskProgress.Steps))
+		for i, step := range v.TaskProgress.Steps {
+			v.Steps[i].TaskStep = step
+			if v.Kind == "context" && step.State == "failed" && step.Source != "" {
+				failed = append(failed, &v.Steps[i])
+			}
+		}
 		out = append(out, v)
 	}
-	return out, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(failed) != 0 && s.Workspace != nil {
+		keys := make([][2]string, len(failed))
+		for i, step := range failed {
+			keys[i] = [2]string{step.Kind, step.Source}
+		}
+		// A missing title must not prevent polling or retrying a run.
+		if titles, err := s.Workspace.ContextSourceTitles(ctx, p, keys); err == nil {
+			for i, step := range failed {
+				step.Title = titles[keys[i]]
+			}
+		}
+	}
+	return out, nil
 }
 func (s *Service) Task(ctx context.Context, p identity.Principal, session, id string) (Task, error) {
 	rows, e := s.Tasks(ctx, p, session, taskID(p, id))
