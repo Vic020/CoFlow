@@ -2,6 +2,22 @@
 
 以下按验收时间倒序记录结果。各节的版本、发布状态和限制均以当次验收为准。
 
+## 0.8.5 发布验收（2026-12-27）
+
+[Release v0.8.5](https://github.com/Vic020/CoFlow/releases/tag/v0.8.5) 对应源码 [`5a5716dbf8966310b40341aed8b6e7c52f310cbb`](https://github.com/Vic020/CoFlow/commit/5a5716dbf8966310b40341aed8b6e7c52f310cbb)。[主分支 CI](https://github.com/Vic020/CoFlow/actions/runs/52046024227) 通过。
+
+| 范围 | 验收结果 |
+| --- | --- |
+| [CLI](https://github.com/Vic020/CoFlow/actions/runs/52047190654) | Linux x64 和 macOS arm64 共四份附件下载及校验通过。在 macos-arm64 临时安装并核对版本。 |
+| [镜像](https://github.com/Vic020/CoFlow/actions/runs/52047204394) | 核对 API、Web 的 Linux amd64 平台及摘要。 |
+| 团队实例与 [Pages](https://github.com/Vic020/CoFlow/actions/runs/52047219133) | 正式站备份解码通过。正式站健康版本一致。71 项 HTTP 检查通过。两站各 11 份下载文件与发布源码一致，团队接口拒绝匿名访问，演示站无对应 API。 |
+| 浏览器 | 两站共 48 项桌面与窄屏检查通过，涵盖匿名入口、公开文档、演示简报阅读、快速切换和日历筛选。 |
+
+| 镜像 | 部署引用 |
+| --- | --- |
+| API | `ghcr.io/vic020/coflow-api@sha256:1f6a4a24d0ce64c4f2d5f8b9dd77b53292c6979d3138bff137c873df4d00aa3e` |
+| WEB | `ghcr.io/vic020/coflow-web@sha256:7967ac062468c4e4ccb0339ca2e2adab826ffc84a9a19af78e33e47fb3b04a2b` |
+
 ## 0.8.4 发布验收（2026-12-27）
 
 [Release v0.8.4](https://github.com/Vic020/CoFlow/releases/tag/v0.8.4) 对应源码 [`5617c987827f61a1a5934e179f2c97a0cc504e70`](https://github.com/Vic020/CoFlow/commit/5617c987827f61a1a5934e179f2c97a0cc504e70)。[主分支 CI](https://github.com/Vic020/CoFlow/actions/runs/51960876912) 通过。
