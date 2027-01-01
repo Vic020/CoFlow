@@ -123,8 +123,8 @@ func readProviderStream(r io.Reader, protocol, key string, emit func(string)) ([
 				target := t["function"].(map[string]any)
 				target["name"] = str(target, "name") + str(f, "name")
 				target["arguments"] = str(target, "arguments") + str(f, "arguments")
-				if len(str(target, "arguments")) > 20000 {
-					return invalid("模型工具参数过长")
+				if len(str(target, "arguments")) > toolArgumentLimit(str(target, "name")) {
+					return invalid(toolArgumentsTooLarge)
 				}
 			}
 		}

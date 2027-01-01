@@ -41,7 +41,11 @@ When `context-graph-v1` is advertised, `GET /api/v1/context-graph` accepts proje
 
 When `context-auto-v1` is advertised, the platform's AI extract/organize controls use a browser-session-only `POST /api/v1/assistant/context-auto` with a stable request_id, verified config_id and optional project/domain/member or source_kind/source_id. The click authorizes this scoped automatic Context pass: read, deduplicate, organize, save and activate when sources are current, without a second confirmation card. Unconfirmed/stale sources retain review status, and failed/stale writes are reported separately. Original modules are read-only in this mode; no schedules or remote tools are enabled.
 
-This is not an Agent Token capability or a way to substitute a human session. External Agents keep actual scopes, their current write mandate and pending extraction rules. Ordinary chat retains its original confirmation path. Browser batch runs keep an initial directory ID list and stable per-item request IDs, continue while the page is open, and stop future items when requested. Already-running requests can complete. Never claim unread or failed material was organized or that a closed page continues in the background. The offline demo is a synthetic workflow simulation, not evidence of real model extraction.
+Use `coflow ai context-organize --file input.json --prepare` for owner review. A browser-approved run can incur model charges. Check saved items and errors for each source before retrying. A prepared action alone is not proof of a write. Server-side batches can continue after the page closes. Stop prevents future items from starting. Check the original run before submitting more work.
+
+For automatic updates, read the current revision and preserve visibility. Missing kind and visibility inherit from the verified target. For a new entry provide both. Keep each body within 20,000 UTF-8 bytes. The model call also carries citations and metadata. A tool argument error alone does not prove the body was too long. Older `invalid_response` records may lack a precise cause.
+
+Agent Tokens cannot execute this browser mandate directly. External Agents keep their existing scopes, write mandate and pending extraction rules. Ordinary chat retains its confirmation path. The offline demo uses synthetic data and does not call a real model.
 
 ## Readability and consolidation
 

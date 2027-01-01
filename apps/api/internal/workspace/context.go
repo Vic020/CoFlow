@@ -109,6 +109,16 @@ func contextWritable(p identity.Principal, x ContextEntry) bool {
 	return x.CreatorID == p.UserID || x.Visibility == "team" && todoAdmin(p)
 }
 
+const ContextBodyBytes = 20000
+
+func ValidContextKind(kind string) bool {
+	return stringIn([]string{"background", "decision", "rule", "conclusion", "risk", "date", "document", "index"}, kind)
+}
+
+func ValidContextVisibility(visibility string) bool {
+	return visibility == "team" || visibility == "personal"
+}
+
 var contextSecret = regexp.MustCompile(`(?i)(cf_[a-z0-9_-]{20,}|sk-[a-z0-9_-]{20,}|github_pat_[a-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY|Bearer\s+[a-z0-9_.-]{20,})`)
 
 func contextDates(x *ContextEntry) error {
@@ -501,13 +511,13 @@ func (s *Service) ChangeContext(ctx context.Context, p identity.Principal, id st
 			}
 			candidate.Title = strings.TrimSpace(candidate.Title)
 			candidate.Body = strings.TrimSpace(candidate.Body)
-			if candidate.Title == "" || candidate.Body == "" || len(candidate.Title) > 500 || len(candidate.Body) > 20000 || len(candidate.Sources) > 20 || len(candidate.Domains) > 20 {
+			if candidate.Title == "" || candidate.Body == "" || len(candidate.Title) > 500 || len(candidate.Body) > ContextBodyBytes || len(candidate.Sources) > 20 || len(candidate.Domains) > 20 {
 				return identity.Invalid("标题、内容或来源数量无效")
 			}
 			if contextSecret.MatchString(candidate.Title + candidate.Body) {
 				return identity.Invalid("Context 不可保存凭证或密钥")
 			}
-			if !stringIn([]string{"background", "decision", "rule", "conclusion", "risk", "date", "document", "index"}, candidate.Kind) || !stringIn([]string{"team", "personal"}, candidate.Visibility) || !stringIn([]string{"pending", "active", "expired", "archived"}, candidate.State) {
+			if !ValidContextKind(candidate.Kind) || !ValidContextVisibility(candidate.Visibility) || !stringIn([]string{"pending", "active", "expired", "archived"}, candidate.State) {
 				return identity.Invalid("类型、可见范围或状态无效")
 			}
 			if p.Kind == "token" && candidate.State == "active" {

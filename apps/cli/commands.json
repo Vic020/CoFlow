@@ -2259,7 +2259,7 @@
     "method": "POST",
     "path": "/assistant/context-auto",
     "usage": "coflow ai context-organize --file input.json",
-    "description": "Run the assistant's Context organization flow.",
+    "description": "Organize scoped Context with AI and check saved items and errors.",
     "scopes": [],
     "effect": "write",
     "flags": [
@@ -2269,7 +2269,7 @@
       "--file"
     ],
     "browser": true,
-    "details": "Use --file - to read the JSON object from stdin. Print a review request with --prepare. Open Agent credentials in CoFlow, paste the request and confirm it with your browser login."
+    "details": "Use --file - for stdin and --prepare for browser review in Agent credentials. Use a stable request_id. The approved run can call the model and save changes. Check items and errors per source before retrying. A proposal alone does not confirm a save."
   },
   "ai job-preview": {
     "method": "GET",

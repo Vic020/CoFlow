@@ -1,7 +1,7 @@
 import type { AIOperation, FailedChat } from "./ai-operations";
 import { digestIssue, modules, type DigestStatus } from "./activity-digest.ts";
-import { chatFailureMessage } from "./assistant.ts";
-import { runDiagnostics } from "./assistant-diagnostics.ts";
+import { chatFailureMessage, modelToolFailures } from "./assistant.ts";
+import { contextDraftReasons, runDiagnostics } from "./assistant-diagnostics.ts";
 
 const schema = "coflow.operation.v1";
 const maxFailures = 20;
@@ -37,14 +37,19 @@ const reasons = new Map([
   ["模型连接失败，请检查服务地址或稍后重试", "network"],
   ["模型返回格式无效", "invalid_response"],
   ["模型没有返回可用回复", "invalid_response"],
+  ["模型工具参数无效", "invalid_response"],
+  ["类型、可见范围或状态无效", "invalid_input"],
   ["模型流返回错误或未完成", "interrupted"],
 ]);
+for (const [code, label] of Object.entries(contextDraftReasons))
+  reasons.set(label, code);
 for (const code of [
+  ...Object.keys(modelToolFailures),
   "usage_missing", "network", "invalid_response", "http_401", "http_403",
   "http_429", "output_length", "timeout", "team_budget", "task_tokens",
   "tool_budget", "result_too_large", "interrupted",
 ]) reasons.set(chatFailureMessage(code), code);
-const codes = new Set([...reasons.values(), "invalid_input", "rate_limit", "inconsistent",
+const codes = new Set([...reasons.values(), "rate_limit", "inconsistent",
   "config_changed", "invalid_summary", "stopped"]);
 
 function failure(error?: string) {

@@ -889,6 +889,23 @@ test("Context diagnostics keep original step numbers, partial saves and batch to
   assert.equal(JSON.parse(operationDiagnostic(mixed, 0)).steps[0].failure, "unknown");
 });
 
+test("Context task receipts distinguish draft and model errors without guessing legacy causes", () => {
+  const failures = [
+    ["模型工具调用 ID 无效", "tool_call_id_invalid"],
+    ["模型工具参数过长", "tool_arguments_too_large"],
+    ["模型工具参数无效", "invalid_response"],
+    ["类型、可见范围或状态无效", "invalid_input"],
+    ["Context 类型缺失或无效", "context_kind_invalid"],
+    ["Context 可见范围缺失或无效", "context_visibility_invalid"],
+    ["Context 正文超过 20000 字节", "context_body_too_large"],
+    ["Context 类型缺失或无效 private", "unknown"],
+  ];
+  const steps = failures.map(([error]) => ({ source_kind: "context", state: "failed", error }));
+  const raw = operationDiagnostic({ kind: "organize", origin: "/context", steps });
+  assert.deepEqual(JSON.parse(raw).steps.map(s => s.failure), failures.map(([, code]) => code));
+  assert.doesNotMatch(raw, /private|模型|Context/);
+});
+
 test("diagnostic copies allow only known categories and counts, even with untrusted fields", () => {
   const secret = "private";
   const job = {

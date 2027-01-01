@@ -79,7 +79,12 @@ export function chatErrorLabel(message: string) {
     ? "模型输出达到长度上限，本轮草稿未提交。多篇资料可在 Context 逐项提取。"
     : message;
 }
+export const modelToolFailures: Readonly<Record<string, string>> = {
+  tool_call_id_invalid: "模型工具调用 ID 无效",
+  tool_arguments_too_large: "模型工具参数过长",
+};
 export function chatFailureMessage(code?: string): string {
+  if (code && Object.hasOwn(modelToolFailures, code)) return modelToolFailures[code];
   switch (code) {
     case "usage_missing":
       return "模型未返回用量，已暂停后续调用以保护个人预算";

@@ -7,6 +7,23 @@ import (
 	"testing"
 )
 
+func TestContextDraftValidationReasons(t *testing.T) {
+	for _, tc := range []struct{ kind, visibility, body, reason string }{
+		{"", "personal", "text", "context_kind_invalid"},
+		{"unknown", "team", "text", "context_kind_invalid"},
+		{"index", "", "text", "context_visibility_invalid"},
+		{"document", "public", "text", "context_visibility_invalid"},
+		{"document", "personal", strings.Repeat("文", 6667), "context_body_too_large"},
+	} {
+		s := &Service{}
+		args := ToolArgs{Knowledge: &workspace.ContextEntry{Title: "Guide", Kind: tc.kind, Visibility: tc.visibility, Body: tc.body}}
+		_, action, _, err := s.tool(t.Context(), identity.Principal{}, "propose_context", args)
+		if err == nil || action != nil || toolErrorCode(err) != tc.reason {
+			t.Errorf("expected %s before draft, got %v", tc.reason, err)
+		}
+	}
+}
+
 func TestContextInitializationRequiresProjectAndCannotAdvanceWork(t *testing.T) {
 	var init Template
 	for _, v := range builtins() {
@@ -115,6 +132,9 @@ func TestOneClickScopeCannotBroadenWritesAndDoesNotChooseAmbiguousTitles(t *test
 		t.Fatal("model broadened project scope")
 	}
 	scope.nodes["a"] = workspace.ContextNode{ID: "a", Title: "Working agreement", ProjectID: "project-a", Visibility: "team", CreatorID: p.UserID}
+	if err := s.guardAutoTool(t.Context(), p, scope, "propose_context", &ToolArgs{ContextID: "a", Knowledge: &workspace.ContextEntry{Visibility: "personal"}}); err == nil || toolErrorCode(err) != "context_visibility_invalid" {
+		t.Fatal("automatic update could change visibility", err)
+	}
 	scope.nodes["b"] = workspace.ContextNode{ID: "b", Title: "Working agreement", ProjectID: "project-a", Visibility: "team", CreatorID: p.UserID}
 	args := ToolArgs{Knowledge: &workspace.ContextEntry{ProjectID: "project-a", Visibility: "team", Title: "Working agreement"}}
 	if e := s.guardAutoTool(t.Context(), p, scope, "propose_context", &args); e == nil {

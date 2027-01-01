@@ -25,6 +25,17 @@ func outputTokenBudget(ctx context.Context) int {
 }
 
 const outputLimitMessage = "模型输出达到长度上限，请减少单次内容后重试"
+const invalidToolCallID = "模型工具调用 ID 无效"
+const toolArgumentsTooLarge = "模型工具参数过长"
+
+// A Context body can itself be 20,000 UTF-8 bytes. Allow room for
+// JSON escaping, classification and citations without raising field limits.
+func toolArgumentLimit(name string) int {
+	if name == "propose_context" {
+		return 64 << 10
+	}
+	return 20000
+}
 
 type toolCall struct{ ID, Name, Arguments string }
 type tool struct {
@@ -336,8 +347,11 @@ func (s *Service) call(ctx context.Context, c Config, key string, messages []map
 		return "", nil, nil, invalid("模型工具请求过多，请缩小范围")
 	}
 	for _, t := range calls {
-		if t.ID == "" || len(t.ID) > 200 || len(t.Arguments) > 20000 {
-			return "", nil, nil, invalid("模型工具参数无效")
+		if strings.TrimSpace(t.ID) == "" || len(t.ID) > 200 {
+			return "", nil, nil, invalid(invalidToolCallID)
+		}
+		if len(t.Arguments) > toolArgumentLimit(t.Name) {
+			return "", nil, nil, invalid(toolArgumentsTooLarge)
 		}
 	}
 	for i := range calls {

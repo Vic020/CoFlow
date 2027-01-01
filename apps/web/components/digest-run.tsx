@@ -16,6 +16,7 @@ import {
   type DigestStatus,
 } from "@/lib/activity-digest";
 import { useI18n } from "./i18n-provider";
+import { modelToolFailures } from "@/lib/assistant";
 import {
   Dialog,
   DialogContent,
@@ -25,6 +26,7 @@ import {
 import { Button } from "./ui/button";
 
 const reasons: Record<string, string> = {
+  ...modelToolFailures,
   config_changed: "模型配置或自动总结授权已变化",
   timeout: "等待模型回复超时",
   output_length: "模型输出被截断",

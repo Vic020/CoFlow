@@ -65,6 +65,9 @@ export function RunSteps({ events }: { events: ChatProgress[] }) {
               }[phase],
               { count },
             )}
+            {phase === "retry" && item.reason && (
+              <small>{t(reasonLabel(item.reason))}</small>
+            )}
             {phase === "usage" && (
               <small>
                 {item.tokens

@@ -7,7 +7,7 @@ import { answerPlugins } from "../apps/web/lib/assistant-markdown.ts";
 import { chatFailureMessage, defaultAIConfig, reusableDeepSeekConfigs, safeAssistantLink, webConfigLabel } from '../apps/web/lib/assistant.ts';
 import { assistantHeaders, budgetLabel, canUseMCP, mcpAuthorizationURL, mcpDraft, mcpOAuthState, teamBudget } from '../apps/web/lib/assistant-access.ts';
 import { cliAIPreview, cliReceipt, cliReviewJSON } from '../apps/web/lib/cli-ai-review.ts';
-import { runDiagnostics } from '../apps/web/lib/assistant-diagnostics.ts';
+import { reasonLabel, runDiagnostics } from '../apps/web/lib/assistant-diagnostics.ts';
 import { translate } from '../apps/web/lib/i18n/core.ts';
 import { publicDemoRequest } from '../apps/web/lib/public-demo.ts';
 const config=(id,scope,is_default,verified_at='2026-11-06')=>({id,scope,is_default,verified_at});
@@ -178,6 +178,27 @@ test('MCP browser authorization only navigates to HTTPS without credentials or f
   assert.equal(mcpAuthorizationURL(target), target);
   for (const location of ['http://auth.example', '/authorize', 'javascript:void(0)', 'https://a@auth.example', target + '#fragment']) {
     assert.throws(() => mcpAuthorizationURL(location), /OAuth/);
+  }
+});
+
+test('tool envelope failures and Context draft checks retain localized, safe reasons', () => {
+  for (const [failure, label] of [
+    ['tool_call_id_invalid', '模型工具调用 ID 无效'],
+    ['tool_arguments_too_large', '模型工具参数过长'],
+  ]) {
+    assert.equal(chatFailureMessage(failure), label);
+    assert.equal(reasonLabel(failure), label);
+    const retry = { phase: 'retry', count: 1, reason: failure };
+    assert.equal(runDiagnostics({ number: 1, events: [retry] }).steps[0].reason, failure);
+    assert.notEqual(translate('en', label), label);
+    assert.equal(runDiagnostics({ number: 1, failure }).failure, failure);
+  }
+  const codes = ['context_kind_invalid', 'context_visibility_invalid', 'context_body_too_large'];
+  const events = codes.map(reason => ({ phase: 'tool', count: 1, state: 'failed', tool: 'propose_context', reason }));
+  assert.deepEqual(runDiagnostics({ number: 1, events }).steps.map(s => s.reason), codes);
+  for (const code of codes) {
+    assert.notEqual(reasonLabel(code), reasonLabel('unknown'));
+    assert.notEqual(translate('en', reasonLabel(code)), reasonLabel(code));
   }
 });
 

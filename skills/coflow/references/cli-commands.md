@@ -27,7 +27,7 @@ Commands marked Browser accept `--submit` for a tracked request or `--prepare` f
 | `coflow ai config-list` | List model configurations and available team budget status. | read · Browser | — |
 | `coflow ai config-verify --file input.json` | Check a draft model configuration before saving. | write · Browser | — |
 | `coflow ai config-verify-saved --id ID` | Check a saved model configuration. | write · Browser | — |
-| `coflow ai context-organize --file input.json` | Run the assistant's Context organization flow. | write · Browser | — |
+| `coflow ai context-organize --file input.json` | Organize scoped Context with AI and check saved items and errors. | write · Browser | — |
 | `coflow ai conversation-change --id ID --file input.json` | Edit, archive or restore a conversation. | write · Browser | — |
 | `coflow ai conversation-create --file input.json` | Start a conversation. | write · Browser | — |
 | `coflow ai conversation-list` | Find conversations. | read · Browser | — |

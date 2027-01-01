@@ -497,7 +497,12 @@ paths:
       description: 'One-click browser mandate for scoped automatic Context maintenance
         only. Verified model required. Auto saves and activates current sourced knowledge;
         stale/pending sources retain review status. Partial writes are possible: inspect
-        errors and reuse the same request_id on uncertain retries. Explicit output truncation after any compact retry is an item error with no committed draft. No original module
+        errors and reuse the same request_id on uncertain retries. Updates inherit omitted
+        kind and visibility from the revision-checked entry. Automatic updates cannot
+        switch visibility. New entries require both fields. The 20000-byte UTF-8 body
+        limit excludes citation and JSON overhead. A malformed call ID or oversized
+        tool arguments can trigger one regeneration within the configured retry budget
+        before dispatch. Explicit output truncation after any compact retry is an item error with no committed draft. No original module
         writes, web, MCP or schedules. Not available to Agent Tokens.'
       requestBody:
         required: true
@@ -1301,7 +1306,8 @@ paths:
         state (queued, running, done, failed or reused) and may have elapsed_ms, attempts,
         tokens, events and error. Pending steps of a terminal run are inactive.
         Error codes include timeout, network, http_NNN, output_length, invalid_summary,
-        invalid_response, task_tokens, usage_missing, config_changed, interrupted,
+        invalid_response, tool_call_id_invalid, tool_arguments_too_large,
+        task_tokens, usage_missing, config_changed, interrupted,
         stopped and unknown. Older records can lack batch details and error codes.
         Progress never includes provider text, generated cards or source material.
       parameters:
@@ -1510,6 +1516,7 @@ paths:
       security: [{sessionCookie: []}]
       description: |
         Private conversation detail. An unanswered prompt may have last_failure with a server-defined code and run events. Completed turns can include run events, the preceding unanswered prompt in previous, and diagnose_turn for a read-only diagnosis.
+        Model failures distinguish tool_call_id_invalid from tool_arguments_too_large. Older invalid_response events do not distinguish them. A rejected Context draft can carry a tool reason of context_kind_invalid, context_visibility_invalid or context_body_too_large. No tool arguments are included in the trace.
         For an unanswered one-click Context template, context_auto=true identifies the original extraction request. A matching task in this login can supply context_task with id, status, zero-based step_index and step_status. Inspect or resume the original run instead of replaying the prompt in chat. A missing failure record does not establish a cause.
         A milestone collection card includes new milestone.report_ids and/or milestone.points in its payload. collected_reports provides link labels. Results may include error_code on failure, recorded_count for committed measurements and linked_count for new report links. A missing count is unknown. Collection always requires explicit confirmation and is not an action of the public milestones endpoint.
         Action drafts, edits and execution states are refreshed from their authoritative records, including decided_at and current result availability (available). Deleted or inaccessible source objects keep execution evidence but lose navigation.

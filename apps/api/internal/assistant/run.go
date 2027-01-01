@@ -51,6 +51,16 @@ func toolErrorCode(err error) string {
 	if errors.As(err, &ie) {
 		switch ie.Status {
 		case 400, 422:
+			switch ie.Message {
+			case contextKindInvalid:
+				return "context_kind_invalid"
+			case contextVisibilityInvalid:
+				return "context_visibility_invalid"
+			case contextBodyTooLarge:
+				return "context_body_too_large"
+			case toolArgumentsTooLarge:
+				return "tool_arguments_too_large"
+			}
 			return "invalid_input"
 		case 401, 403:
 			return "forbidden"
@@ -78,6 +88,10 @@ func runFailure(ctx context.Context, err error, run []RunEvent) Failure {
 		code = "output_length"
 	case err.Error() == resultLimitMessage:
 		code = "result_too_large"
+	case err.Error() == invalidToolCallID:
+		code = "tool_call_id_invalid"
+	case err.Error() == toolArgumentsTooLarge:
+		code = "tool_arguments_too_large"
 	case err.Error() == teamBudgetMessage:
 		code = "team_budget"
 	case err.Error() == taskBudgetMessage:
@@ -87,7 +101,7 @@ func runFailure(ctx context.Context, err error, run []RunEvent) Failure {
 	case strings.Contains(err.Error(), "模型流已中断"), err.Error() == "模型流返回错误或未完成":
 		code = "interrupted"
 	case strings.Contains(err.Error(), "模型返回格式无效"), strings.Contains(err.Error(), "没有返回可用回复"),
-		err.Error() == "模型工具参数无效", strings.HasPrefix(err.Error(), "模型工具请求过多"), err.Error() == "模型工具参数过长",
+		err.Error() == "模型工具参数无效", strings.HasPrefix(err.Error(), "模型工具请求过多"),
 		err.Error() == "模型流格式无效", err.Error() == "模型回复未完成", err.Error() == "模型未按要求汇总，请重试",
 		strings.HasPrefix(err.Error(), "模型未完成请求"):
 		code = "invalid_response"

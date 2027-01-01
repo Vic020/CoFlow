@@ -5,8 +5,70 @@ import (
 	"encoding/json"
 
 	"coflow/api/internal/identity"
+	"coflow/api/internal/workspace"
 	"github.com/jackc/pgx/v5"
 )
+
+func actionReceiptState(a Action, result json.RawMessage) message {
+	state := message{"action_id": a.ID, "kind": a.Kind, "title": a.Title, "state": a.State}
+	var receipt struct {
+		Recorded  *int   `json:"recorded_count"`
+		Linked    *int   `json:"linked_count"`
+		ErrorCode string `json:"error_code"`
+		Error     string `json:"error"`
+		Approval  string `json:"approval_mode"`
+	}
+	if json.Unmarshal(result, &receipt) != nil {
+		return state
+	}
+	if a.State == "failed" && receipt.ErrorCode != "" {
+		state["error_code"] = receipt.ErrorCode
+		if a.Kind == "propose_context" && receipt.ErrorCode == "invalid_input" && receipt.Error == "类型、可见范围或状态无效" {
+			describeContextClassification(state, a.Payload)
+		}
+	}
+	if a.State == "done" {
+		if receipt.Approval != "" {
+			state["approval_mode"] = receipt.Approval
+		}
+		if receipt.Recorded != nil {
+			state["recorded_count"] = *receipt.Recorded
+		}
+		if receipt.Linked != nil {
+			state["linked_count"] = *receipt.Linked
+		}
+	}
+	return state
+}
+
+// Legacy receipts grouped kind, visibility and state together. Execution forced
+// pending, so only report a proven classification error, never the supplied value.
+func describeContextClassification(state message, payload json.RawMessage) {
+	var draft struct {
+		Knowledge *struct {
+			Kind       string `json:"kind"`
+			Visibility string `json:"visibility"`
+		} `json:"knowledge"`
+	}
+	if json.Unmarshal(payload, &draft) != nil || draft.Knowledge == nil {
+		return
+	}
+	k := draft.Knowledge
+	var value string
+	switch {
+	case !workspace.ValidContextKind(k.Kind):
+		state["error_field"], value = "knowledge.kind", k.Kind
+	case !workspace.ValidContextVisibility(k.Visibility):
+		state["error_field"], value = "knowledge.visibility", k.Visibility
+	default:
+		return
+	}
+	if value == "" {
+		state["error_reason"] = "missing"
+	} else {
+		state["error_reason"] = "invalid"
+	}
+}
 
 // A selected turn may be older than the normal history window. Scope the
 // receipt query before applying the limit and never trust model-authored status.
@@ -33,27 +95,7 @@ func conversationActionStates(ctx context.Context, tx pgx.Tx, p identity.Princip
 		if e = rows.Scan(&a.ID, &a.Kind, &a.Title, &a.Payload, &a.State, &result); e != nil {
 			return nil, e
 		}
-		state := map[string]any{"action_id": a.ID, "kind": a.Kind, "title": a.Title, "state": a.State}
-		var receipt struct {
-			Recorded  *int   `json:"recorded_count"`
-			Linked    *int   `json:"linked_count"`
-			ErrorCode string `json:"error_code"`
-			Approval  string `json:"approval_mode"`
-		}
-		if json.Unmarshal(result, &receipt) == nil {
-			if a.State == "failed" && receipt.ErrorCode != "" {
-				state["error_code"] = receipt.ErrorCode
-			}
-			if a.State == "done" && receipt.Approval != "" {
-				state["approval_mode"] = receipt.Approval
-			}
-			if a.State == "done" && receipt.Recorded != nil {
-				state["recorded_count"] = *receipt.Recorded
-			}
-			if a.State == "done" && receipt.Linked != nil {
-				state["linked_count"] = *receipt.Linked
-			}
-		}
+		state := actionReceiptState(a, result)
 		if a.Kind == "propose_task_change" && target != nil {
 			var draft ToolArgs
 			if json.Unmarshal(a.Payload, &draft) == nil {

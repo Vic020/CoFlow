@@ -474,10 +474,25 @@ func window(offset, n int) (int, int) {
 	}
 	return offset, end
 }
+
+const (
+	contextKindInvalid       = "Context 类型缺失或无效"
+	contextVisibilityInvalid = "Context 可见范围缺失或无效"
+	contextBodyTooLarge      = "Context 正文超过 20000 字节"
+)
+
 func (s *Service) validateAction(ctx context.Context, p identity.Principal, name string, a ToolArgs) error {
 	if name == "propose_context" {
-		if a.Knowledge == nil || strings.TrimSpace(a.Knowledge.Title) == "" || strings.TrimSpace(a.Knowledge.Body) == "" || len(a.Knowledge.Body) > 20000 || len(a.Knowledge.Sources) > 20 {
+		k := a.Knowledge
+		if k == nil {
 			return invalid("Context 草稿无效")
+		}
+		k.Title, k.Body = strings.TrimSpace(k.Title), strings.TrimSpace(k.Body)
+		if k.Title == "" || k.Body == "" || len(k.Title) > 500 || len(k.Sources) > 20 || len(k.Domains) > 20 {
+			return invalid("Context 草稿无效")
+		}
+		if len(k.Body) > workspace.ContextBodyBytes {
+			return invalid(contextBodyTooLarge)
 		}
 		if a.ContextID != "" {
 			x, e := s.Workspace.GetContext(ctx, p, a.ContextID)
@@ -492,7 +507,12 @@ func (s *Service) validateAction(ctx context.Context, p identity.Principal, name
 			}
 			// Context edits replace the entry. Missing classification fields in
 			// a content draft must not detach it from its project or directory.
-			k := a.Knowledge
+			if k.Kind == "" {
+				k.Kind = x.Kind
+			}
+			if k.Visibility == "" {
+				k.Visibility = x.Visibility
+			}
 			if k.ProjectID == "" {
 				k.ProjectID = x.ProjectID
 			}
@@ -511,6 +531,14 @@ func (s *Service) validateAction(ctx context.Context, p identity.Principal, name
 			if k.ReviewOn == "" {
 				k.ReviewOn = x.ReviewOn
 			}
+		}
+		// A new document has no trusted defaults. Give the model a chance
+		// to fix the proposal before it becomes a confirmable action.
+		if !workspace.ValidContextKind(k.Kind) {
+			return invalid(contextKindInvalid)
+		}
+		if !workspace.ValidContextVisibility(k.Visibility) {
+			return invalid(contextVisibilityInvalid)
 		}
 		return nil
 	}

@@ -18,6 +18,57 @@ func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 func response(body string) *http.Response {
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}
 }
+
+func TestContextToolArgumentLimits(t *testing.T) {
+	body := strings.Repeat("文", 6666) + "ok"
+	args := string(mustJSON(message{"knowledge": message{"body": body}}))
+	for _, tc := range []struct{ name, tool, id, args, failure string }{
+		{"body with envelope", "propose_context", "valid", args, ""},
+		{"other tool", "propose_todo", "valid", args, "tool_arguments_too_large"},
+		{"oversize", "propose_context", "valid", strings.Repeat("x", 65537), "tool_arguments_too_large"},
+		{"missing ID", "propose_context", "", args, "tool_call_id_invalid"},
+		{"long ID", "propose_context", strings.Repeat("a", 201), args, "tool_call_id_invalid"},
+	} {
+		for _, mode := range []string{"chat-completions", "responses", "stream"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				ctx := t.Context()
+				cfg := Config{Protocol: mode, BaseURL: "https://models.example.test/v1"}
+				if mode == "stream" {
+					cfg.Protocol = "chat-completions"
+					ctx = context.WithValue(ctx, streamContext{}, func(string) {})
+				}
+				s := &Service{Client: &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+					if mode == "responses" {
+						call := message{"type": "function_call", "call_id": tc.id, "name": tc.tool, "arguments": tc.args}
+						return response(string(mustJSON(message{"output": []message{call}}))), nil
+					}
+					call := message{"index": 0, "id": tc.id, "function": message{"name": tc.tool, "arguments": tc.args}}
+					key := "message"
+					if mode == "stream" {
+						key = "delta"
+					}
+					choice := message{key: message{"tool_calls": []message{call}}, "finish_reason": "tool_calls"}
+					raw := string(mustJSON(message{"choices": []message{choice}}))
+					if mode == "stream" {
+						res := response("data: " + raw + "\n\ndata: [DONE]\n\n")
+						res.Header.Set("Content-Type", "text/event-stream")
+						return res, nil
+					}
+					return response(raw), nil
+				})}}
+				_, calls, _, err := s.call(ctx, cfg, "synthetic-key", nil, tools())
+				if tc.failure == "" {
+					if err != nil || len(calls) != 1 || calls[0].Arguments != args {
+						t.Fatal("valid Context body lost or changed", err)
+					}
+				} else if err == nil || len(calls) != 0 || runFailure(ctx, err, nil).Code != tc.failure {
+					t.Fatal("unexpected tool failure", err)
+				}
+			})
+		}
+	}
+}
+
 func TestSecretsAndEndpoints(t *testing.T) {
 	s := &Service{Key: base64.StdEncoding.EncodeToString(make([]byte, 32))}
 	cipher, e := s.seal("id", "team", "owner", "synthetic-key")

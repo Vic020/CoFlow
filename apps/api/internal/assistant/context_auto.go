@@ -120,6 +120,9 @@ func (s *Service) guardAutoTool(ctx context.Context, p identity.Principal, scope
 		// Resolve omitted fields from the scoped snapshot before checking
 		// boundaries. Explicitly conflicting values still fail below.
 		if node, ok := scope.nodes[a.ContextID]; ok {
+			if k.Visibility != "" && k.Visibility != node.Visibility {
+				return invalid(contextVisibilityInvalid)
+			}
 			if k.ProjectID == "" {
 				k.ProjectID = node.ProjectID
 			}

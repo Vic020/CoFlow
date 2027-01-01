@@ -1,4 +1,5 @@
 import type { AIAction, AITurn } from "./assistant";
+import { modelToolFailures } from "./assistant.ts";
 import type { ChatProgress } from "./assistant-stream";
 
 export const toolLabels: Record<string, string> = {
@@ -29,7 +30,14 @@ export const toolLabels: Record<string, string> = {
   unknown: "未授权的工具",
 };
 
+export const contextDraftReasons = {
+  context_kind_invalid: "Context 类型缺失或无效",
+  context_visibility_invalid: "Context 可见范围缺失或无效",
+  context_body_too_large: "Context 正文超过 20000 字节",
+};
 const reasons: Record<string, string> = {
+  ...modelToolFailures,
+  ...contextDraftReasons,
   invalid_input: "参数未通过校验",
   forbidden: "权限不足",
   conflict: "数据已变更",
@@ -61,6 +69,7 @@ const phases = new Set<ChatProgress["phase"]>([
   "review",
 ]);
 const failureCodes = new Set([
+  ...Object.keys(modelToolFailures),
   "invalid_response",
   "output_length",
   "usage_missing",

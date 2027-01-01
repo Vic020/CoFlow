@@ -603,6 +603,7 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 		}
 	}()
 	loop := loopState{}
+	retriedContextCall := false
 	if task != nil && interactive && !in.WebEnabled && len(in.MCPIDs) == 0 {
 		if err := task.restore(id, docRevision, d.InitialRequest != nil && d.InitialRequest.RequestID == in.RequestID && d.LastFailure != nil, &loop, &turn, usage); err != nil {
 			return out, err
@@ -623,7 +624,20 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 		} else {
 			progress("model", step+1)
 		}
+		before := usage.Total
 		text, calls, cont, err := model.generate(ctx, config, key, prompt, selectedTools, &behavior, &turn, loop.Round, record, nil)
+		// Provider response validation rejected this group before tool dispatch.
+		// Reuse verified reads, never replay a tool or send malformed arguments.
+		if err != nil && in.ContextAuto != nil && !final && !retriedContextCall &&
+			(err.Error() == invalidToolCallID || err.Error() == toolArgumentsTooLarge) &&
+			behavior.ModelRetries > 0 && (behavior.TaskTokens == 0 || usage.Total > before) {
+			retriedContextCall = true
+			behavior.ModelRetries--
+			turn.ModelRetries++
+			record(RunEvent{Phase: "retry", Count: turn.ModelRetries, Reason: runFailure(ctx, err, nil).Code})
+			prompt = append(prompt, message{"role": "user", "content": "The previous tool call group was invalid and discarded before execution. Reuse verified reads. Return one complete, concise tool call with a valid call ID. Keep knowledge.body within 20000 UTF-8 bytes, preserve existing content and citations, and avoid long quotes. If unsafe, report the gap."})
+			text, calls, cont, err = model.generate(ctx, config, key, prompt, selectedTools, &behavior, &turn, loop.Round, record, nil)
+		}
 		if err != nil {
 			return out, err
 		}
@@ -674,7 +688,9 @@ func (s *Service) Chat(ctx context.Context, p identity.Principal, in ChatInput) 
 					traceState = "failed"
 				}
 				turn.Trace = append(turn.Trace, Trace{remote.Connection.Name + " / " + remote.Tool.Name, traceState, time.Now().UTC()})
-			} else if len(call.Arguments) > 20000 || json.Unmarshal([]byte(call.Arguments), &args) != nil {
+			} else if len(call.Arguments) > toolArgumentLimit(call.Name) {
+				e = invalid(toolArgumentsTooLarge)
+			} else if json.Unmarshal([]byte(call.Arguments), &args) != nil {
 				e = invalid("工具参数无效")
 			} else {
 				if (call.Name == "read_calendar" || call.Name == "read_statistics") && args.Timezone == "" {
