@@ -33,8 +33,14 @@ func FromDB(v db.Report) Report {
 	if v.DeletedAt.Valid {
 		r.DeletedAt = &v.DeletedAt.Time
 	}
-	_ = json.Unmarshal(v.Links, &r.Links)
-	_ = json.Unmarshal(v.Mentions, &r.Mentions)
+	// Empty arrays already match the initialized slices. JSON null must
+	// still decode to nil, as before.
+	if string(v.Links) != "[]" {
+		_ = json.Unmarshal(v.Links, &r.Links)
+	}
+	if string(v.Mentions) != "[]" {
+		_ = json.Unmarshal(v.Mentions, &r.Mentions)
+	}
 	return r
 }
 func (p *Postgres) List(ctx context.Context, team string) ([]Report, error) {
@@ -46,18 +52,67 @@ func (p *Postgres) List(ctx context.Context, team string) ([]Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []Report{}
-	for _, r := range rows {
-		v := FromDB(r)
-		for _, c := range cs {
-			if c.ReportID == v.ID {
-				v.Comments = append(v.Comments, Comment{ParentID: c.ParentID, ID: c.ID, ReportID: c.ReportID, AuthorID: c.AuthorID, Body: c.Body, CreatedAt: c.CreatedAt.Time})
-			}
-		}
-		out = append(out, v)
-	}
-	return out, nil
+	return assembleReports(rows, cs), nil
 }
+
+// Report IDs are primary keys. Index only rows visible in the first query;
+// a report added before the second query may already have comments.
+func assembleReports(rows []db.Report, cs []db.Comment) []Report {
+	out := make([]Report, len(rows))
+	for i := range rows {
+		out[i] = FromDB(rows[i])
+	}
+	if len(cs) == 0 || len(out) == 0 {
+		return out
+	}
+	byID := make(map[string]int, len(rows))
+	for i := range out {
+		byID[out[i].ID] = i
+	}
+	counts := make([]int, len(out))
+	for i := range cs {
+		if row, ok := byID[cs[i].ReportID]; ok {
+			counts[row]++
+		}
+	}
+	for i, n := range counts {
+		if n > 0 {
+			out[i].Comments = make([]Comment, 0, n)
+		}
+	}
+	// Preserve the database order, including ties and nested replies.
+	for i := range cs {
+		c := &cs[i]
+		if row, ok := byID[c.ReportID]; ok {
+			out[row].Comments = append(out[row].Comments, Comment{ParentID: c.ParentID, ID: c.ID, ReportID: c.ReportID, AuthorID: c.AuthorID, Body: c.Body, CreatedAt: c.CreatedAt.Time})
+		}
+	}
+	return out
+}
+
+// Detail reads the visible report and its discussion in one statement so
+// comments cannot come from a different snapshot than the edit precondition.
+// Internal callers that do not need the discussion keep using Get.
+func (p *Postgres) Detail(ctx context.Context, team, id string) (Report, error) {
+	row, err := p.q.GetReportDetail(ctx, db.GetReportDetailParams{ID: id, TeamID: team})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Report{}, ErrNotFound
+	}
+	if err != nil {
+		return Report{}, err
+	}
+	r := FromDB(row.Report)
+	if err = json.Unmarshal(row.Discussion, &r.Comments); err != nil {
+		return Report{}, err
+	}
+	// json_agg uses the database session zone. Match pgx's binary timestamptz
+	// decoding in List even when the application host uses another zone.
+	for i := range r.Comments {
+		r.Comments[i].CreatedAt = r.Comments[i].CreatedAt.Local()
+	}
+	return r, nil
+}
+
 func (p *Postgres) Get(ctx context.Context, team, id string) (Report, error) {
 	r, err := p.q.GetReport(ctx, db.GetReportParams{ID: id, TeamID: team})
 	if errors.Is(err, pgx.ErrNoRows) {

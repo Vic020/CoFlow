@@ -20,18 +20,10 @@ func registerAgent(r *gin.RouterGroup, s *workspace.Service, repo store.Reposito
 			limit = v
 		}
 		out, e := s.AgentChanges(c.Request.Context(), principal(c), c.Query("project"), c.Query("cursor"), limit)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, out)
+		respond(c, 200, out, e)
 	})
 	r.GET("/api/v1/agent/context", func(c *gin.Context) {
 		out, e := s.Handoff(c.Request.Context(), principal(c), repo, c.Query("project"), c.Query("todo"))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, out)
+		respond(c, 200, out, e)
 	})
 }

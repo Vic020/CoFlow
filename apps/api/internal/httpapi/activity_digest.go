@@ -10,20 +10,12 @@ func registerActivityDigest(g *gin.RouterGroup, s *assistant.Service, limit gin.
 		c.Header("Cache-Control", "private, no-store")
 		if c.Query("progress") == "1" {
 			run, err := s.DigestProgress(c.Request.Context(), principal(c))
-			if err != nil {
-				fail(c, err)
-				return
-			}
-			c.JSON(200, gin.H{"run": run})
+			respond(c, 200, gin.H{"run": run}, err)
 			return
 		}
 		raw, _ := c.Cookie(sessionCookie)
 		v, err := s.Digest(c.Request.Context(), principal(c), raw)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, err)
 	})
 	g.PUT("/activity-digest/settings", func(c *gin.Context) {
 		var v assistant.DigestSettings

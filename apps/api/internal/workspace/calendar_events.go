@@ -568,6 +568,7 @@ func (s *Service) CalendarSchedule(ctx context.Context, p identity.Principal, q 
 			}
 		}
 		if out.Capabilities["todos"] && (q.Kind == "" || q.Kind == "todo") {
+			check := blockerCheck{board: board}
 			for _, t := range board.Tasks {
 				if t.Archived != q.Archived || q.TaskStatus == "open" && t.CompletedAt != nil || q.TaskStatus == "completed" && t.CompletedAt == nil {
 					continue
@@ -591,7 +592,7 @@ func (s *Service) CalendarSchedule(ctx context.Context, p identity.Principal, q 
 					}
 					occurrence = t.Recurrence.Index
 				}
-				xs = append(xs, CalendarItem{Occurrence: occurrence, SeriesID: series, SeriesStep: title, Blocked: blocked(board, t), CreatorID: t.CreatorID, ID: t.ID, Key: "todo:" + t.ID, Source: "todo", Kind: "todo", Title: t.Title, ProjectID: t.ProjectID, Domains: t.Domains, MemberID: t.AssigneeID, Schedule: t.Schedule, DueDate: t.DueDate, Completed: t.CompletedAt != nil, Revision: t.Revision})
+				xs = append(xs, CalendarItem{Occurrence: occurrence, SeriesID: series, SeriesStep: title, Blocked: check.blocked(t.Blockers), CreatorID: t.CreatorID, ID: t.ID, Key: "todo:" + t.ID, Source: "todo", Kind: "todo", Title: t.Title, ProjectID: t.ProjectID, Domains: t.Domains, MemberID: t.AssigneeID, Schedule: t.Schedule, DueDate: t.DueDate, Completed: t.CompletedAt != nil, Revision: t.Revision})
 			}
 		}
 		if out.Capabilities["events"] && !q.Unscheduled && q.Kind != "todo" {

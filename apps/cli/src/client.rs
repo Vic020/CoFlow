@@ -151,9 +151,9 @@ impl<'a> Client<'a> {
             409 if self.name.starts_with("todo ") => {
                 "Read coflow todo show --id TODO_ID and coflow todo board. Check the latest changes before retrying.".into()
             }
-            409 => self.command.recovery.clone().unwrap_or_else(|| {
-                "Read the latest report with coflow list before trying a new write.".into()
-            }),
+            409 => self.command.recovery()
+                .unwrap_or("Read the latest report with coflow list before trying a new write.")
+                .into(),
             429 => "The server is busy. Wait before trying again.".into(),
             500..=599 if method != "GET" => {
                 "Check whether the write was saved before sending it again.".into()

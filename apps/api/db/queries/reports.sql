@@ -20,14 +20,21 @@ RETURNING *;
 -- name: GetReport :one
 SELECT * FROM reports WHERE id=$1 AND team_id=$2 AND deleted_at IS NULL;
 
+-- name: GetReportDetail :one
+SELECT sqlc.embed(reports), COALESCE((
+ SELECT json_agg(c ORDER BY c.created_at, c.id)
+ FROM comments c WHERE c.report_id=reports.id AND c.deleted_at IS NULL
+), '[]'::json)::json AS discussion
+FROM reports WHERE reports.id=$1 AND reports.team_id=$2 AND reports.deleted_at IS NULL;
+
 -- name: ListComments :many
-SELECT comments.* FROM comments JOIN reports ON reports.id=comments.report_id WHERE reports.team_id=$1 AND reports.deleted_at IS NULL AND comments.deleted_at IS NULL ORDER BY comments.created_at;
+SELECT comments.* FROM comments JOIN reports ON reports.id=comments.report_id WHERE reports.team_id=$1 AND reports.deleted_at IS NULL AND comments.deleted_at IS NULL ORDER BY comments.created_at, comments.id;
 
 -- name: CreateComment :exec
 WITH inserted AS (
  INSERT INTO comments(id, report_id, author_id, body, created_at) VALUES ($1,$2,$3,$4,$5) RETURNING report_id, created_at
 )
-UPDATE reports SET updated_at=inserted.created_at FROM inserted WHERE reports.id=inserted.report_id;
+UPDATE reports SET updated_at=GREATEST(inserted.created_at, reports.updated_at + interval '1 microsecond') FROM inserted WHERE reports.id=inserted.report_id;
 
 -- name: GetReportIncludingDeleted :one
 SELECT * FROM reports WHERE id=$1 AND team_id=$2 FOR UPDATE;

@@ -32,6 +32,16 @@ export const activeTask = (v: AssistantTask) =>
 export const taskPath = (id: string) =>
   "/assistant/runs/" + encodeURIComponent(id);
 
+// Go timestamps can differ within a millisecond. Compare instants first so
+// offsets and fractional seconds with omitted trailing zeroes still agree.
+export function compareTaskTimes(a: string, b: string) {
+  if (a === b) return 0;
+  const diff = Date.parse(a) - Date.parse(b);
+  if (diff !== 0) return diff;
+  const fraction = (s: string) => Number((/\.(\d+)/.exec(s)?.[1] ?? "").padEnd(9, "0"));
+  return fraction(a) - fraction(b);
+}
+
 function delay(signal: AbortSignal, ms: number) {
   signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {

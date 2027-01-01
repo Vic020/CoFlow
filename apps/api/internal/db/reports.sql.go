@@ -15,7 +15,7 @@ const createComment = `-- name: CreateComment :exec
 WITH inserted AS (
  INSERT INTO comments(id, report_id, author_id, body, created_at) VALUES ($1,$2,$3,$4,$5) RETURNING report_id, created_at
 )
-UPDATE reports SET updated_at=inserted.created_at FROM inserted WHERE reports.id=inserted.report_id
+UPDATE reports SET updated_at=GREATEST(inserted.created_at, reports.updated_at + interval '1 microsecond') FROM inserted WHERE reports.id=inserted.report_id
 `
 
 type CreateCommentParams struct {
@@ -110,6 +110,52 @@ func (q *Queries) GetReportBySourceForUpdate(ctx context.Context, arg GetReportB
 	return i, err
 }
 
+const getReportDetail = `-- name: GetReportDetail :one
+SELECT reports.id, reports.team_id, reports.author_id, reports.source_id, reports.title, reports.body, reports.project_id, reports.domain, reports.agent, reports.model, reports.status, reports.links, reports.mentions, reports.created_at, reports.updated_at, reports.domains, reports.classification_input, reports.classification_locked, reports.deleted_at, COALESCE((
+ SELECT json_agg(c ORDER BY c.created_at, c.id)
+ FROM comments c WHERE c.report_id=reports.id AND c.deleted_at IS NULL
+), '[]'::json)::json AS discussion
+FROM reports WHERE reports.id=$1 AND reports.team_id=$2 AND reports.deleted_at IS NULL
+`
+
+type GetReportDetailParams struct {
+	ID     string `json:"id"`
+	TeamID string `json:"team_id"`
+}
+
+type GetReportDetailRow struct {
+	Report     Report `json:"report"`
+	Discussion []byte `json:"discussion"`
+}
+
+func (q *Queries) GetReportDetail(ctx context.Context, arg GetReportDetailParams) (GetReportDetailRow, error) {
+	row := q.db.QueryRow(ctx, getReportDetail, arg.ID, arg.TeamID)
+	var i GetReportDetailRow
+	err := row.Scan(
+		&i.Report.ID,
+		&i.Report.TeamID,
+		&i.Report.AuthorID,
+		&i.Report.SourceID,
+		&i.Report.Title,
+		&i.Report.Body,
+		&i.Report.ProjectID,
+		&i.Report.Domain,
+		&i.Report.Agent,
+		&i.Report.Model,
+		&i.Report.Status,
+		&i.Report.Links,
+		&i.Report.Mentions,
+		&i.Report.CreatedAt,
+		&i.Report.UpdatedAt,
+		&i.Report.Domains,
+		&i.Report.ClassificationInput,
+		&i.Report.ClassificationLocked,
+		&i.Report.DeletedAt,
+		&i.Discussion,
+	)
+	return i, err
+}
+
 const getReportIncludingDeleted = `-- name: GetReportIncludingDeleted :one
 SELECT id, team_id, author_id, source_id, title, body, project_id, domain, agent, model, status, links, mentions, created_at, updated_at, domains, classification_input, classification_locked, deleted_at FROM reports WHERE id=$1 AND team_id=$2 FOR UPDATE
 `
@@ -147,7 +193,7 @@ func (q *Queries) GetReportIncludingDeleted(ctx context.Context, arg GetReportIn
 }
 
 const listComments = `-- name: ListComments :many
-SELECT comments.id, comments.report_id, comments.author_id, comments.body, comments.created_at, comments.deleted_at, comments.parent_id FROM comments JOIN reports ON reports.id=comments.report_id WHERE reports.team_id=$1 AND reports.deleted_at IS NULL AND comments.deleted_at IS NULL ORDER BY comments.created_at
+SELECT comments.id, comments.report_id, comments.author_id, comments.body, comments.created_at, comments.deleted_at, comments.parent_id FROM comments JOIN reports ON reports.id=comments.report_id WHERE reports.team_id=$1 AND reports.deleted_at IS NULL AND comments.deleted_at IS NULL ORDER BY comments.created_at, comments.id
 `
 
 func (q *Queries) ListComments(ctx context.Context, teamID string) ([]Comment, error) {

@@ -200,11 +200,7 @@ func registerIdentity(r *gin.Engine, cfg Config) {
 			return
 		}
 		ready, err := cfg.Identity.Initialized(c.Request.Context())
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"mode": "team", "initialized": ready})
+		respond(c, 200, gin.H{"mode": "team", "initialized": ready}, err)
 	})
 	if cfg.Demo {
 		return
@@ -266,11 +262,7 @@ func registerIdentity(r *gin.Engine, cfg Config) {
 			return
 		}
 		info, err := s.InviteInfo(c.Request.Context(), v.Token)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, info)
+		respond(c, 200, info, err)
 	})
 	pub.POST("/accept-invite", func(c *gin.Context) {
 		var v struct {
@@ -326,11 +318,7 @@ func registerIdentity(r *gin.Engine, cfg Config) {
 	})
 	own.GET("/auth/preferences", func(c *gin.Context) {
 		v, err := s.Preferences(c.Request.Context(), principal(c))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, err)
 	})
 	own.PATCH("/auth/preferences", func(c *gin.Context) {
 		var v identity.PreferencesInput
@@ -342,11 +330,7 @@ func registerIdentity(r *gin.Engine, cfg Config) {
 			return
 		}
 		saved, err := s.Preferences(c.Request.Context(), principal(c))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, saved)
+		respond(c, 200, saved, err)
 	})
 	own.POST("/teams", func(c *gin.Context) {
 		var in struct {
@@ -358,19 +342,11 @@ func registerIdentity(r *gin.Engine, cfg Config) {
 		}
 		raw, _ := c.Cookie(sessionCookie)
 		id, err := s.CreateWorkspace(c.Request.Context(), principal(c), raw, in.Name, in.DisplayName)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(201, gin.H{"id": id})
+		respond(c, 201, gin.H{"id": id}, err)
 	})
 	own.GET("/auth/me", func(c *gin.Context) {
 		v, err := s.Me(c.Request.Context(), principal(c))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, err)
 	})
 	own.POST("/auth/logout", func(c *gin.Context) {
 		raw, _ := c.Cookie(sessionCookie)
@@ -398,11 +374,7 @@ func registerIdentity(r *gin.Engine, cfg Config) {
 	})
 	own.GET("/invites", func(c *gin.Context) {
 		v, err := s.ListInvites(c.Request.Context(), principal(c))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, err)
 	})
 	own.POST("/invites", func(c *gin.Context) {
 		var v struct {
@@ -412,11 +384,7 @@ func registerIdentity(r *gin.Engine, cfg Config) {
 			return
 		}
 		row, err := s.CreateInvite(c.Request.Context(), principal(c), v.Email)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(201, row)
+		respond(c, 201, row, err)
 	})
 	own.DELETE("/invites/:id", func(c *gin.Context) {
 		if err := s.RevokeInvite(c.Request.Context(), principal(c), c.Param("id")); err != nil {
@@ -427,11 +395,7 @@ func registerIdentity(r *gin.Engine, cfg Config) {
 	})
 	own.GET("/tokens", func(c *gin.Context) {
 		rows, err := s.ListTokens(c.Request.Context(), principal(c))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"items": rows})
+		respond(c, 200, gin.H{"items": rows}, err)
 	})
 	own.POST("/tokens", func(c *gin.Context) {
 		var v struct {
@@ -444,11 +408,7 @@ func registerIdentity(r *gin.Engine, cfg Config) {
 			return
 		}
 		row, err := s.CreateToken(c.Request.Context(), principal(c), v.Name, v.Scopes, v.Days, v.NeverExpires)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(201, row)
+		respond(c, 201, row, err)
 	})
 	own.PATCH("/tokens/:id", func(c *gin.Context) {
 		var v tokenScopeEdit
@@ -459,11 +419,7 @@ func registerIdentity(r *gin.Engine, cfg Config) {
 		id := c.Param("id")
 		confirmed := v.confirmExpansion != nil && *v.confirmExpansion
 		scopes, err := s.UpdateTokenScopes(c.Request.Context(), principal(c), id, v.expected, v.scopes, confirmed)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"id": id, "scopes": scopes})
+		respond(c, 200, gin.H{"id": id, "scopes": scopes}, err)
 	})
 	own.DELETE("/tokens/:id", func(c *gin.Context) {
 		if err := s.RevokeToken(c.Request.Context(), principal(c), c.Param("id")); err != nil {

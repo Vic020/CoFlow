@@ -219,62 +219,64 @@ export function trend(
   span: number,
   zone: string,
 ) {
-  const occurrences = new Map(
-    m.periods.flatMap((p) => p.tasks.map((id) => [id, p.date] as const)),
-  );
-  const published = m.reports.map((report) => ({
-    report,
-    day: report.date ? civilDay(report.date, zone) : "",
-  }));
-  let current = m.baseline;
-  const rows: {
+  if (span < 1 || !Number.isInteger(span)) return [];
+  const periods: {
     start: string;
     end: string;
-    amount: number;
-    points: number;
-    done: number;
-    total: number;
-    reports: number;
     observations: Point[];
     publications: Ref[];
     tasks: Ref[];
   }[] = [];
-  for (const p of m.points)
-    if (p.date < from && p.value != null)
-      current = m.aggregate === "sum" ? current + p.value : p.value;
-  if (span < 1 || !Number.isInteger(span)) return [];
-  for (let d = from; d <= to && validCivilDay(d); d = addDays(d, span)) {
-    const next = addDays(d, span),
-      end = next > to ? to : addDays(next, -1);
-    // A later report can supply several prior days. Match evidence by
-    // observation date and keep publication counts on their own dates.
-    const observations = m.points.filter((p) => p.date >= d && p.date <= end);
-    const points = observations.filter((p) => p.value != null);
-    const publications = published
-      .filter(({ day }) => day >= d && day <= end)
-      .map(({ report }) => report);
-    for (const pt of points)
-      if (pt.value != null)
-        current = m.aggregate === "sum" ? current + pt.value : pt.value;
-    const tasks = m.todos.filter((t) => {
-      const start =
-        occurrences.get(t.id) ||
-        t.schedule?.start_date ||
-        (t.schedule?.start_at ? civilDay(t.schedule.start_at, zone) : "");
-      return !t.archived && start >= d && start <= end;
+  for (let start = from; start <= to && validCivilDay(start);) {
+    const next = addDays(start, span);
+    periods.push({
+      start, end: next > to ? to : addDays(next, -1),
+      observations: [], publications: [], tasks: [],
     });
-    rows.push({
-      start: d,
-      end,
-      amount: m.metric ? current : tasks.filter((t) => t.done).length,
-      points: m.metric ? points.length : tasks.length,
-      done: tasks.filter((t) => t.done).length,
-      total: tasks.length,
-      reports: publications.length,
-      publications,
-      observations,
-      tasks,
-    });
+    start = next;
   }
-  return rows;
+
+  // Bucket civil dates once. A publication may document several earlier days,
+  // and a task belongs to its occurrence even when its schedule was moved.
+  const origin = Date.parse(from);
+  const period = (day: string) => day >= from && day <= to
+    ? periods[Math.floor((Date.parse(day) - origin) / (86400000 * span))]
+    : undefined;
+  const occurrences = new Map(
+    m.periods.flatMap((p) => p.tasks.map((id) => [id, p.date] as const)),
+  );
+  for (const task of m.todos) {
+    if (task.archived) continue;
+    const start = occurrences.get(task.id) || task.schedule?.start_date ||
+      (task.schedule?.start_at ? civilDay(task.schedule.start_at, zone) : "");
+    period(start)?.tasks.push(task);
+  }
+  for (const report of m.reports)
+    if (report.date) period(civilDay(report.date, zone))?.publications.push(report);
+
+  let current = m.baseline;
+  const record = (value: number) => {
+    current = m.aggregate === "sum" ? current + value : value;
+  };
+  for (const p of m.points) {
+    if (p.date < from && p.value != null) record(p.value);
+    else period(p.date)?.observations.push(p);
+  }
+  return periods.map((row) => {
+    let points = 0;
+    for (const p of row.observations) {
+      if (p.value == null) continue;
+      points++;
+      record(p.value);
+    }
+    const done = row.tasks.filter((task) => task.done).length;
+    return {
+      ...row,
+      amount: m.metric ? current : done,
+      points: m.metric ? points : row.tasks.length,
+      done,
+      total: row.tasks.length,
+      reports: row.publications.length,
+    };
+  });
 }

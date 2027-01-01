@@ -93,8 +93,10 @@ export function cacheableRead(path: string, init?: RequestInit) {
 }
 
 export function readKey(path: string) {
-  const [base, query = ""] = path.split("?");
-  const params = new URLSearchParams(query);
+  const separator = path.indexOf("?");
+  if (separator < 0) return path;
+  // Only the first '?' separates the path. A search value can contain more.
+  const params = new URLSearchParams(path.slice(separator));
   params.sort();
-  return query ? `${base}?${params}` : base;
+  return path.slice(0, separator) + (params.size ? "?" + params : "");
 }

@@ -6,7 +6,7 @@
 <p align="center"><a href="README.md">English</a> · 简体中文</p>
 <p align="center"><a href="https://vic020.github.io/CoFlow/">Timeline 演示 ↗</a> · <a href="https://vic020.github.io/CoFlow/todo/">Todo 演示 ↗</a> · <a href="https://vic020.github.io/CoFlow/docs/">Docs 演示 ↗</a> · 纯静态、虚拟数据，无需登录</p>
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.2-087354" alt="Version 0.9.2" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.9.3-087354" alt="Version 0.9.3" /></a>
   <img src="https://img.shields.io/badge/status-early_self_hosted-e5a53e" alt="Early self-hosted release" />
 </p>
 <p align="center">
@@ -56,7 +56,9 @@ AI 配置在表单内先验证再保存；仅改名称或默认项可沿用验�
 
 **自 0.5.3 起：** 首轮回复前即可查看新会话，未完成输入保留供手动重试；模板项目／领域／成员参数匹配现有选项，使用模板后直接发起新会话，见 [AI 助手说明](docs/ASSISTANT_V0.4.md)。
 
-> **当前版本：0.9.2。**
+> **当前版本：0.9.3。**
+
+打开 Timeline 简报时只加载该篇及其评论。AI 更新 Context 时，省略的类型和可见范围沿用原设置。
 
 在 **AI → 运行任务** 中，失败项置顶显示原序号、可见的来源标题和失败原因。可直接打开来源或对应对话，也可以复制脱敏诊断。复制在本地完成，不调用模型。
 
@@ -185,7 +187,7 @@ curl --disable -fsSL --proto '=https' --proto-redir '=https' https://raw.githubu
 
 从 0.8.3 起，官方安装脚本默认开启每日使用时的 CLI 与 Skill 更新。旧版 CLI 需先用新版脚本重装一次。[已识别的用户级 Skill](skills/coflow/references/installation.md#updating-an-existing-installation) 整包更新，保留源码构建和自定义副本。用 `coflow update check --json` 对比版本，用 `coflow update apply` 手动安装可用更新。设置 `COFLOW_AUTO_UPDATE=0` 可关闭自动更新。
 
-[0.9.2 发布说明](docs/releases/v0.9.2.md)
+[0.9.3 发布说明](docs/releases/v0.9.3.md)
 
 ## Agent 接入
 
@@ -242,7 +244,7 @@ CoFlow/
 ├── scripts/          # 资源同步与版本一致性检查
 ├── docs/             # 产品定义、开发指南、协议与预览图
 ├── CHANGELOG.md      # 更新日志
-├── VERSION           # 当前版本：0.9.2
+├── VERSION           # 当前版本：0.9.3
 └── compose.yaml      # PostgreSQL 开发环境
 ```
 

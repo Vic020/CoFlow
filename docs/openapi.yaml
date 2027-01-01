@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: CoFlow API
-  version: 0.9.2
+  version: 0.9.3
   description: Team mode uses PostgreSQL accounts, HttpOnly browser sessions and per-member/team Agent Bearer Tokens.
     Explicit local-demo mode is isolated and requires no credentials. The server determines author and team; source_id
     is scoped to that identity.
@@ -4420,7 +4420,7 @@ components:
           expected_updated_at:
             type: string
             format: date-time
-            description: Copy updated_at from the reviewed report verbatim. Only update the matching revision of an existing report.
+            description: Copy updated_at from the reviewed report verbatim. Only update the matching revision of an existing report. Comments, collaboration changes, deletion and restoration also advance this revision. On conflict read the report again before reconciling changes.
           create_only:
             type: boolean
             const: true

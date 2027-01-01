@@ -1,4 +1,4 @@
-import { civilBounds } from "./calendar.ts";
+import { civilBounds, wallOffset as offset } from "./calendar.ts";
 
 export type WeekSegment = {
   key: string;
@@ -13,36 +13,6 @@ export type PositionedSegment<T extends WeekSegment> = T & {
   lane: number;
   lanes: number;
 };
-const formatters = new Map<string, Intl.DateTimeFormat>();
-function wallEpoch(at: number, zone: string) {
-  let f = formatters.get(zone);
-  if (!f) {
-    f = new Intl.DateTimeFormat("en-CA", {
-      timeZone: zone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hourCycle: "h23",
-    });
-    if (formatters.size >= 32)
-      formatters.delete(formatters.keys().next().value!);
-    formatters.set(zone, f);
-  }
-  const p = f.formatToParts(new Date(at));
-  const get = (type: string) => p.find((x) => x.type === type)!.value;
-  return Date.parse(
-    `${get("year").padStart(4, "0")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}Z`,
-  );
-}
-function offset(at: number, zone: string) {
-  return (
-    wallEpoch(Math.floor(at / 1000) * 1000, zone) - Math.floor(at / 1000) * 1000
-  );
-}
-
 // A 00–24 wall-clock grid is not elapsed work time. Split at offset changes so
 // a spring gap stays empty and a fall-back interval never becomes negative.
 export function weekSegments(

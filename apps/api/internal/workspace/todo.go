@@ -288,6 +288,7 @@ func (s *Service) TodoBoard(ctx context.Context, p identity.Principal) (TodoBoar
 func (s *Service) Todos(ctx context.Context, p identity.Principal) ([]Todo, error) {
 	out := []Todo{}
 	err := s.todoTransaction(ctx, p, func(tx pgx.Tx, b *TodoBoard) error {
+		check := blockerCheck{board: b}
 		for _, t := range b.Tasks {
 			if !p.AllowsTodo(t.ID, t.ProjectID) {
 				continue
@@ -298,7 +299,7 @@ func (s *Service) Todos(ctx context.Context, p identity.Principal) ([]Todo, erro
 			}
 			t.Comments = nil
 			t.ReportIDs = []string{}
-			t.Blocked = blocked(b, t)
+			t.Blocked = check.blocked(t.Blockers)
 			t.AllowedActions = allowedTodoActions(ctx, tx, p, b, t)
 			out = append(out, t)
 		}
@@ -880,6 +881,7 @@ func (s *Service) changeTodo(ctx context.Context, p identity.Principal, id strin
 			out.Blocked = blocked(b, *t)
 
 			if (before.CompletedAt == nil) != (t.CompletedAt == nil) || before.Archived != t.Archived {
+				check := blockerCheck{board: b}
 				for _, dependent := range b.Tasks {
 					if dependent.Archived || dependent.CompletedAt != nil {
 						continue
@@ -887,7 +889,7 @@ func (s *Service) changeTodo(ctx context.Context, p identity.Principal, id strin
 					for _, v := range dependent.Blockers {
 						if v.TodoID == t.ID {
 							kind := "todo-blocked"
-							if !blocked(b, dependent) {
+							if !check.blocked(dependent.Blockers) {
 								kind = "todo-unblocked"
 							}
 							if err = todoNotify(ctx, tx, p, dependent, []string{dependent.CreatorID, dependent.AssigneeID}, kind, eventDetail{action: kind}); err != nil {

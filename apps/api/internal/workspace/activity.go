@@ -355,6 +355,7 @@ func (s *Service) ActivitySignals(ctx context.Context, p identity.Principal, now
 	var out []ActivityItem
 	active, unassigned, overdue, stalled := 0, 0, 0, 0
 	reviews := make(map[string]bool)
+	check := blockerCheck{board: &b}
 	for _, t := range b.Tasks {
 		if t.Archived || t.CompletedAt != nil || !p.AllowsTodo(t.ID, t.ProjectID) {
 			continue
@@ -370,7 +371,7 @@ func (s *Service) ActivitySignals(ctx context.Context, p identity.Principal, now
 			reviews[t.ID] = true
 			reasons = append(reasons, "awaiting your acceptance")
 		}
-		if blocked(&b, t) {
+		if check.blocked(t.Blockers) {
 			reasons = append(reasons, "blocked")
 		}
 		late := t.DueDate != "" && t.DueDate < today

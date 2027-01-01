@@ -1,13 +1,14 @@
-import commands from "../../cli/commands.json" with { type: "json" };
+import routes from "../../api/internal/httpapi/cli_browser.json" with { type: "json" };
 
-type BrowserCommand = { browser?: boolean; method?: string; path?: string; flags: string[] };
-const registry: Record<string, BrowserCommand> = commands;
+// The generated allowlist is shared with the Go receipt validator.
+type BrowserCommand = { method: string; path: string; flags: string[] };
+const registry: Record<string, BrowserCommand> = routes;
 
 // Limit pasted requests to operations explicitly marked for browser confirmation.
 export function browserOperation(commandName: string, method: string, path: string) {
   if (!Object.hasOwn(registry, commandName)) return null;
   const command = registry[commandName];
-  if (!command.path || !command.browser || command.method !== method || typeof path !== "string" || /[#\\]/.test(path)) return null;
+  if (!command.path || command.method !== method || typeof path !== "string" || /[#\\]/.test(path)) return null;
   const [pathname, query, ...extra] = path.split("?");
   if (extra.length) return null;
   const allowed = new Set(command.flags.map((flag) => flag.slice(2).replaceAll("-", "_")));

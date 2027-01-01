@@ -21,7 +21,7 @@ import (
 const testBootstrapToken = "synthetic-bootstrap-token-for-tests-only"
 
 type authClient struct {
-	t      *testing.T
+	t      testing.TB
 	h      http.Handler
 	cookie *http.Cookie
 	token  string
@@ -64,7 +64,7 @@ func (a *authClient) call(method, path string, input any, want int) map[string]a
 	}
 	return out
 }
-func identityFixture(t *testing.T) (*store.Postgres, *identity.Service) {
+func identityFixture(t testing.TB) (*store.Postgres, *identity.Service) {
 	t.Helper()
 	connection := os.Getenv("COFLOW_TEST_DATABASE_URL")
 	if connection == "" {

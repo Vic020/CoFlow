@@ -120,27 +120,49 @@ export function calendarPresentation(params: Pick<URLSearchParams, "get">) {
   } as const;
 }
 
-const dateFormatters = new Map<string, Intl.DateTimeFormat>();
-const dayBounds = new Map<string, [number, number]>();
-export function civilDay(value: string | Date, zone: string) {
-  let formatter = dateFormatters.get(zone);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat("en-CA", {
-      timeZone: zone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    });
-    if (dateFormatters.size >= 32)
-      dateFormatters.delete(dateFormatters.keys().next().value!);
-    dateFormatters.set(zone, formatter);
-  }
-  const parts = formatter.formatToParts(new Date(value));
-  const get = (type: string) => parts.find((p) => p.type === type)!.value;
-  return `${get("year").padStart(4, "0")}-${get("month")}-${get("day")}`;
+// Cache public time-zone rules only, never records or account information.
+const dates = new Map<string, Intl.DateTimeFormat>();
+const clocks = new Map<string, Intl.DateTimeFormat>();
+function formatter(zone: string, clock: boolean) {
+  const formatters = clock ? clocks : dates;
+  const known = formatters.get(zone);
+  if (known) return known;
+  const value = new Intl.DateTimeFormat("en-CA", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    ...(clock && {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }),
+  });
+  if (formatters.size >= 32) formatters.delete(formatters.keys().next().value!);
+  formatters.set(zone, value);
+  return value;
 }
-// Cache only public calendar math, never a report/task or identity. Midnight can
-// be skipped by DST; a date-line jump can leave an entire civil date empty.
+function civilStamp(value: string | Date | number, zone: string, clock: boolean) {
+  const parts = formatter(zone, clock).formatToParts(
+    typeof value === "string" ? new Date(value) : value,
+  );
+  const get = (type: string) => parts.find((p) => p.type === type)!.value;
+  const date = `${get("year").padStart(4, "0")}-${get("month")}-${get("day")}`;
+  return clock ? `${date}T${get("hour")}:${get("minute")}:${get("second")}` : date;
+}
+export function civilDay(value: string | Date, zone: string) {
+  return civilStamp(value, zone, false);
+}
+export function localTime(instant: string, zone: string) {
+  return civilStamp(instant, zone, true).slice(0, 16);
+}
+export function wallOffset(at: number, zone: string) {
+  const instant = Math.floor(at / 1000) * 1000;
+  return Date.parse(civilStamp(instant, zone, true) + "Z") - instant;
+}
+const dayBounds = new Map<string, [number, number]>();
+// Midnight can be skipped by DST. A date-line jump can leave a civil date empty.
 export function civilBounds(day: string, zone: string): [number, number] {
   const key = `${zone}/${day}`;
   const cached = dayBounds.get(key);
@@ -156,7 +178,8 @@ export function civilBounds(day: string, zone: string): [number, number] {
     }
     return low * 1000;
   }
-  const result: [number, number] = [boundary(day), boundary(addDays(day, 1))];
+  const start = dayBounds.get(`${zone}/${addDays(day, -1)}`)?.[1] ?? boundary(day);
+  const result: [number, number] = [start, boundary(addDays(day, 1))];
   if (dayBounds.size >= 400) dayBounds.delete(dayBounds.keys().next().value!);
   dayBounds.set(key, result);
   return result;
@@ -207,19 +230,6 @@ export function onDay(
     low < high && start < high && (end > low || (start === end && start >= low))
   );
 }
-export function localTime(instant: string, zone: string) {
-  const parts = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: zone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(instant));
-  const get = (type: string) => parts.find((p) => p.type === type)!.value;
-  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
-}
 // Return both choices during a DST fold, none during a gap. Never silently
 // normalize a nonexistent wall time or choose an ambiguous instant.
 export function wallTimeCandidates(value: string, zone: string): string[] {
@@ -229,9 +239,7 @@ export function wallTimeCandidates(value: string, zone: string): string[] {
   const offsets = new Set<number>();
   for (let hour = -36; hour <= 36; hour += 6) {
     const at = naive + hour * 3600000;
-    offsets.add(
-      Date.parse(`${localTime(new Date(at).toISOString(), zone)}:00Z`) - at,
-    );
+    offsets.add(wallOffset(at, zone));
   }
   return [...offsets]
     .map((offset) => new Date(naive - offset).toISOString())
@@ -249,21 +257,17 @@ export function validSchedule(s: Schedule | null | undefined, point = false) {
       !s.end_at &&
       !s.timezone
     );
+  if (s.kind !== "time-range" || !s.timezone) return false;
   try {
-    new Intl.DateTimeFormat("en", { timeZone: s.timezone });
+    formatter(s.timezone, true);
   } catch {
     return false;
   }
+  const start = Date.parse(s.start_at || ""), end = Date.parse(s.end_at || "");
   return (
-    s.kind === "time-range" &&
-    !!s.timezone &&
-    !!s.start_at &&
-    !!s.end_at &&
-    Number.isFinite(Date.parse(s.start_at)) &&
-    Number.isFinite(Date.parse(s.end_at)) &&
-    (point
-      ? Date.parse(s.start_at) <= Date.parse(s.end_at)
-      : Date.parse(s.start_at) < Date.parse(s.end_at)) &&
+    Number.isFinite(start) &&
+    Number.isFinite(end) &&
+    (point ? start <= end : start < end) &&
     !s.start_date &&
     !s.end_date
   );

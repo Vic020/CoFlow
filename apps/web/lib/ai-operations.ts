@@ -1,4 +1,4 @@
-import type { AssistantTask } from "./assistant-tasks";
+import { compareTaskTimes, type AssistantTask } from "./assistant-tasks.ts";
 import type { DigestStatus } from "./activity-digest";
 import type { AIConversation } from "./assistant";
 import type { ContextEntry, ContextNode } from "./context";
@@ -79,38 +79,32 @@ type Client = <T>(
   path: string,
   options?: { method?: string; body?: string; cache?: RequestCache },
 ) => Promise<T>;
-export async function planContextSources(
-  client: Client,
-  input: Pick<ContextOperationInput, "scope" | "contextIDs" | "contextTitles">,
-) {
-  const { scope, contextIDs } = input;
-  let titles = { ...input.contextTitles };
-  let sources: ContextAIScope[] = [scope];
-  if (contextIDs)
-    sources = contextIDs.map((source_id) => ({
-      ...scope,
-      source_kind: "context",
-      source_id,
-    }));
-  else if (!scope.source_id) {
-    const params = new URLSearchParams({
-      project: scope.project || "",
-      domain: scope.domain || "",
-      member: scope.member || "",
-    });
-    const tree = await client<{ items: ContextNode[] }>(
-      "/context-tree?" + params,
-    );
-    const nodes = tree.items.filter((n) => n.state !== "archived");
-    titles = Object.fromEntries(nodes.map((n) => [n.id, n.title]));
-    if (nodes.length)
-      sources = nodes.map((n) => ({
-        ...scope,
-        source_kind: "context",
-        source_id: n.id,
-      }));
-  }
-  return { sources: sources.map((s) => ({ ...s })), titles };
+type SourceInput = Pick<ContextOperationInput, "scope" | "contextIDs" | "contextTitles" | "plannedSources">;
+
+// Keep explicit selections synchronous so Stop can act on the first step
+// immediately. Only an unplanned directory needs to read the tree.
+function selectedSources({ scope, plannedSources, contextIDs, contextTitles }: SourceInput) {
+  const sources = plannedSources ?? contextIDs?.map((source_id) => ({
+    ...scope, source_kind: "context", source_id,
+  })) ?? (scope.source_id ? [{ ...scope }] : null);
+  return sources && { sources, titles: { ...contextTitles } };
+}
+async function directorySources(client: Client, scope: ContextAIScope) {
+  const params = new URLSearchParams({
+    project: scope.project || "",
+    domain: scope.domain || "",
+    member: scope.member || "",
+  });
+  const tree = await client<{ items: ContextNode[] }>("/context-tree?" + params);
+  const nodes = tree.items.filter((n) => n.state !== "archived");
+  const titles = Object.fromEntries(nodes.map((n) => [n.id, n.title]));
+  const sources = nodes.length
+    ? nodes.map((n) => ({ ...scope, source_kind: "context", source_id: n.id }))
+    : [{ ...scope }];
+  return { sources, titles };
+}
+export async function planContextSources(client: Client, input: SourceInput) {
+  return selectedSources(input) ?? directorySources(client, input.scope);
 }
 export const sourceKey = (s: ContextAIScope) =>
   s.source_kind + ":" + s.source_id;
@@ -396,7 +390,7 @@ export class AIOperationStore {
     return Array.from(this.chats.entries())
       .filter(([, task]) => task.status === "failed")
       .map(([conversation_id, task]) => ({ conversation_id, ...task }))
-      .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+      .sort((a, b) => compareTaskTimes(b.updated_at, a.updated_at));
   }
   // The task list is scoped to the current login. Reconcile the latest
   // run per conversation, keeping prompts and streamed text out of storage.
@@ -406,7 +400,7 @@ export class AIOperationStore {
     const previous = this.chats.get(thread);
     if (
       previous &&
-      (Date.parse(previous.updated_at) > Date.parse(task.updated_at) ||
+      (compareTaskTimes(previous.updated_at, task.updated_at) > 0 ||
         (previous.id === task.id &&
           previous.status === task.status &&
           previous.updated_at === task.updated_at))
@@ -495,7 +489,7 @@ export class AIOperationStore {
     const id = task.id,
       prev = this.records.find((v) => v.id === id);
     const remote = this.remote.has(id);
-    if (remote && prev && Date.parse(prev.updated_at) > Date.parse(task.updated_at))
+    if (remote && prev && compareTaskTimes(prev.updated_at, task.updated_at) > 0)
       return;
     // A source can change its name or visibility without changing the run.
     // Never borrow a title from a different item at the same position.
@@ -710,28 +704,12 @@ export class AIOperationStore {
     r.queued = false;
     r.executing = true;
     this.publish(id, { queued: false });
-    const { scope, contextIDs, configID, locale } = r.input;
+    const { configID, locale } = r.input;
     try {
       if (!r.queue) {
-        const plan = r.input.plannedSources
-          ? {
-              sources: r.input.plannedSources,
-              titles: r.input.contextTitles || {},
-            }
-          : contextIDs
-            ? {
-                sources: contextIDs.map((source_id) => ({
-                  ...scope,
-                  source_kind: "context",
-                  source_id,
-                })),
-                titles: r.input.contextTitles || {},
-              }
-            : scope.source_id
-              ? { sources: [scope], titles: r.input.contextTitles || {} }
-              : await planContextSources(this.client, r.input);
-        const queue = plan.sources,
-          titles = plan.titles;
+        const { sources: queue, titles } = selectedSources(r.input) ??
+          await directorySources(this.client, r.input.scope);
+        if (!this.alive) return;
         r.queue = queue;
         this.publish(id, {
           total: queue.length,

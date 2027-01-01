@@ -63,11 +63,7 @@ func registerMCPOAuth(g *gin.RouterGroup, s *assistant.Service, session func(*gi
 			case "disconnect", "revoke":
 				result, err = s.DisconnectMCPOAuth(ctx, p, id, in.Revision, action == "revoke")
 			}
-			if err != nil {
-				fail(c, err)
-				return
-			}
-			c.JSON(http.StatusOK, result)
+			respond(c, http.StatusOK, result, err)
 		})
 	}
 	g.GET("/mcp/oauth/callback", func(c *gin.Context) {

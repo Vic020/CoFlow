@@ -19,19 +19,11 @@ func webMember(c *gin.Context) {
 func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 	r.GET("/api/v1/reports/trash", webMember, func(c *gin.Context) {
 		v, e := s.Trash(c.Request.Context(), principal(c), "")
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, e)
 	})
 	r.GET("/api/v1/reports/:id/comments/trash", webMember, func(c *gin.Context) {
 		v, e := s.Trash(c.Request.Context(), principal(c), c.Param("id"))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, e)
 	})
 	for _, comment := range []bool{false, true} {
 		route := "/api/v1/reports/:id"
@@ -63,11 +55,7 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 
 	r.GET("/api/v1/catalog", requireScope("reports:read"), func(c *gin.Context) {
 		v, e := s.Catalog(c.Request.Context(), principal(c))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, e)
 	})
 	r.POST("/api/v1/catalog/:kind", webMember, func(c *gin.Context) {
 		var in workspace.Category
@@ -75,11 +63,7 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 			return
 		}
 		v, e := s.ChangeCategory(c.Request.Context(), principal(c), c.Param("kind"), "", in, "")
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(201, v)
+		respond(c, 201, v, e)
 	})
 	r.PUT("/api/v1/catalog/:kind/order", webMember, func(c *gin.Context) {
 		var in struct {
@@ -100,11 +84,7 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 			return
 		}
 		v, e := s.ChangeCategory(c.Request.Context(), principal(c), c.Param("kind"), c.Param("id"), in, "")
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	r.POST("/api/v1/catalog/:kind/:id/merge", webMember, func(c *gin.Context) {
 		var in struct {
@@ -118,11 +98,7 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 			return
 		}
 		v, e := s.ChangeCategory(c.Request.Context(), principal(c), c.Param("kind"), c.Param("id"), workspace.Category{}, in.Target)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	r.PATCH("/api/v1/reports/:id/classification", webMember, func(c *gin.Context) {
 		var in struct {
@@ -133,27 +109,15 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 			return
 		}
 		v, e := s.Classify(c.Request.Context(), principal(c), c.Param("id"), in.Project, in.Domains)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	r.GET("/api/v1/reports/:id/history", requireScope("reports:read"), func(c *gin.Context) {
 		v, e := s.History(c.Request.Context(), principal(c), c.Param("id"))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, e)
 	})
 	r.GET("/api/v1/collaborations", requireScope("reports:read"), func(c *gin.Context) {
 		v, e := s.Collaborations(c.Request.Context(), principal(c))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, e)
 	})
 	r.POST("/api/v1/collaborations", requireScope("comments:write"), func(c *gin.Context) {
 		var in workspace.Collaboration
@@ -161,11 +125,7 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 			return
 		}
 		v, e := s.CreateCollaboration(c.Request.Context(), principal(c), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(201, v)
+		respond(c, 201, v, e)
 	})
 	r.PATCH("/api/v1/collaborations/:id", requireScope("comments:write"), func(c *gin.Context) {
 		var in struct {
@@ -193,19 +153,11 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 			return
 		}
 		page, err := s.ActivityPage(c.Request.Context(), principal(c), view, c.Query("project"), c.Query("cursor"), limit)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, page)
+		respond(c, 200, page, err)
 	})
 	r.GET("/api/v1/activity/follows", requireScope("activity:read"), func(c *gin.Context) {
 		items, err := s.ActivityFollows(c.Request.Context(), principal(c))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"items": items})
+		respond(c, 200, gin.H{"items": items}, err)
 	})
 	r.PUT("/api/v1/activity/follows/:kind/:id", requireScope("activity:write"), func(c *gin.Context) {
 		var in struct {
@@ -231,11 +183,7 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 			return
 		}
 		v, e := s.Inbox(c.Request.Context(), principal(c), c.DefaultQuery("view", "all"), c.Query("cursor"), limit)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	r.POST("/api/v1/notifications/read", requireScope("activity:write"), func(c *gin.Context) {
 		var in struct {
@@ -252,11 +200,7 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 	})
 	r.GET("/api/v1/todos/:id/follow", webMember, func(c *gin.Context) {
 		following, err := s.FollowsTodo(c.Request.Context(), principal(c), c.Param("id"))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"following": following})
+		respond(c, 200, gin.H{"following": following}, err)
 	})
 	r.PUT("/api/v1/todos/:id/follow", webMember, func(c *gin.Context) {
 		var in struct {
@@ -277,11 +221,7 @@ func registerWorkspace(r *gin.RouterGroup, s *workspace.Service) {
 	})
 	r.GET("/api/v1/reads", webMember, func(c *gin.Context) {
 		v, e := s.Reads(c.Request.Context(), principal(c))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, e)
 	})
 	r.POST("/api/v1/reports/:id/read", webMember, func(c *gin.Context) {
 		var in struct {

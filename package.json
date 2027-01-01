@@ -24,6 +24,7 @@
     "release": "node scripts/release/run.mjs",
     "release:status": "node scripts/release/run.mjs --status",
     "release:resume": "node scripts/release/run.mjs --resume",
+    "test:properties": "node --test scripts/web-properties.test.mjs scripts/release-properties.test.mjs",
     "test:release": "node --test scripts/release.test.mjs scripts/release-*.test.mjs",
     "test:ai-operations": "node --test scripts/ai-operations.test.mjs",
     "local:team": "python3 scripts/local-team.py",
@@ -33,6 +34,6 @@
   "workspaces": [
     "apps/web"
   ],
-  "version": "0.9.2",
+  "version": "0.9.3",
   "license": "MIT"
 }

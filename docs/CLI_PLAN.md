@@ -2,6 +2,8 @@
 
 日常使用请看 [CoFlow Skill 的 CLI 指南](../skills/coflow/references/cli.md) 和 [完整命令表](../skills/coflow/references/cli-commands.md)。修改 `apps/cli/commands.json` 后运行 `node scripts/sync-cli-reference.mjs` 并一并提交生成文件。文档检查和 Web 构建都会核对命令表。已安装的 CLI 用 `coflow help --json` 查询该版本实际支持的命令。
 
+命令必须显式声明 `flags`、`scopes` 和 `effect`。省略 `required` 表示命令自身的全部参数必填，全部可选时写 `required: []`。另用 `requires` 声明 JSON 请求体的必填字段。只有 `browser: true` 的操作进入 Go 和网页共用的 `cli_browser.json` 审批清单。省略 `details` 时，浏览器操作共用审批说明。向 `/milestones` 提交 POST 的命令共用冲突恢复说明，可用 `recovery` 覆盖。
+
 0.7 已交付用户与 Agent 共用的 Rust CLI。后续逐项核对网页操作的覆盖情况，支持从终端直接执行或发起请求交由本人确认。CLI 使用现有 Go 业务服务、对象权限和审计记录。
 
 当前 `apps/cli` 提供 Rust 1.83+ 源码和独立的 `coflow` 可执行文件，支持 OAuth 2.0 设备授权和团队绑定的 Agent Token。已接通身份核验、工作区、Todo、Timeline、Calendar、Context、Data 和交接查询。项目与领域管理、账号管理、助手和回收站可从 CLI 生成请求，再由登录用户在网页执行。

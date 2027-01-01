@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
 
 	"coflow/api/internal/store"
 )
@@ -181,4 +182,111 @@ func TestConditionalReportTodoRollbackAndReplay(t *testing.T) {
 	if !reflect.DeepEqual(snapshot(), after) {
 		t.Fatal("retry or operation ID reuse changed the committed report or task")
 	}
+}
+
+// Keep the stored revision ahead of both the app and database clocks for
+// every operation. An old event must never make a stale editor current.
+func TestReportRevisionAcrossMutations(t *testing.T) {
+	type obj = map[string]any
+	repo, svc := identityFixture(t)
+	h := NewWithConfig(repo, Config{Identity: svc, BootstrapToken: testBootstrapToken})
+	owner := &authClient{t: t, h: h}
+	owner.call("POST", "/api/v1/auth/bootstrap", obj{"email": "owner@example.test", "password": "synthetic-clock-owner", "name": "Owner", "team_name": "Team"}, 201)
+	user := owner.call("GET", "/api/v1/auth/me", nil, 200)["user"].(obj)["id"]
+	doc := owner.call("POST", "/api/v1/reports", obj{"title": "Draft", "source_id": "clock"}, 200)
+	id := doc["id"].(string)
+	path := "/api/v1/reports/" + id
+	var previous time.Time
+	if err := repo.Pool().QueryRow(t.Context(), "UPDATE reports SET updated_at=clock_timestamp()+interval '1 hour' WHERE id=$1 RETURNING updated_at", id).Scan(&previous); err != nil {
+		t.Fatal(err)
+	}
+	check := func(action string, changed bool) {
+		t.Helper()
+		var at time.Time
+		if err := repo.Pool().QueryRow(t.Context(), "SELECT updated_at FROM reports WHERE id=$1", id).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		want := previous
+		if changed {
+			want = want.Add(time.Microsecond)
+		}
+		if !at.Equal(want) {
+			t.Fatalf("%s: got %s, want %s", action, at, want)
+		}
+		previous = at
+	}
+	c := owner.call("POST", path+"/comments", obj{"body": "Comment"}, 201)
+	check("comment", true)
+	cp := path + "/comments/" + c["id"].(string)
+	for _, target := range []string{cp, path} {
+		if target == path {
+			task := owner.call("POST", "/api/v1/collaborations", obj{"report_id": id, "assignee_id": user, "title": "Review"}, 201)
+			check("create collaboration", true)
+			owner.call("PATCH", "/api/v1/collaborations/"+task["id"].(string), obj{"status": "done"}, 200)
+			check("update collaboration", true)
+		}
+		deletion := obj{"expected_updated_at": previous}
+		for i := range 2 {
+			owner.call("DELETE", target, deletion, 200)
+			check("delete", i == 0)
+		}
+		for i := range 2 {
+			owner.call("POST", target+"/restore", nil, 200)
+			check("restore", i == 0)
+		}
+		owner.call("POST", conditionalReports, obj{"source_id": "clock", "title": "stale", "expected_updated_at": deletion["expected_updated_at"]}, 409)
+		check("conflict", false)
+	}
+}
+
+// Detail must be the matching row of a stable list, including empty discussions,
+// nested replies, tied timestamps and hidden rows, without reading other teams.
+func TestReportDetailMatchesList(t *testing.T) {
+	type obj = map[string]any
+	repo, svc := identityFixture(t)
+	h := NewWithConfig(repo, Config{Identity: svc, BootstrapToken: testBootstrapToken})
+	owner := &authClient{t: t, h: h}
+	owner.call("POST", "/api/v1/auth/bootstrap", obj{"email": "viewer@example.test", "password": "synthetic-list-owner", "name": "Viewer", "team_name": "Reports"}, 201)
+	const root = "/api/v1/reports"
+	var first, hidden string
+	for index, source := range []string{"blank", "single", "thread", "hidden"} {
+		r := owner.call("POST", root, obj{"source_id": source, "title": source}, 200)
+		id := r["id"].(string)
+		path := root + "/" + id
+		parent := ""
+		for i := range index {
+			c := owner.call("POST", path+"/comments", obj{"body": "Synthetic reply", "parent_id": parent}, 201)
+			if i == 0 {
+				parent = c["id"].(string)
+			}
+		}
+		switch source {
+		case "blank":
+			first = id
+		case "thread":
+			if _, err := repo.Pool().Exec(t.Context(), `UPDATE comments SET created_at='2026-01-01 10:11:12.345678+00' WHERE report_id=$1`, id); err != nil {
+				t.Fatal(err)
+			}
+		case "hidden":
+			hidden = id
+			owner.call("DELETE", path+"/comments/"+parent, nil, 200)
+		}
+	}
+	rows := owner.call("GET", root, nil, 200)["items"].([]any)
+	if len(rows) != 4 {
+		t.Fatalf("got %d reports", len(rows))
+	}
+	for _, v := range rows {
+		id := v.(obj)["id"].(string)
+		detail := owner.call("GET", root+"/"+id, nil, 200)
+		if !reflect.DeepEqual(v, detail) {
+			t.Fatalf("different detail and list: %#v, %#v", v, detail)
+		}
+	}
+	if _, err := repo.Detail(t.Context(), "unrelated-team", first); err != store.ErrNotFound {
+		t.Fatal("cross-team report accessible", err)
+	}
+	v := owner.call("GET", root+"/"+hidden, nil, 200)
+	owner.call("DELETE", root+"/"+hidden, obj{"expected_updated_at": v["updated_at"]}, 200)
+	owner.call("GET", root+"/"+hidden, nil, 404)
 }

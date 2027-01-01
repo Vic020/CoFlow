@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -110,6 +111,7 @@ type Repository interface {
 	List(context.Context, string) ([]Report, error)
 	Save(context.Context, Report) (Report, error)
 	Get(context.Context, string, string) (Report, error)
+	Detail(context.Context, string, string) (Report, error)
 	Comment(context.Context, string, Comment) (Comment, error)
 }
 type Memory struct {
@@ -152,16 +154,49 @@ func (m *Memory) persist() error {
 	}
 	return os.Rename(tmp, m.path)
 }
-func clone(r Report) Report {
-	b, _ := json.Marshal(r)
-	var out Report
-	_ = json.Unmarshal(b, &out)
-	return out
+func cloneTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := *t
+	return &v
 }
+
+// The store owns its snapshots. Strings and time values can be shared, but
+// callers may mutate any slice or pointer after either a read or a write.
+func clone(r Report) Report {
+	r.Condition = ReportCondition{}
+	r.DeletedAt = cloneTime(r.DeletedAt)
+	r.TodoIDs = slices.Clone(r.TodoIDs)
+	r.TodoMoves = slices.Clone(r.TodoMoves)
+	r.Domains = slices.Clone(r.Domains)
+	r.ClassificationInput = slices.Clone(r.ClassificationInput)
+	r.Links = slices.Clone(r.Links)
+	r.Mentions = slices.Clone(r.Mentions)
+	r.Comments = slices.Clone(r.Comments)
+	for i := range r.Comments {
+		r.Comments[i].DeletedAt = cloneTime(r.Comments[i].DeletedAt)
+	}
+	return r
+}
+
+func nextReportTime(previous, candidate time.Time) time.Time {
+	if !candidate.After(previous) {
+		return previous.Add(time.Microsecond)
+	}
+	return candidate
+}
+
 func (m *Memory) List(_ context.Context, team string) ([]Report, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := []Report{}
+	count := 0
+	for i := range m.reports {
+		if m.reports[i].TeamID == team {
+			count++
+		}
+	}
+	out := make([]Report, 0, count)
 	for _, r := range m.reports {
 		if r.TeamID == team {
 			out = append(out, clone(r))
@@ -180,26 +215,27 @@ func (m *Memory) Get(_ context.Context, team, id string) (Report, error) {
 	}
 	return Report{}, ErrNotFound
 }
+func (m *Memory) Detail(ctx context.Context, team, id string) (Report, error) {
+	return m.Get(ctx, team, id)
+}
 func (m *Memory) Save(_ context.Context, r Report) (Report, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	condition := r.Condition
-	r.Condition = ReportCondition{}
-	old := append([]Report(nil), m.reports...)
+	r.Comments = nil
+	r = clone(r)
 	for i, v := range m.reports {
 		if v.TeamID == r.TeamID && v.AuthorID == r.AuthorID && v.SourceID == r.SourceID {
 			if err := condition.Check(v); err != nil {
 				return Report{}, err
 			}
-			if !r.UpdatedAt.After(v.UpdatedAt) {
-				r.UpdatedAt = v.UpdatedAt.Add(time.Microsecond)
-			}
+			r.UpdatedAt = nextReportTime(v.UpdatedAt, r.UpdatedAt)
 			r.ID = v.ID
 			r.CreatedAt = v.CreatedAt
 			r.Comments = v.Comments
 			m.reports[i] = r
 			if err := m.persist(); err != nil {
-				m.reports = old
+				m.reports[i] = v
 				return Report{}, err
 			}
 			return clone(r), nil
@@ -209,6 +245,7 @@ func (m *Memory) Save(_ context.Context, r Report) (Report, error) {
 		return Report{}, err
 	}
 	r.Comments = []Comment{}
+	old := m.reports
 	m.reports = append(m.reports, r)
 	if err := m.persist(); err != nil {
 		m.reports = old
@@ -221,8 +258,10 @@ func (m *Memory) Comment(_ context.Context, team string, c Comment) (Comment, er
 	defer m.mu.Unlock()
 	for i, r := range m.reports {
 		if r.ID == c.ReportID && r.TeamID == team {
-			m.reports[i].Comments = append(append([]Comment{}, r.Comments...), c)
-			m.reports[i].UpdatedAt = c.CreatedAt
+			stored := c
+			stored.DeletedAt = cloneTime(c.DeletedAt)
+			m.reports[i].Comments = append(r.Comments, stored)
+			m.reports[i].UpdatedAt = nextReportTime(r.UpdatedAt, c.CreatedAt)
 			if err := m.persist(); err != nil {
 				m.reports[i] = r
 				return Comment{}, err

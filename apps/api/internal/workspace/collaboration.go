@@ -117,6 +117,16 @@ func (s *Service) Collaborations(ctx context.Context, p identity.Principal) ([]C
 	}
 	return out, updates.Err()
 }
+
+// Transaction start and event times can precede a concurrent report edit.
+// Advance from the revision locked by UPDATE, even for a late event.
+func touchReport(ctx context.Context, tx pgx.Tx, team, id string, at *time.Time) error {
+	_, err := tx.Exec(ctx, `UPDATE reports SET updated_at=GREATEST(
+		COALESCE($3::timestamptz, now()), updated_at + interval '1 microsecond')
+		WHERE team_id=$1 AND id=$2`, team, id, at)
+	return err
+}
+
 func (s *Service) CreateCollaboration(ctx context.Context, p identity.Principal, v Collaboration) (Collaboration, error) {
 	v.Title = strings.TrimSpace(v.Title)
 	v.Body = strings.TrimSpace(v.Body)
@@ -147,7 +157,7 @@ func (s *Service) CreateCollaboration(ctx context.Context, p identity.Principal,
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE reports SET updated_at=$3 WHERE team_id=$1 AND id=$2`, p.TeamID, v.ReportID, v.CreatedAt); err != nil {
+		if err = touchReport(ctx, tx, p.TeamID, v.ReportID, &v.CreatedAt); err != nil {
 			return err
 		}
 		return notify(ctx, tx, p, []string{v.AssigneeID}, v.ReportID, v.ID, "collaboration", v.Title, eventDetail{action: "collaboration-create"})
@@ -185,7 +195,7 @@ func (s *Service) UpdateCollaboration(ctx context.Context, p identity.Principal,
 		if _, err = tx.Exec(ctx, `INSERT INTO collaboration_updates(id,request_id,actor_id,status,body) VALUES($1,$2,$3,$4,$5)`, store.ID(), id, p.UserID, status, body); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE reports SET updated_at=now() WHERE team_id=$1 AND id=$2`, p.TeamID, v.ReportID); err != nil {
+		if err = touchReport(ctx, tx, p.TeamID, v.ReportID, nil); err != nil {
 			return err
 		}
 		return notify(ctx, tx, p, []string{v.AuthorID, v.AssigneeID}, v.ReportID, id, "collaboration", v.Title, eventDetail{action: "collaboration-" + status})
@@ -223,7 +233,7 @@ func (s *Service) Comment(ctx context.Context, p identity.Principal, c store.Com
 		if _, err = tx.Exec(ctx, `INSERT INTO comments(id,report_id,author_id,body,created_at,parent_id) VALUES($1,$2,$3,$4,$5,$6)`, c.ID, c.ReportID, p.UserID, c.Body, c.CreatedAt, c.ParentID); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE reports SET updated_at=$3 WHERE team_id=$1 AND id=$2`, p.TeamID, c.ReportID, c.CreatedAt); err != nil {
+		if err = touchReport(ctx, tx, p.TeamID, c.ReportID, &c.CreatedAt); err != nil {
 			return err
 		}
 		ids := append([]string{author}, mentions...)

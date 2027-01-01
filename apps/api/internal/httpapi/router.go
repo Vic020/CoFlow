@@ -133,18 +133,12 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 			fail(c, err)
 			return
 		}
-		out := []store.Report{}
+		project, domain, member, agent := c.Query("project"), c.Query("domain"), c.Query("member"), c.Query("agent")
+		out := rows[:0]
 		for _, v := range rows {
-			if p := c.Query("project"); p != "" && v.ProjectID != p {
-				continue
-			}
-			if p := c.Query("domain"); p != "" && v.Domain != p && !contains(v.Domains, p) {
-				continue
-			}
-			if p := c.Query("member"); p != "" && v.AuthorID != p {
-				continue
-			}
-			if p := c.Query("agent"); p != "" && v.Agent != p {
+			if project != "" && v.ProjectID != project ||
+				domain != "" && v.Domain != domain && !contains(v.Domains, domain) ||
+				member != "" && v.AuthorID != member || agent != "" && v.Agent != agent {
 				continue
 			}
 			v.TodoIDs = todoMap[v.ID]
@@ -153,25 +147,12 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 		c.JSON(200, gin.H{"items": out})
 	})
 	protected.GET("/api/v1/reports/:id", requireScope("reports:read"), func(c *gin.Context) {
-		rows, err := repo.List(c.Request.Context(), principal(c).TeamID)
-		if err != nil {
-			fail(c, err)
-			return
+		ctx, p := c.Request.Context(), principal(c)
+		report, err := repo.Detail(ctx, p.TeamID, c.Param("id"))
+		if err == nil && ws != nil {
+			report.TodoIDs, err = ws.ReportTodoIDs(ctx, p, report.ID)
 		}
-		for _, r := range rows {
-			if r.ID == c.Param("id") {
-				if ws != nil {
-					r.TodoIDs, err = ws.ReportTodoIDs(c.Request.Context(), principal(c), r.ID)
-					if err != nil {
-						fail(c, err)
-						return
-					}
-				}
-				c.JSON(200, r)
-				return
-			}
-		}
-		fail(c, store.ErrNotFound)
+		respond(c, 200, report, err)
 	})
 	// A separate route keeps older servers from silently ignoring a write condition.
 	const conditionalReportsPath = "/api/v1/reports/conditional"
@@ -203,11 +184,7 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 		} else {
 			row, err = ws.SaveReport(c.Request.Context(), principal(c), v)
 		}
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, row)
+		respond(c, 200, row, err)
 	}
 	protected.POST("/api/v1/reports", requireScope("reports:write"), submitReport)
 	protected.POST(conditionalReportsPath, requireScope("reports:write"), submitReport)
@@ -257,11 +234,7 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 		} else {
 			row, err = ws.EditReport(c.Request.Context(), principal(c), c.Param("id"), input.Report, input.ExpectedUpdatedAt)
 		}
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, row)
+		respond(c, 200, row, err)
 	})
 	protected.PATCH("/api/v1/reports/:id", requireScope("reports:write"), func(c *gin.Context) {
 		v, err := repo.Get(c.Request.Context(), principal(c).TeamID, c.Param("id"))
@@ -292,11 +265,7 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 		} else {
 			v, err = ws.Status(c.Request.Context(), principal(c), v.ID, v.Status)
 		}
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, err)
 	})
 	protected.POST("/api/v1/reports/:id/comments", requireScope("comments:write"), func(c *gin.Context) {
 		var input struct {
@@ -324,11 +293,7 @@ func NewWithConfig(repo store.Repository, cfg Config) *gin.Engine {
 		} else {
 			v, err = ws.Comment(c.Request.Context(), principal(c), comment, input.Mentions)
 		}
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(201, v)
+		respond(c, 201, v, err)
 	})
 	return r
 }
@@ -456,6 +421,17 @@ func validateWith(v store.Report, projects []store.Project, domains []string, me
 	}
 	return ""
 }
+
+// respond writes exactly one terminal JSON response. Keep authorization,
+// decoding and special error handling in the route that owns them.
+func respond(c *gin.Context, status int, value any, err error) {
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(status, value)
+}
+
 func fail(c *gin.Context, err error) {
 	var authErr *identity.Error
 	if errors.As(err, &authErr) {

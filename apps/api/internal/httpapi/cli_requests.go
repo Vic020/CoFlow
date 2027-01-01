@@ -258,20 +258,12 @@ func registerCLIRequests(r *gin.RouterGroup, s *identity.Service) {
 		if err == nil {
 			err = tx.Commit(ctx)
 		}
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(201, v)
+		respond(c, 201, v, err)
 	})
 	g.GET("/:id", tokenOnly, func(c *gin.Context) {
 		p := principal(c)
 		v, err := receipt(s.Pool.QueryRow(c.Request.Context(), `SELECT `+receiptFields+` FROM cli_requests WHERE id=$1 AND team_id=$2 AND user_id=$3 AND token_id=$4 AND created_at>now()-interval '30 days'`, c.Param("id"), p.TeamID, p.UserID, p.TokenID))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, err)
 	})
 	g.POST("/:id/reject", sessionOnly, func(c *gin.Context) {
 		var d cliDraft

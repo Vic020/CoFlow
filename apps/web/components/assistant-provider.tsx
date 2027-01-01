@@ -15,6 +15,7 @@ import { useAuth } from "./auth-gate";
 import { useI18n } from "./i18n-provider";
 import {
   activeTask,
+  compareTaskTimes,
   taskPath,
   watchTask,
   type AssistantTask,
@@ -448,7 +449,7 @@ function AssistantScope({ children }: { children: ReactNode }) {
           run?.pending &&
           (activeTask(run) ||
             c.unanswered?.request_id === run.id ||
-            Date.parse(run.updated_at) >= Date.parse(c.updated_at))
+            compareTaskTimes(run.updated_at, c.updated_at) >= 0)
         )
           c.unanswered = run.pending;
       }

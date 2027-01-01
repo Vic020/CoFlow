@@ -2,10 +2,10 @@ package assistant
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"io"
 	"net"
-	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -47,22 +47,25 @@ func readProviderStream(r io.Reader, protocol, key string, emit func(string)) ([
 	limited := &io.LimitedReader{R: r, N: maxBytes + 1}
 	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
-	data := ""
-	text := ""
-	reasoningText := ""
-	calls := map[int]map[string]any{}
+	var data []byte
+	var text, reasoningText strings.Builder
+	// Providers interleave fragments for up to eight indexed calls. Assemble
+	// each field once, then emit the final calls in index order.
+	type streamCall struct{ id, name, arguments strings.Builder }
+	var calls [8]*streamCall
+	callCount := 0
 	finish := ""
 	var usage any
 	var response map[string]any
 	done := false
 	send, flush := redactedStream(key, emit)
-	process := func(raw string) error {
-		if strings.TrimSpace(raw) == "[DONE]" {
+	process := func(raw []byte) error {
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("[DONE]")) {
 			done = true
 			return nil
 		}
 		var event map[string]any
-		if json.Unmarshal([]byte(raw), &event) != nil {
+		if json.Unmarshal(raw, &event) != nil {
 			return invalid("模型流格式无效")
 		}
 		if protocol == "responses" && event["type"] == "response.incomplete" {
@@ -103,27 +106,33 @@ func readProviderStream(r io.Reader, protocol, key string, emit func(string)) ([
 				finish = f
 			}
 			delta, _ := c["delta"].(map[string]any)
-			reasoningText += str(delta, "reasoning_content")
+			reasoningText.WriteString(str(delta, "reasoning_content"))
 			part := str(delta, "content")
-			text += part
+			text.WriteString(part)
 			send(part)
 			for _, v := range array(delta, "tool_calls") {
 				x, _ := v.(map[string]any)
 				index, _ := x["index"].(float64)
 				i := int(index)
-				if i < 0 || i >= 8 {
+				if i < 0 || i >= len(calls) {
 					return invalid("模型工具请求过多")
 				}
 				if calls[i] == nil {
-					calls[i] = map[string]any{"id": "", "type": "function", "function": map[string]any{"name": "", "arguments": ""}}
+					calls[i] = &streamCall{}
+					callCount++
 				}
 				t := calls[i]
-				t["id"] = str(t, "id") + str(x, "id")
+				t.id.WriteString(str(x, "id"))
 				f, _ := x["function"].(map[string]any)
-				target := t["function"].(map[string]any)
-				target["name"] = str(target, "name") + str(f, "name")
-				target["arguments"] = str(target, "arguments") + str(f, "arguments")
-				if len(str(target, "arguments")) > toolArgumentLimit(str(target, "name")) {
+				t.name.WriteString(str(f, "name"))
+				t.arguments.WriteString(str(f, "arguments"))
+				// The provider can send arguments before the complete name.
+				// Only a prefix of propose_context can still qualify for 64 KiB.
+				name := t.name.String()
+				if strings.HasPrefix("propose_context", name) {
+					name = "propose_context"
+				}
+				if t.arguments.Len() > toolArgumentLimit(name) {
 					return invalid(toolArgumentsTooLarge)
 				}
 			}
@@ -131,21 +140,22 @@ func readProviderStream(r io.Reader, protocol, key string, emit func(string)) ([
 		return nil
 	}
 	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "data:") {
-			data += strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " ") + "\n"
+		line := scanner.Bytes()
+		if chunk, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+			data = append(data, bytes.TrimPrefix(chunk, []byte(" "))...)
+			data = append(data, '\n')
 		}
-		if line == "" && data != "" {
+		if len(line) == 0 && len(data) != 0 {
 			if e := process(data); e != nil {
 				return nil, e
 			}
-			data = ""
+			data = data[:0]
 			if done {
 				break
 			}
 		}
 	}
-	if !done && data != "" {
+	if !done && len(data) != 0 {
 		if e := process(data); e != nil {
 			return nil, e
 		}
@@ -161,10 +171,16 @@ func readProviderStream(r io.Reader, protocol, key string, emit func(string)) ([
 	if limited.N == 0 {
 		return nil, invalid("模型回复过长")
 	}
+	// A missing or incomplete name never earns the higher final limit.
+	for _, call := range calls {
+		if call != nil && call.arguments.Len() > toolArgumentLimit(call.name.String()) {
+			return nil, invalid(toolArgumentsTooLarge)
+		}
+	}
 	if finish == "length" {
 		done = true
 	}
-	if !done && !(protocol != "responses" && finish == "stop" && len(calls) == 0 && text != "") {
+	if !done && !(protocol != "responses" && finish == "stop" && callCount == 0 && text.Len() != 0) {
 		return nil, invalid("模型流已中断，请重试同一请求")
 	}
 	flush()
@@ -179,18 +195,18 @@ func readProviderStream(r io.Reader, protocol, key string, emit func(string)) ([
 	if finish == "" || finish == "content_filter" {
 		return nil, invalid("模型回复未完成")
 	}
-	items := []any{}
-	indexes := []int{}
-	for i := range calls {
-		indexes = append(indexes, i)
+	items := make([]any, 0, callCount)
+	for _, call := range calls {
+		if call != nil {
+			items = append(items, map[string]any{
+				"id": call.id.String(), "type": "function",
+				"function": map[string]any{"name": call.name.String(), "arguments": call.arguments.String()},
+			})
+		}
 	}
-	sort.Ints(indexes)
-	for _, i := range indexes {
-		items = append(items, calls[i])
-	}
-	message := map[string]any{"role": "assistant", "content": text, "tool_calls": items}
-	if reasoningText != "" {
-		message["reasoning_content"] = reasoningText
+	message := map[string]any{"role": "assistant", "content": text.String(), "tool_calls": items}
+	if reasoningText.Len() != 0 {
+		message["reasoning_content"] = reasoningText.String()
 	}
 	raw, err := json.Marshal(map[string]any{"usage": usage, "choices": []any{map[string]any{"finish_reason": finish, "message": message}}})
 	if finish == "length" {

@@ -563,7 +563,7 @@ func TestContextOneClickCommitsProposalWithoutExtraNarrationRound(t *testing.T) 
 		entry := owner.call("POST", "/api/v1/todos", map[string]any{"title": fmt.Sprintf("Synthetic evidence %d", i), "column_id": "backlog", "source_id": store.ID(), "operation_id": store.ID()}, 200)
 		ids = append(ids, entry["id"].(string))
 	}
-	for _, proposalRound := range []int{5, 10} {
+	for proposalRound := 2; proposalRound <= len(ids)+1; proposalRound++ {
 		calls := 0
 		client := &http.Client{Transport: modelTransport(func(r *http.Request) (*http.Response, error) {
 			calls++

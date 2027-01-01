@@ -1,6 +1,8 @@
 mod actions;
 mod auth;
 mod client;
+#[cfg(test)]
+mod command_tests;
 mod permissions;
 mod settings;
 mod skill_update;
@@ -9,6 +11,7 @@ mod update;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     env,
     io::{self, Read},
@@ -75,10 +78,11 @@ impl From<io::Error> for Failure {
     }
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Command {
     usage: String,
     description: String,
-    details: String,
+    details: Option<String>,
     effect: String,
     scopes: Vec<String>,
     flags: Vec<String>,
@@ -95,6 +99,25 @@ struct Command {
     requires: Vec<String>,
 }
 impl Command {
+    fn details(&self) -> Cow<'_, str> {
+        const REVIEW: &str = "Print a review request with --prepare. Open Agent credentials in CoFlow, paste the request and confirm it with your browser login.";
+        match &self.details {
+            Some(text) => Cow::Borrowed(text),
+            None if !self.browser => Cow::Borrowed(""),
+            None if self.flags.iter().any(|flag| flag == "--file") => Cow::Owned(format!(
+                "Use --file - to read the JSON object from stdin. {REVIEW}"
+            )),
+            None => Cow::Borrowed(REVIEW),
+        }
+    }
+
+    fn recovery(&self) -> Option<&str> {
+        match (self.recovery.as_deref(), self.method.as_deref(), self.path.as_deref()) {
+            (None, Some("POST"), Some("/milestones")) => Some("On conflict read the milestone and task revisions again. Retry uncertain operations with the same operation ID and unchanged input."),
+            (custom, ..) => custom,
+        }
+    }
+
     fn required(&self) -> &[String] {
         self.required.as_deref().unwrap_or(&self.flags)
     }
@@ -174,7 +197,7 @@ fn help(topic: &str, commands: &Commands, machine: bool) -> Result<()> {
     if machine {
         let entries: Vec<_> = entries.iter().map(|(name, command)| {
             let mut value = json!({"name":name,"usage":command.usage,"description":command.description,
-                "details":command.details,"effect":command.effect,"scopes":command.scopes,
+                "details":command.details(),"effect":command.effect,"scopes":command.scopes,
                 "parameters":command.flags(name).iter().map(|flag| json!({
                     "flag":flag,"required":command.required().iter().any(|req| req == flag),"type":"string"
                 })).collect::<Vec<_>>(),
@@ -184,7 +207,7 @@ fn help(topic: &str, commands: &Commands, machine: bool) -> Result<()> {
                 value["review_flags"]=json!(["--prepare","--submit"]);
             }
             if let Some(path) = &command.conditional_path { value["conditional_path"] = json!(path); }
-            if let Some(recovery) = &command.recovery { value["recovery"] = json!(recovery); }
+            if let Some(recovery) = command.recovery() { value["recovery"] = json!(recovery); }
             value
         }).collect();
         print(
@@ -206,7 +229,9 @@ fn help(topic: &str, commands: &Commands, machine: bool) -> Result<()> {
         for (name, command) in entries {
             println!(
                 "{}\n  {}\n  {}",
-                command.usage, command.description, command.details
+                command.usage,
+                command.description,
+                command.details()
             );
             let optional: Vec<_> = command
                 .flags(name)
@@ -225,7 +250,7 @@ fn help(topic: &str, commands: &Commands, machine: bool) -> Result<()> {
             if command.effect == "write" && (!command.browser || command.direct) {
                 println!("  This command changes saved CoFlow data.");
             }
-            if let Some(recovery) = &command.recovery {
+            if let Some(recovery) = command.recovery() {
                 println!("  {recovery}");
             }
         }
@@ -234,12 +259,13 @@ fn help(topic: &str, commands: &Commands, machine: bool) -> Result<()> {
 }
 fn parse_flags(name: &str, command: &Command, input: &[String]) -> Result<Args> {
     let mut args = Args::new();
+    let flags = command.flags(name);
     let mut iter = input.iter();
     while let Some(raw) = iter.next() {
         let (flag, inline) = raw
             .split_once('=')
             .map_or((raw.as_str(), None), |(f, v)| (f, Some(v)));
-        if !command.flags(name).contains(&flag) || args.contains_key(flag) {
+        if !flags.contains(&flag) || args.contains_key(flag) {
             return Err(Failure::new(
                 "INVALID_FLAG",
                 format!("\"{flag}\" is unknown or repeated."),

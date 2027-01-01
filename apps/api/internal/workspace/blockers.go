@@ -20,11 +20,50 @@ type TodoBlocker struct {
 	ResolvedAt      *time.Time `json:"resolved_at,omitempty"`
 }
 
-func blocked(b *TodoBoard, t Todo) bool {
-	for _, v := range t.Blockers {
+const maxTodoBlockers = 20
+
+// A check belongs to a single pass over an unchanged board. Up to one
+// task's worth of dependencies, skip allocating an index for the entire team.
+type blockerCheck struct {
+	board *TodoBoard
+	reads int
+	done  map[string]bool
+}
+
+func dependencyDone(t *Todo) bool {
+	return t != nil && !t.Archived && t.CompletedAt != nil
+}
+
+func (c *blockerCheck) resolved(id string) bool {
+	if c.done == nil {
+		if c.reads < maxTodoBlockers {
+			c.reads++
+			return dependencyDone(c.board.task(id))
+		}
+		tasks := c.board.Tasks
+		n := 0
+		for i := range tasks {
+			if dependencyDone(&tasks[i]) {
+				n++
+			}
+		}
+		c.done = make(map[string]bool, n)
+		// Match board.task's first match even for duplicate IDs.
+		for i := len(tasks) - 1; i >= 0; i-- {
+			if dependencyDone(&tasks[i]) {
+				c.done[tasks[i].ID] = true
+			} else {
+				delete(c.done, tasks[i].ID)
+			}
+		}
+	}
+	return c.done[id]
+}
+
+func (c *blockerCheck) blocked(blockers []TodoBlocker) bool {
+	for _, v := range blockers {
 		if v.TodoID != "" {
-			x := b.task(v.TodoID)
-			if x == nil || x.Archived || x.CompletedAt == nil {
+			if !c.resolved(v.TodoID) {
 				return true
 			}
 		} else if v.ResolvedAt == nil {
@@ -33,8 +72,14 @@ func blocked(b *TodoBoard, t Todo) bool {
 	}
 	return false
 }
+
+func blocked(b *TodoBoard, t Todo) bool {
+	check := blockerCheck{board: b}
+	return check.blocked(t.Blockers)
+}
+
 func validateBlockers(ctx context.Context, tx pgx.Tx, p identity.Principal, b *TodoBoard, t *Todo) error {
-	if len(t.Blockers) > 20 {
+	if len(t.Blockers) > maxTodoBlockers {
 		return identity.Invalid("最多 20 项阻塞")
 	}
 	seen := map[string]bool{}

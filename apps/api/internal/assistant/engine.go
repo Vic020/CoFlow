@@ -17,6 +17,9 @@ type message = map[string]any
 type evidenceWindow struct {
 	Groups [][]message
 	Notes  []string
+	// Groups are immutable after push. This cache stays out of checkpoints
+	// and is rebuilt from the restored groups on the next push.
+	encodedBytes int
 }
 
 func excerpt(s string, n int) string {
@@ -31,8 +34,18 @@ func excerpt(s string, n int) string {
 }
 func (w *evidenceWindow) push(group []message) bool {
 	w.Groups = append(w.Groups, group)
+	// A sole group must stay intact even when oversized. Defer the initial
+	// encoding until a second read actually requires a window decision.
+	if len(w.Groups) == 1 {
+		return false
+	}
+	if w.encodedBytes == 0 {
+		w.encodedBytes = len(mustJSON(w.Groups))
+	} else {
+		w.encodedBytes += 1 + len(mustJSON(group)) // separating comma and encoded group
+	}
 	trimmed := false
-	for len(w.Groups) > 1 && len(mustJSON(w.Groups)) > 64000 {
+	for len(w.Groups) > 1 && w.encodedBytes > 64000 {
 		for _, m := range w.Groups[0] {
 			if m["role"] != "tool" && m["type"] != "function_call_output" {
 				continue
@@ -40,6 +53,8 @@ func (w *evidenceWindow) push(group []message) bool {
 			text := str(m, "content") + str(m, "output")
 			w.Notes = append(w.Notes, excerpt(text, 320))
 		}
+		w.encodedBytes -= 1 + len(mustJSON(w.Groups[0]))
+		w.Groups[0] = nil
 		w.Groups = w.Groups[1:]
 		trimmed = true
 	}

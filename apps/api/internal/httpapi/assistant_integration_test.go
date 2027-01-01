@@ -119,43 +119,54 @@ func TestAssistantConfigIsolationAndConfirmation(t *testing.T) {
 	}
 }
 func TestAssistantReportDraftAndCancellation(t *testing.T) {
-	owner, _, _ := assistantFixture(t, "propose_report", map[string]any{"title": "Initial draft", "body": "Synthetic evidence only."})
-	config := configureAI(owner, "team")
-	replay := func(result map[string]any) map[string]any {
-		t.Helper()
-		turn := result["turn"].(map[string]any)
-		response := owner.call("POST", "/api/v1/assistant/chat", map[string]any{
-			"config_id": config, "request_id": turn["request_id"], "message": turn["user"],
-		}, 200)
-		return response["turn"].(map[string]any)["actions"].([]any)[0].(map[string]any)
-	}
-	result := proposal(owner, config)
-	aid := result["turn"].(map[string]any)["actions"].([]any)[0].(map[string]any)["id"].(string)
-	owner.call("PATCH", "/api/v1/assistant/actions/"+aid, map[string]any{"title": "Reviewed draft", "body": "Human-reviewed synthetic evidence."}, 200)
-	done := owner.call("POST", "/api/v1/assistant/actions/"+aid, map[string]any{"decision": "confirm"}, 200)
-	if done["state"] != "done" || done["result"].(map[string]any)["title"] != "Reviewed draft" {
-		t.Fatal("edited draft lost")
-	}
-	if a := replay(result); a["id"] != aid || a["state"] != "done" || a["title"] != "Reviewed draft" || a["available"] != true {
-		t.Fatal("replayed turn lost its reviewed delivery", a)
-	}
-	history := owner.call("GET", "/api/v1/assistant/conversations/"+result["conversation_id"].(string), nil, 200)
-	if history["turns"].([]any)[0].(map[string]any)["actions"].([]any)[0].(map[string]any)["title"] != "Reviewed draft" {
-		t.Fatal("draft edits lost after history read")
-	}
-	owner.call("PATCH", "/api/v1/assistant/actions/"+aid, map[string]any{"title": "overwrite", "body": "no"}, 409)
-	result = proposal(owner, config)
-	aid = result["turn"].(map[string]any)["actions"].([]any)[0].(map[string]any)["id"].(string)
-	owner.call("POST", "/api/v1/assistant/actions/"+aid, map[string]any{"decision": "cancel"}, 200)
-	if a := replay(result); a["id"] != aid || a["state"] != "cancelled" {
-		t.Fatal("replayed turn lost its cancellation", a)
-	}
-	v := owner.call("POST", "/api/v1/assistant/actions/"+aid, map[string]any{"decision": "confirm"}, 200)
-	if v["state"] != "cancelled" {
-		t.Fatal("cancelled action executed")
-	}
-	if len(owner.call("GET", "/api/v1/reports", nil, 200)["items"].([]any)) != 1 {
-		t.Fatal("cancelled report persisted")
+	type obj = map[string]any
+	for _, edit := range []bool{false, true} {
+		owner, _, _ := assistantFixture(t, "propose_report", obj{"title": "Initial draft", "body": "Synthetic evidence only."})
+		config := configureAI(owner, "team")
+		delivered := 0
+		for _, decision := range []string{"cancel", "confirm"} {
+			first := proposal(owner, config)
+			turn := first["turn"].(obj)
+			aid := turn["actions"].([]any)[0].(obj)["id"].(string)
+			path := "/api/v1/assistant/actions/" + aid
+			title := "Initial draft"
+			if edit {
+				title = "Reviewed draft"
+				owner.call("PATCH", path, obj{"title": title, "body": "Human-reviewed synthetic evidence."}, 200)
+			}
+			check := func(state string) {
+				t.Helper()
+				replay := owner.call("POST", "/api/v1/assistant/chat", obj{"config_id": config, "request_id": turn["request_id"], "message": turn["user"]}, 200)
+				history := owner.call("GET", "/api/v1/assistant/conversations/"+first["conversation_id"].(string), nil, 200)
+				for _, row := range []obj{replay["turn"].(obj), history["turns"].([]any)[0].(obj)} {
+					a := row["actions"].([]any)[0].(obj)
+					if a["id"] != aid || a["title"] != title || a["state"] != state || (state == "done" && a["available"] != true) {
+						t.Fatalf("edit=%t decision=%s want %s, got %v", edit, decision, state, a)
+					}
+				}
+			}
+			check("pending")
+			result := owner.call("POST", path, obj{"decision": decision}, 200)
+			state := "cancelled"
+			if decision == "confirm" {
+				state = "done"
+				delivered++
+				if result["result"].(obj)["title"] != title {
+					t.Fatal("draft edit lost")
+				}
+			}
+			if result["state"] != state {
+				t.Fatal("decision did not persist")
+			}
+			check(state)
+			owner.call("PATCH", path, obj{"title": "overwrite", "body": "no"}, 409)
+			if owner.call("POST", path, obj{"decision": "confirm"}, 200)["state"] != state {
+				t.Fatal("terminal action changed")
+			}
+			if len(owner.call("GET", "/api/v1/reports", nil, 200)["items"].([]any)) != delivered {
+				t.Fatal("missing or duplicate report")
+			}
+		}
 	}
 }
 func TestAssistantScheduleConflict(t *testing.T) {

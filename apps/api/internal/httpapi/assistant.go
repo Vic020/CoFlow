@@ -50,50 +50,30 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, err := s.SubmitTask(c.Request.Context(), principal(c), session(c), in)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(202, v)
+		respond(c, 202, v, err)
 	})
 	g.GET("/runs", func(c *gin.Context) {
 		v, err := s.Tasks(c.Request.Context(), principal(c), session(c), "")
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, err)
 	})
 	g.GET("/runs/:id", func(c *gin.Context) {
 		v, err := s.Task(c.Request.Context(), principal(c), session(c), c.Param("id"))
 		if err == nil && c.Query("pending") == "1" {
 			err = s.AttachPending(c.Request.Context(), principal(c), session(c), &v)
 		}
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, err)
 	})
 	control := func(action string) gin.HandlerFunc {
 		return func(c *gin.Context) {
 			v, err := s.ControlTask(c.Request.Context(), principal(c), session(c), c.Param("id"), action)
-			if err != nil {
-				fail(c, err)
-				return
-			}
-			c.JSON(200, v)
+			respond(c, 200, v, err)
 		}
 	}
 	g.POST("/runs/:id/stop", control("stop"))
 	g.POST("/runs/:id/resume", aiLimit, control("resume"))
 	g.GET("/behavior", func(c *gin.Context) {
 		v, err := s.Behavior(c.Request.Context(), principal(c))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, err)
 	})
 	g.PATCH("/behavior", func(c *gin.Context) {
 		var v assistant.Behavior
@@ -101,19 +81,11 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		out, err := s.SaveBehavior(c.Request.Context(), principal(c), v)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, out)
+		respond(c, 200, out, err)
 	})
 	g.GET("/conversations/:id/share", func(c *gin.Context) {
 		id, err := s.ConversationShareID(c.Request.Context(), principal(c), c.Param("id"))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"id": id})
+		respond(c, 200, gin.H{"id": id}, err)
 	})
 	g.POST("/conversations/:id/share", func(c *gin.Context) {
 		var in struct {
@@ -123,11 +95,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, err := s.ShareConversation(c.Request.Context(), principal(c), c.Param("id"), in.Revision)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(201, v)
+		respond(c, 201, v, err)
 	})
 	g.DELETE("/conversations/:id/share", func(c *gin.Context) {
 		if err := s.RevokeConversationShare(c.Request.Context(), principal(c), c.Param("id")); err != nil {
@@ -138,11 +106,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 	})
 	g.GET("/shares/:id", func(c *gin.Context) {
 		v, err := s.SharedConversation(c.Request.Context(), principal(c), c.Param("id"))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, err)
 	})
 	g.GET("/context-plan", func(c *gin.Context) {
 		offset, err := strconv.Atoi(c.DefaultQuery("offset", "0"))
@@ -180,11 +144,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 	})
 	g.GET("/web-configs", func(c *gin.Context) {
 		items, e := s.WebConfigs(c.Request.Context(), principal(c))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": items, "configured": cfg.AIEncryptionKey != ""})
+		respond(c, 200, gin.H{"items": items, "configured": cfg.AIEncryptionKey != ""}, e)
 	})
 	g.POST("/web-configs/verify", aiLimit, func(c *gin.Context) {
 		var in assistant.WebConfigInput
@@ -192,11 +152,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.VerifyWebConfig(c.Request.Context(), principal(c), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	saveWeb := func(c *gin.Context) {
 		var in assistant.WebConfigInput
@@ -204,11 +160,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.SaveWebConfig(c.Request.Context(), principal(c), c.Param("id"), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	}
 	g.POST("/web-configs", saveWeb)
 	g.PUT("/web-configs/:id", saveWeb)
@@ -231,11 +183,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.Models(c.Request.Context(), principal(c), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	registerActivityDigest(g, s, aiLimit)
 	if cfg.AIWorkerContext != nil {
@@ -245,11 +193,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 	}
 	g.GET("/jobs", func(c *gin.Context) {
 		v, e := s.Jobs(c.Request.Context(), principal(c))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, e)
 	})
 	g.GET("/jobs/preview", func(c *gin.Context) {
 		var days []int
@@ -262,11 +206,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			days = append(days, d)
 		}
 		v, e := assistant.NextRun(time.Now(), c.Query("timezone"), c.Query("local_time"), days)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"next_run_at": v})
+		respond(c, 200, gin.H{"next_run_at": v}, e)
 	})
 	g.POST("/jobs", func(c *gin.Context) {
 		var in assistant.Job
@@ -274,11 +214,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.SaveJob(c.Request.Context(), principal(c), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.PATCH("/jobs/:id", func(c *gin.Context) {
 		var in struct {
@@ -288,28 +224,16 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.PauseJob(c.Request.Context(), principal(c), c.Param("id"), in.Revision)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.GET("/jobs/:id/runs", func(c *gin.Context) {
 		v, e := s.JobRuns(c.Request.Context(), principal(c), c.Param("id"))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, e)
 	})
 	registerMCPOAuth(g, s, session)
 	g.GET("/mcp", func(c *gin.Context) {
 		v, e := s.MCPConnections(c.Request.Context(), principal(c))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, e)
 	})
 	g.POST("/mcp", func(c *gin.Context) {
 		var in assistant.MCPConnection
@@ -317,21 +241,13 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.SaveMCP(c.Request.Context(), principal(c), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.POST("/mcp/:id/verify", aiLimit, func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 24*time.Second)
 		defer cancel()
 		v, e := s.VerifyMCP(ctx, principal(c), c.Param("id"))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.POST("/mcp/:id/approve", func(c *gin.Context) {
 		var in struct {
@@ -342,11 +258,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.ApproveMCP(c.Request.Context(), principal(c), c.Param("id"), in.Revision, in.Names)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.GET("/configs", func(c *gin.Context) {
 		v, e := s.Configs(c.Request.Context(), principal(c))
@@ -355,11 +267,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		selected, e := s.Preference(c.Request.Context(), principal(c))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": v, "configured": cfg.AIEncryptionKey != "", "selected_config_id": selected})
+		respond(c, 200, gin.H{"items": v, "configured": cfg.AIEncryptionKey != "", "selected_config_id": selected}, e)
 	})
 	save := func(c *gin.Context) {
 		var in assistant.ConfigInput
@@ -367,11 +275,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.SaveConfig(c.Request.Context(), principal(c), c.Param("id"), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	}
 	g.POST("/configs/verify", aiLimit, func(c *gin.Context) {
 		var in assistant.ConfigInput
@@ -379,22 +283,14 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.VerifyConfigDraft(c.Request.Context(), principal(c), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.POST("/configs", save)
 	g.PUT("/configs/:id", save)
 	g.GET("/configs/:id/budget", func(c *gin.Context) {
 		c.Header("Cache-Control", "private, no-store")
 		v, err := s.TeamBudget(c.Request.Context(), principal(c), c.Param("id"))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, err)
 	})
 	g.PUT("/configs/:id/budget", func(c *gin.Context) {
 		var in assistant.BudgetInput
@@ -402,11 +298,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, err := s.SaveTeamBudget(c.Request.Context(), principal(c), c.Param("id"), in)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, err)
 	})
 	g.DELETE("/configs/:id", func(c *gin.Context) {
 		var in struct {
@@ -423,11 +315,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 	})
 	g.POST("/configs/:id/verify", aiLimit, func(c *gin.Context) {
 		v, e := s.VerifyConfig(c.Request.Context(), principal(c), c.Param("id"))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.POST("/conversations", aiLimit, func(c *gin.Context) {
 		var in assistant.ChatInput
@@ -435,28 +323,16 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.BeginConversation(c.Request.Context(), principal(c), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.GET("/conversations", func(c *gin.Context) {
 		limit, _ := strconv.Atoi(c.Query("limit"))
 		v, e := s.History(c.Request.Context(), principal(c), assistant.HistoryQuery{Q: c.Query("q"), State: c.Query("state"), Cursor: c.Query("cursor"), Limit: limit})
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.GET("/conversations/:id", func(c *gin.Context) {
 		v, e := s.SessionConversation(c.Request.Context(), principal(c), session(c), c.Param("id"))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.PATCH("/conversations/:id", func(c *gin.Context) {
 		var in struct {
@@ -475,11 +351,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 	})
 	g.GET("/templates", func(c *gin.Context) {
 		v, e := s.Templates(c.Request.Context(), principal(c))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, e)
 	})
 	g.POST("/templates", func(c *gin.Context) {
 		var in assistant.Template
@@ -487,11 +359,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.SaveTemplate(c.Request.Context(), principal(c), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.PATCH("/preference", func(c *gin.Context) {
 		var in struct {
@@ -515,11 +383,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.EditDraft(c.Request.Context(), principal(c), c.Param("id"), in.Title, in.Body)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.POST("/chat", aiLimit, func(c *gin.Context) {
 		var in assistant.ChatInput
@@ -590,19 +454,11 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			}
 			return
 		}
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	g.GET("/approvals", func(c *gin.Context) {
 		items, err := s.Approvals(c.Request.Context(), principal(c))
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"items": items})
+		respond(c, 200, gin.H{"items": items}, err)
 	})
 	g.DELETE("/approvals", func(c *gin.Context) {
 		var in assistant.Approval
@@ -623,11 +479,7 @@ func registerAssistant(r *gin.RouterGroup, cfg Config, ws *workspace.Service, re
 			return
 		}
 		v, e := s.Confirm(c.Request.Context(), principal(c), c.Param("id"), in.Decision)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 }
 

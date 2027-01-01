@@ -90,7 +90,7 @@ To publish progress with an authorized credential, prepare a JSON object such as
 }
 ```
 
-Use the same `source_id` for a correction or a retry of that report. Assign a fresh one for a distinct update. For Todo, Calendar and Context changes, read the current record and pass the required revision and operation ID shown in the command help. Keep the same payload and operation ID when retrying an uncertain write. A conflict means something changed in CoFlow. Read the new state, reconcile the differences and submit a revised request. Commands that accept `--file` also accept `--file -` to read a JSON object from standard input.
+Use the same `source_id` for a correction or a retry of that report. For a conditional correction, copy the reviewed `updated_at` exactly into `expected_updated_at`. On 409, run `coflow report show --id REPORT_ID` again and reconcile the change, including any new discussion. Assign a fresh one for a distinct update. For Todo, Calendar and Context changes, read the current record and pass the required revision and operation ID shown in the command help. Keep the same payload and operation ID when retrying an uncertain write. A conflict means something changed in CoFlow. Read the new state, reconcile the differences and submit a revised request. Commands that accept `--file` also accept `--file -` to read a JSON object from standard input.
 
 ## Recurring work and milestones
 

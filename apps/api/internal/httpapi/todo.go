@@ -20,19 +20,11 @@ func todoRead(c *gin.Context) {
 func registerTodos(r *gin.RouterGroup, s *workspace.Service) {
 	r.GET("/api/v1/todo-completions", todoRead, func(c *gin.Context) {
 		v, e := s.TodoCompletions(c.Request.Context(), principal(c))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": v})
+		respond(c, 200, gin.H{"items": v}, e)
 	})
 	r.GET("/api/v1/todo-board", todoRead, func(c *gin.Context) {
 		v, e := s.TodoBoard(c.Request.Context(), principal(c))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	r.GET("/api/v1/todos", todoRead, func(c *gin.Context) {
 		xs, e := s.Todos(c.Request.Context(), principal(c))
@@ -123,11 +115,7 @@ func registerTodos(r *gin.RouterGroup, s *workspace.Service) {
 	})
 	r.GET("/api/v1/todos/:id", todoRead, func(c *gin.Context) {
 		v, e := s.GetTodo(c.Request.Context(), principal(c), c.Param("id"))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	r.POST("/api/v1/todo-schedules/batch", sessionOnly, func(c *gin.Context) {
 		var in workspace.TodoScheduleBatch
@@ -135,11 +123,7 @@ func registerTodos(r *gin.RouterGroup, s *workspace.Service) {
 			return
 		}
 		out, err := s.ChangeTodoSchedules(c.Request.Context(), principal(c), in)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, gin.H{"items": out})
+		respond(c, 200, gin.H{"items": out}, err)
 	})
 	change := func(c *gin.Context) {
 		var in workspace.TodoInput
@@ -157,11 +141,7 @@ func registerTodos(r *gin.RouterGroup, s *workspace.Service) {
 			return
 		}
 		v, e := s.ChangeTodo(c.Request.Context(), p, c.Param("id"), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	}
 	r.POST("/api/v1/todos", todoRead, change)
 	r.PATCH("/api/v1/todos/:id", todoRead, change)
@@ -171,11 +151,7 @@ func registerTodos(r *gin.RouterGroup, s *workspace.Service) {
 			return
 		}
 		v, e := s.ChangeTodoColumn(c.Request.Context(), principal(c), c.Param("id"), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	}
 	r.POST("/api/v1/todo-columns", todoRead, column)
 	r.PATCH("/api/v1/todo-columns/:id", todoRead, column)
@@ -189,10 +165,6 @@ func registerTodos(r *gin.RouterGroup, s *workspace.Service) {
 			return
 		}
 		v, e := s.TransferCollaboration(c.Request.Context(), principal(c), c.Param("id"), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 }

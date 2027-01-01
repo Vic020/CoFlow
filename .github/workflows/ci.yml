@@ -50,6 +50,7 @@ jobs:
       - run: npm run docs:check
       - run: node --test scripts/ci-scope.test.mjs
       - run: npm run test:release
+      - run: node --test scripts/web-properties.test.mjs
       - run: npm run test:images
       - run: node --test scripts/install-cli.test.mjs
       - run: npm run test:local-team

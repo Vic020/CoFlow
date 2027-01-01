@@ -198,6 +198,24 @@ func TestActivityProjectHistoryAndFollowedTask(t *testing.T) {
 	if len(feed()) != 0 || reader.call("GET", taskPath+"/follow", nil, 200)["following"] != false {
 		t.Fatal("task remained followed")
 	}
+	// A task in A has two past events. Switching project and task stars
+	// must refresh immediately, including overlaps and repeated settings.
+	paths := []string{"/api/v1/activity/follows/project/" + a, "/api/v1/activity/follows/project/" + b, followPath}
+	for mask := range 1 << len(paths) {
+		for bit, path := range paths {
+			reader.call("PUT", path, map[string]any{"following": mask&(1<<bit) != 0}, 200)
+		}
+		want := 0
+		if mask&5 != 0 {
+			want = 2
+		}
+		got := feed()
+		if len(got) != want {
+			t.Fatalf("stars=%03b: got %d events, want %d", mask, len(got), want)
+		}
+	}
+	reader.call("PUT", followPath, map[string]any{"following": false}, 200)
+	reader.call("PUT", paths[1], map[string]any{"following": false}, 200)
 	reader.call("PUT", "/api/v1/activity/follows/project/"+a, map[string]any{"following": true}, 200)
 	owner.call("PATCH", taskPath, map[string]any{"action": "edit", "project_id": b, "expected_revision": edit["revision"], "operation_id": store.ID()}, 200)
 	got := feed()

@@ -33,19 +33,11 @@ func registerCalendar(r *gin.RouterGroup, s *workspace.Service, repo store.Repos
 	})
 	r.GET("/api/v1/milestones/links", func(c *gin.Context) {
 		items, e := s.MilestoneLinks(c.Request.Context(), principal(c), c.Query("project"), c.Query("kind"), c.Query("id"))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, gin.H{"items": items})
+		respond(c, 200, gin.H{"items": items}, e)
 	})
 	r.GET("/api/v1/milestones/options", func(c *gin.Context) {
 		v, e := s.MilestoneOptions(c.Request.Context(), principal(c), c.Query("project"))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	r.POST("/api/v1/milestones", func(c *gin.Context) {
 		var in struct {
@@ -74,11 +66,7 @@ func registerCalendar(r *gin.RouterGroup, s *workspace.Service, repo store.Repos
 			return
 		}
 		v, e := s.CalendarReports(c.Request.Context(), principal(c), repo, q)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	r.GET("/api/v1/calendar/schedule", func(c *gin.Context) {
 		q, e := workspace.ParseCalendarQuery(c.Request.URL.Query())
@@ -87,19 +75,11 @@ func registerCalendar(r *gin.RouterGroup, s *workspace.Service, repo store.Repos
 			return
 		}
 		v, e := s.CalendarSchedule(c.Request.Context(), principal(c), q)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	r.GET("/api/v1/calendar/events/:id", requireScope("calendar:read"), func(c *gin.Context) {
 		v, e := s.GetCalendarEvent(c.Request.Context(), principal(c), c.Param("id"))
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 	change := func(c *gin.Context) {
 		var in workspace.CalendarEventInput
@@ -107,11 +87,7 @@ func registerCalendar(r *gin.RouterGroup, s *workspace.Service, repo store.Repos
 			return
 		}
 		v, e := s.ChangeCalendarEvent(c.Request.Context(), principal(c), c.Param("id"), in)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	}
 	r.POST("/api/v1/calendar/events", requireScope("calendar:read"), requireScope("calendar:write"), change)
 	r.PATCH("/api/v1/calendar/events/:id", requireScope("calendar:read"), requireScope("calendar:write"), change)

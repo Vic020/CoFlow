@@ -13,10 +13,6 @@ func registerStatistics(r *gin.RouterGroup, s *workspace.Service) {
 			return
 		}
 		v, e := s.Statistics(c.Request.Context(), principal(c), q)
-		if e != nil {
-			fail(c, e)
-			return
-		}
-		c.JSON(200, v)
+		respond(c, 200, v, e)
 	})
 }

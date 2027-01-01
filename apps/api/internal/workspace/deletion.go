@@ -61,11 +61,8 @@ func (s *Service) DeleteOrRestore(ctx context.Context, p identity.Principal, rep
 			if !restore && (expected.IsZero() || !expected.Equal(before.UpdatedAt)) {
 				return &identity.Error{Status: 409, Message: "简报已有新进展，请重新打开后编辑"}
 			}
-			if restore {
-				_, err = tx.Exec(ctx, `UPDATE reports SET deleted_at=NULL,updated_at=now() WHERE id=$1`, report)
-			} else {
-				_, err = tx.Exec(ctx, `UPDATE reports SET deleted_at=now(),updated_at=now() WHERE id=$1`, report)
-			}
+			_, err = tx.Exec(ctx, `UPDATE reports SET deleted_at=CASE WHEN $2 THEN NULL ELSE now() END,
+				updated_at=GREATEST(now(), updated_at + interval '1 microsecond') WHERE id=$1`, report, restore)
 			if err != nil {
 				return err
 			}
@@ -105,7 +102,7 @@ func (s *Service) DeleteOrRestore(ctx context.Context, p identity.Principal, rep
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE reports SET updated_at=now() WHERE id=$1`, report)
+		err = touchReport(ctx, tx, p.TeamID, report, nil)
 		if err != nil {
 			return err
 		}

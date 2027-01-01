@@ -557,24 +557,21 @@ export function CalendarWorkspace({ meta }: { meta: Meta }) {
       : reports.items;
   const dayItems = schedule.items.filter((item) => onDay(item, selected, zone));
   const groupBy = search.get("group") === "domain" ? "domain" : "project";
-  const ganttRows = ganttLanes(schedule.items
-    .flatMap((item) => {
-      const groups =
-        groupBy === "domain"
-          ? item.domains?.length
-            ? item.domains
-            : [tr("未归属")]
-          : [
-              meta.projects.find((p) => p.id === item.project_id)?.name ||
-                tr("未归属"),
-            ];
+  const ganttRows = useMemo(() => {
+    if (view !== "gantt" || !validZone) return [];
+    const projects = new Map(meta.projects.map((p) => [p.id, p.name]));
+    const fallback = tr("未归属");
+    const rows = schedule.items.flatMap((item) => {
+      const groups = groupBy === "domain"
+        ? item.domains?.length ? item.domains : [fallback]
+        : [projects.get(item.project_id) || fallback];
       return groups.map((group) => ({ item, group }));
-    })
-    .sort(
-      (a, b) =>
-        a.group.localeCompare(b.group, locale) ||
-        a.item.kind.localeCompare(b.item.kind),
-    ),days,zone);
+    });
+    rows.sort((a, b) =>
+      a.group.localeCompare(b.group, locale) || a.item.kind.localeCompare(b.item.kind),
+    );
+    return ganttLanes(rows, days, zone);
+  }, [view, validZone, meta.projects, tr, schedule.items, groupBy, locale, days, zone]);
   const dayLabel = (
     d: string,
     options: Intl.DateTimeFormatOptions = { dateStyle: "medium" },

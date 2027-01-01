@@ -12,8 +12,11 @@ export async function syncCLIReference(root, { check = false } = {}) {
   const registry = JSON.parse(await readFile(path.join(root, registryPath), "utf8"));
   const commands = Object.keys(registry).sort();
   // The Go receipt validator and the browser must allow the same routes.
-  const routes = commands.filter(name => registry[name].browser).map(name => {
+  const routes = commands.filter(name => registry[name].browser === true).map(name => {
     const {method, path, flags} = registry[name];
+    if (!method || !path || !Array.isArray(flags)) {
+      throw new Error(`Missing browser route fields for ${name}.`);
+    }
     return "  " + JSON.stringify(name) + ": " + JSON.stringify({method, path, flags});
   });
   const routePath = path.join(root, "apps/api/internal/httpapi/cli_browser.json");

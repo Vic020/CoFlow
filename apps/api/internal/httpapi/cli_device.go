@@ -78,11 +78,7 @@ func registerCLIDevice(r *gin.Engine, cfg Config) {
 			return
 		}
 		out, err := s.ReviewDevice(c.Request.Context(), principal(c), in.Code)
-		if err != nil {
-			fail(c, err)
-			return
-		}
-		c.JSON(200, out)
+		respond(c, 200, out, err)
 	})
 	browser.POST("/decision", func(c *gin.Context) {
 		var in struct {

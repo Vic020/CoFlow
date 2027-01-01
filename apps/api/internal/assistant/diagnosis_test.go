@@ -40,17 +40,38 @@ func TestLegacyContextFailureDiagnosis(t *testing.T) {
 }
 
 func TestContextDiagnosisRequiresMatchingFailure(t *testing.T) {
-	const failure = "类型、可见范围或状态无效"
-	for _, tc := range []struct{ kind, state, code, detail string }{
-		{"propose_context", "done", "invalid_input", failure},
-		{"propose_context", "failed", "conflict", failure},
-		{"propose_context", "failed", "invalid_input", failure + " private-detail"},
-		{"propose_todo", "failed", "invalid_input", failure},
-	} {
-		a := Action{Kind: tc.kind, State: tc.state, Payload: json.RawMessage(`{"knowledge":{"kind":"index"}}`)}
-		got := actionReceiptState(a, mustJSON(message{"error_code": tc.code, "error": tc.detail}))
-		if got["error_field"] != nil || got["error_reason"] != nil || got["error"] != nil {
-			t.Errorf("unexpected diagnosis for %+v: %#v", tc, got)
+	// Each bit varies one independent fact. Never infer missing visibility
+	// from unrelated failures, client-supplied fields or a successful action.
+	for mask := range 32 {
+		a := Action{Kind: "propose_context", State: "failed", Payload: json.RawMessage(`{"knowledge":{"kind":"index"}}`)}
+		code, detail := "invalid_input", "类型、可见范围或状态无效"
+		if mask&1 != 0 {
+			a.Kind = "propose_todo"
+		}
+		if mask&2 != 0 {
+			a.State = "done"
+		}
+		if mask&4 != 0 {
+			code = "conflict"
+		}
+		if mask&8 != 0 {
+			detail += " private-detail"
+		}
+		if mask&16 != 0 {
+			a.Payload = json.RawMessage(`{"knowledge":{"kind":"index","visibility":"team"}}`)
+		}
+		got := actionReceiptState(a, mustJSON(message{"error_code": code, "error": detail, "recorded_count": 0, "linked_count": 5, "error_field": "private-field"}))
+		want := message{"action_id": a.ID, "kind": a.Kind, "title": a.Title, "state": a.State}
+		if mask == 0 {
+			want["error_field"], want["error_reason"] = "knowledge.visibility", "missing"
+		}
+		if a.State == "failed" {
+			want["error_code"] = code
+		} else {
+			want["recorded_count"], want["linked_count"] = 0, 5
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("mask=%05b: got %#v, want %#v", mask, got, want)
 		}
 	}
 }
